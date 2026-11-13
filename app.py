@@ -2278,11 +2278,13 @@ def _q360_eligible_contracts():
     return {k: v for k, v in groups.items() if v["hds"]}
 
 
-def _q360_save_config(enabled, run_time, analysis_mode="compact"):
+def _q360_save_config(enabled, run_time, analysis_mode="compact", date_from="", date_to=""):
     cfg = load_user_config()
     cfg["q360_auto_enabled"] = bool(enabled)
     cfg["q360_auto_time"] = run_time
     cfg["q360_analysis_mode"] = analysis_mode
+    cfg["q360_date_from"] = date_from
+    cfg["q360_date_to"] = date_to
     save_user_config(cfg)
 
 
@@ -2301,6 +2303,8 @@ def api_q360_auto_config():
         enabled=data.get("enabled"),
         run_time=data.get("run_time"),
         analysis_mode=data.get("analysis_mode"),
+        date_from=data.get("date_from"),
+        date_to=data.get("date_to"),
     )
     return jsonify({"success": True, "state": quality360_scheduler.get_status()})
 
@@ -2371,6 +2375,8 @@ def start_scheduler():
         enabled=cfg.get("q360_auto_enabled", True),
         run_time=cfg.get("q360_auto_time", "12:00"),
         analysis_mode=cfg.get("q360_analysis_mode", "compact"),
+        date_from=cfg.get("q360_date_from", ""),
+        date_to=cfg.get("q360_date_to", ""),
     )
     quality360_scheduler.set_hooks(on_config_change=_q360_save_config)
     quality360_scheduler.start()

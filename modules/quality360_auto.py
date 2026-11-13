@@ -59,6 +59,8 @@ class Quality360AutoScheduler:
         self._enabled = True
         self._run_time = "12:00"
         self._analysis_mode = "compact"
+        self._date_from = ""
+        self._date_to = ""
         self._running = False
         self._cancel_requested = False
         self._thread = None
@@ -86,7 +88,7 @@ class Quality360AutoScheduler:
         """
         self._hooks.update(hooks)
 
-    def configure(self, enabled=None, run_time=None, analysis_mode=None):
+    def configure(self, enabled=None, run_time=None, analysis_mode=None, date_from=None, date_to=None):
         with self._lock:
             if enabled is not None:
                 self._enabled = bool(enabled)
@@ -98,10 +100,14 @@ class Quality360AutoScheduler:
                     pass
             if analysis_mode in ("compact", "full"):
                 self._analysis_mode = analysis_mode
+            if date_from is not None:
+                self._date_from = str(date_from or "").strip()[:10]
+            if date_to is not None:
+                self._date_to = str(date_to or "").strip()[:10]
         cb = self._hooks.get("on_config_change")
         if cb:
             try:
-                cb(self._enabled, self._run_time, self._analysis_mode)
+                cb(self._enabled, self._run_time, self._analysis_mode, self._date_from, self._date_to)
             except Exception as e:
                 log.warning(f"Lưu cấu hình 360 Auto lỗi: {e}")
 
@@ -135,6 +141,8 @@ class Quality360AutoScheduler:
             "enabled": self._enabled,
             "run_time": self._run_time,
             "analysis_mode": self._analysis_mode,
+            "date_from": self._date_from,
+            "date_to": self._date_to,
             "running": self._running,
             "step": self._step,
             "last_run": self._last_run,
@@ -221,6 +229,12 @@ class Quality360AutoScheduler:
 
             # 2. Đối chiếu Data Bảo Trì hiện hữu
             self._step = "Đối chiếu Data Bảo Trì hiện hữu"
+            d_from, d_to = self._date_from, self._date_to
+            if d_from and d_to and d_from > d_to:
+                d_from, d_to = d_to, d_from
+            if d_from or d_to:
+                self._log(f"📅 Lọc Data Bảo Trì theo TG Hoàn Tất (Cột F): {d_from or '...'} → {d_to or '...'}")
+
             jobs = []
             for table_key, grp in elig.items():
                 branch, hds = grp["branch"], grp["hds"]
@@ -229,19 +243,30 @@ class Quality360AutoScheduler:
                 except Exception as e:
                     self._log(f"❌ Lỗi đọc Data Bảo Trì bảng {table_key}: {e}", "error")
                     continue
-                selected, skipped_old = [], 0
+                selected, skipped_old, skipped_range = [], 0, 0
                 for r in bt_rows:
                     before_ts = hds.get(r["so_hd"].strip().upper(), "")
                     before_date = before_ts[:10]
                     cdt = r.get("complete_dt")
+                    comp_date = cdt.strftime("%Y-%m-%d") if cdt else ""
+                    # Lọc theo khoảng TG Hoàn Tất (cột F trong Data Bảo Trì) nếu có cấu hình
+                    if d_from or d_to:
+                        if not comp_date or (d_from and comp_date < d_from) or (d_to and comp_date > d_to):
+                            skipped_range += 1
+                            continue
                     # Chỉ lấy bảo trì hoàn tất KỂ TỪ ngày phân tích trước bảo trì gần nhất
-                    if cdt and before_date and cdt.strftime("%Y-%m-%d") < before_date:
+                    if comp_date and before_date and comp_date < before_date:
                         skipped_old += 1
                         continue
                     selected.append({k: v for k, v in r.items() if k != "complete_dt"})
+                extra = []
+                if skipped_range:
+                    extra.append(f"bỏ {skipped_range} ngoài khoảng TG hoàn tất")
+                if skipped_old:
+                    extra.append(f"bỏ {skipped_old} bảo trì cũ hơn")
+                extra_txt = f" ({', '.join(extra)})" if extra else ""
                 self._log(f"[{branch or 'SG01'} – {table_key}] {len(bt_rows)}/{len(hds)} HĐ có Data Bảo Trì"
-                          f" → {len(selected)} HĐ bảo trì sau lần phân tích Tồn"
-                          + (f" (bỏ {skipped_old} HĐ bảo trì cũ hơn)" if skipped_old else ""))
+                          f" → {len(selected)} HĐ đủ điều kiện{extra_txt}")
                 self._summary["groups"].append({"table": table_key, "branch": branch, "eligible": len(hds),
                                                 "with_bt": len(selected)})
                 if selected:

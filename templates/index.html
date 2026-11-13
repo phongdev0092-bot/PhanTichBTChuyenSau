@@ -1198,11 +1198,18 @@
           Kết quả 360 Quality bên dưới tự cập nhật theo số liệu sau bảo trì mới nhất.
         </div>
 
-        <!-- Dòng trạng thái mảnh + Khung log thu gọn mặc định -->
+        <!-- Dòng trạng thái + lọc TG Hoàn Tất (Cột F) + Khung log thu gọn mặc định -->
         <div style="padding:5px 14px;background:#faf9ff;border-top:1px solid #ede9fe;font-size:0.75rem;color:#475569;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;">
           <span><i class="fa-solid fa-clock-rotate-left" style="color:#7c3aed;"></i> Gần nhất: <strong id="q360LastRun">Chưa chạy</strong></span>
           <span id="q360LastResult" style="font-weight:600;color:#0f172a;"></span>
           <span id="q360Step" style="display:none;color:#7c3aed;font-weight:700;"><i class="fa-solid fa-spinner fa-spin"></i> <span id="q360StepText"></span></span>
+          <div style="margin-left:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap;" title="Lọc Data Bảo Trì theo cột TG Hoàn Tất (Cột F) trước khi chạy Auto">
+            <span style="font-weight:700;color:#5b21b6;"><i class="fa-regular fa-calendar-check"></i> Lọc TG Hoàn Tất (Cột F):</span>
+            <input type="date" id="q360DateFrom" class="date-input" style="padding:2px 6px;font-size:0.74rem;border-color:#ddd6fe;height:26px;" onchange="saveQ360AutoConfig()">
+            <span>→</span>
+            <input type="date" id="q360DateTo" class="date-input" style="padding:2px 6px;font-size:0.74rem;border-color:#ddd6fe;height:26px;" onchange="saveQ360AutoConfig()">
+            <button type="button" onclick="clearQ360DateRange()" title="Xóa lọc ngày (lấy tất cả)" style="background:#fff;border:1px solid #ddd6fe;color:#64748b;border-radius:5px;padding:2px 6px;font-size:0.72rem;cursor:pointer;height:26px;">✕</button>
+          </div>
         </div>
         <div id="q360LogBox" style="display:none;margin:0 14px 10px 14px;max-height:190px;overflow:auto;background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px;font-family:monospace;font-size:0.73rem;line-height:1.5;"></div>
       </div>
@@ -6817,10 +6824,14 @@ async function pollQ360AutoState() {
     const toggle = document.getElementById('q360AutoToggle');
     const timeInp = document.getElementById('q360AutoTime');
     const modeSel = document.getElementById('q360AnalysisMode');
+    const dfInp = document.getElementById('q360DateFrom');
+    const dtInp = document.getElementById('q360DateTo');
     if (!toggle) return;
     if (document.activeElement !== toggle) toggle.checked = !!st.enabled;
     if (document.activeElement !== timeInp && st.run_time) timeInp.value = st.run_time;
     if (modeSel && document.activeElement !== modeSel && st.analysis_mode) modeSel.value = st.analysis_mode;
+    if (dfInp && document.activeElement !== dfInp && st.date_from !== undefined) dfInp.value = st.date_from || '';
+    if (dtInp && document.activeElement !== dtInp && st.date_to !== undefined) dtInp.value = st.date_to || '';
 
     const badge = document.getElementById('q360AutoBadge');
     const icon = document.getElementById('q360AutoIcon');
@@ -6884,16 +6895,28 @@ async function saveQ360AutoConfig() {
   const run_time = document.getElementById('q360AutoTime').value || '12:00';
   const modeEl = document.getElementById('q360AnalysisMode');
   const analysis_mode = modeEl ? modeEl.value : 'compact';
+  const dfEl = document.getElementById('q360DateFrom');
+  const dtEl = document.getElementById('q360DateTo');
+  const date_from = dfEl ? (dfEl.value || '') : '';
+  const date_to = dtEl ? (dtEl.value || '') : '';
   try {
     await fetch('/api/q360/auto_config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled, run_time, analysis_mode })
+      body: JSON.stringify({ enabled, run_time, analysis_mode, date_from, date_to })
     });
     pollQ360AutoState();
   } catch (err) {
     alert('Lỗi lưu cấu hình Toàn trình 360: ' + err.message);
   }
+}
+
+function clearQ360DateRange() {
+  const dfEl = document.getElementById('q360DateFrom');
+  const dtEl = document.getElementById('q360DateTo');
+  if (dfEl) dfEl.value = '';
+  if (dtEl) dtEl.value = '';
+  saveQ360AutoConfig();
 }
 
 async function stopQ360Now() {
