@@ -60,11 +60,14 @@
   <!-- HEADER / APPBAR -->
   <header class="header">
     <div class="header-left">
+      <button type="button" id="sidebarToggleBtn" class="sidebar-header-toggle" onclick="toggleAppSidebar()" title="Đóng/mở thanh điều hướng (Ctrl+B)">
+        <i class="fa-solid fa-bars"></i>
+      </button>
       <div class="logo-wrap">
         <img src="https://management.mypt.vn/images/fpt-logo-2.svg" alt="FPT Logo" class="logo-img" style="height: 40px; width: auto; object-fit: contain; flex-shrink: 0;"/>
         <div style="display: flex; flex-direction: column;">
           <span class="logo-title" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); letter-spacing: -0.01em;">Hệ Thống Phân Tích Chất Lượng Bảo Trì Sài Gòn 01</span>
-          <span class="logo-sub" style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">Tác giả: <strong style="color: var(--primary);">phongnh5</strong></span>
+          <span class="logo-sub" style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">Tác giả: <strong id="headerAuthorText" style="color: var(--primary);">phongnh5</strong></span>
         </div>
       </div>
     </div>
@@ -84,41 +87,134 @@
     </div>
   </header>
 
-  <!-- MAIN -->
-  <main class="main">
+  <!-- APP BODY: SIDEBAR + CONTENT -->
+  <div class="app-body" id="appBody">
+    <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeMobileSidebar()"></div>
 
-    <!-- NAVIGATION TABS -->
-    <div class="nav-tabs-bar">
-      <button class="nav-tab active" id="tabBtn-analysis" onclick="switchTab('analysis-tab')">
-        <i class="fa-solid fa-microchip"></i> Phân Tích Hợp Đồng
-      </button>
-      <button class="nav-tab" id="tabBtn-history" onclick="switchTab('history-tab')">
-        <i class="fa-solid fa-clock-rotate-left"></i> Lịch Sử Chạy
-      </button>
-      <button class="nav-tab" id="tabBtn-analytics" onclick="switchTab('analytics-tab')">
-        <i class="fa-solid fa-chart-pie"></i> Thống Kê Sau Phục Vụ
-      </button>
-      <button class="nav-tab" id="tabBtn-import" onclick="switchTab('import-tab')">
-        <i class="fa-solid fa-database"></i> Import / Data (Supabase)
-      </button>
-      <button class="nav-tab" id="tabBtn-autonote" onclick="switchTab('autonote-tab')">
-        <i class="fa-solid fa-robot"></i> Auto Note Tồn BT
-        <span id="autonoteRunningDot" class="dot" style="display:none;background:#22c55e;margin-left:4px;"></span>
-      </button>
-      <button class="nav-tab" id="tabBtn-flow" onclick="switchTab('flow-tab')">
-        <i class="fa-solid fa-diagram-project"></i> Toàn trình tự động
-        <span id="flowRunningDot" class="dot" style="display:none;background:#22c55e;margin-left:4px;"></span>
-      </button>
-      <button class="nav-tab" id="tabBtn-behavior" onclick="switchTab('behavior-tab')">
-        <i class="fa-solid fa-crosshairs"></i> 360 Quality
-      </button>
-      <button class="nav-tab" id="tabBtn-bypass" onclick="switchTab('bypass-tab')">
-        <i class="fa-solid fa-shield-halved"></i> Hậu Kiểm Bypass
-        <span id="bypassPendingBadge" class="badge" style="background:#ef4444;color:#fff;font-size:11px;padding:1px 6px;border-radius:10px;margin-left:4px;display:none;">0</span>
-        <span id="bypassRunningDot" class="dot" style="display:none;background:#22c55e;margin-left:4px;"></span>
-      </button>
+    <!-- VERTICAL HIERARCHICAL SIDEBAR -->
+    <aside class="app-sidebar" id="appSidebar">
+      <div class="sidebar-scroll" id="sidebarScroll">
 
-    </div>
+        <!-- GROUP 1: PHÂN TÍCH -->
+        <div class="sidebar-group" data-group="analysis">
+          <button type="button" class="sidebar-group-header" onclick="toggleSidebarGroup('analysis')">
+            <span class="sidebar-group-title">PHÂN TÍCH</span>
+            <i class="fa-solid fa-chevron-down sidebar-group-chevron"></i>
+          </button>
+          <div class="sidebar-group-items">
+            <button class="nav-tab active" id="tabBtn-analysis" onclick="switchTab('analysis-tab')" title="Phân Tích Hợp Đồng" data-group-label="Phân Tích" data-tab-label="Phân Tích Hợp Đồng">
+              <i class="fa-solid fa-microchip sidebar-item-icon"></i>
+              <span class="sidebar-item-text">Phân Tích Hợp Đồng</span>
+            </button>
+            <button class="nav-tab" id="tabBtn-history" onclick="switchTab('history-tab')" title="Lịch Sử Chạy" data-group-label="Phân Tích" data-tab-label="Lịch Sử Chạy">
+              <i class="fa-solid fa-clock-rotate-left sidebar-item-icon"></i>
+              <span class="sidebar-item-text">Lịch Sử Chạy</span>
+            </button>
+            <button class="nav-tab" id="tabBtn-analytics" onclick="switchTab('analytics-tab')" title="Thống Kê Sau Phục Vụ" data-group-label="Phân Tích" data-tab-label="Thống Kê Sau Phục Vụ">
+              <i class="fa-solid fa-chart-pie sidebar-item-icon"></i>
+              <span class="sidebar-item-text">Thống Kê Sau Phục Vụ</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- GROUP 2: TỰ ĐỘNG HÓA -->
+        <div class="sidebar-group" data-group="automation">
+          <button type="button" class="sidebar-group-header" onclick="toggleSidebarGroup('automation')">
+            <span class="sidebar-group-title">TỰ ĐỘNG HÓA</span>
+            <i class="fa-solid fa-chevron-down sidebar-group-chevron"></i>
+          </button>
+          <div class="sidebar-group-items">
+            <button class="nav-tab" id="tabBtn-autonote" onclick="switchTab('autonote-tab')" title="Auto Note Tồn BT" data-group-label="Tự Động Hóa" data-tab-label="Auto Note Tồn BT">
+              <i class="fa-solid fa-robot sidebar-item-icon"></i>
+              <span class="sidebar-item-text">Auto Note Tồn BT</span>
+              <span id="autonoteRunningDot" class="dot sidebar-status-dot" style="display:none;background:#22c55e;margin-left:4px;"></span>
+            </button>
+            <button class="nav-tab" id="tabBtn-flow" onclick="switchTab('flow-tab')" title="Toàn trình tự động" data-group-label="Tự Động Hóa" data-tab-label="Toàn trình tự động">
+              <i class="fa-solid fa-diagram-project sidebar-item-icon"></i>
+              <span class="sidebar-item-text">Toàn trình tự động</span>
+              <span id="flowRunningDot" class="dot sidebar-status-dot" style="display:none;background:#22c55e;margin-left:4px;"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- GROUP 3: CHẤT LƯỢNG -->
+        <div class="sidebar-group" data-group="quality">
+          <button type="button" class="sidebar-group-header" onclick="toggleSidebarGroup('quality')">
+            <span class="sidebar-group-title">CHẤT LƯỢNG</span>
+            <i class="fa-solid fa-chevron-down sidebar-group-chevron"></i>
+          </button>
+          <div class="sidebar-group-items">
+            <button class="nav-tab" id="tabBtn-behavior" onclick="switchTab('behavior-tab')" title="360 Quality" data-group-label="Chất Lượng" data-tab-label="360 Quality">
+              <i class="fa-solid fa-crosshairs sidebar-item-icon"></i>
+              <span class="sidebar-item-text">360 Quality</span>
+            </button>
+            <button class="nav-tab" id="tabBtn-bypass" onclick="switchTab('bypass-tab')" title="Hậu Kiểm Bypass" data-group-label="Chất Lượng" data-tab-label="Hậu Kiểm Bypass">
+              <i class="fa-solid fa-shield-halved sidebar-item-icon"></i>
+              <span class="sidebar-item-text">Hậu Kiểm Bypass</span>
+              <span id="bypassPendingBadge" class="badge sidebar-status-badge" style="background:#ef4444;color:#fff;font-size:11px;padding:1px 6px;border-radius:10px;margin-left:4px;display:none;">0</span>
+              <span id="bypassRunningDot" class="dot sidebar-status-dot" style="display:none;background:#22c55e;margin-left:4px;"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- GROUP 4: DỮ LIỆU -->
+        <div class="sidebar-group" data-group="data">
+          <button type="button" class="sidebar-group-header" onclick="toggleSidebarGroup('data')">
+            <span class="sidebar-group-title">DỮ LIỆU</span>
+            <i class="fa-solid fa-chevron-down sidebar-group-chevron"></i>
+          </button>
+          <div class="sidebar-group-items">
+            <button class="nav-tab" id="tabBtn-import" onclick="switchTab('import-tab')" title="Import / Data (Supabase)" data-group-label="Dữ Liệu" data-tab-label="Import / Data (Supabase)">
+              <i class="fa-solid fa-database sidebar-item-icon"></i>
+              <span class="sidebar-item-text">Import / Data (Supabase)</span>
+            </button>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- SIDEBAR COLLAPSE CONTROL -->
+      <div class="sidebar-collapse-wrap">
+        <button type="button" class="sidebar-collapse-btn" id="sidebarCollapseBtn" onclick="toggleAppSidebar()" title="Thu gọn / Mở rộng Sidebar (Ctrl+B)">
+          <i class="fa-solid fa-angles-left" id="sidebarCollapseIcon"></i>
+          <span class="sidebar-collapse-text">Thu gọn <kbd>Ctrl+B</kbd></span>
+        </button>
+      </div>
+
+      <!-- SIDEBAR FOOTER -->
+      <div class="sidebar-footer" id="sidebarFooter" title="phongnh5 | CN: SG01">
+        <div class="sidebar-avatar" id="sidebarUserAvatar">PN</div>
+        <div class="sidebar-footer-info">
+          <div class="sidebar-footer-top">
+            <span class="sidebar-user-name" id="sidebarUserName">phongnh5</span>
+            <span class="sidebar-branch-pill" id="sidebarBranchText" onclick="switchTab('import-tab')" title="Bấm để xem và quản lý Chi Nhánh">CN: SG01</span>
+          </div>
+          <div class="sidebar-login-row" id="sidebarLoginRow">
+            <span class="sidebar-login-dot idle" id="sidebarLoginDot"></span>
+            <span class="sidebar-login-text" id="sidebarLoginText">Chưa đăng nhập</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- FIXED TOOLTIP FOR COLLAPSED SIDEBAR -->
+    <div id="sidebarFixedTooltip" class="sidebar-fixed-tooltip"></div>
+
+    <!-- CONTENT AREA -->
+    <div class="app-content-area">
+      <!-- BREADCRUMB -->
+      <nav class="app-breadcrumb" aria-label="Breadcrumb">
+        <span class="bc-home" onclick="switchTab('analysis-tab')" title="Về trang Phân Tích Hợp Đồng">
+          <i class="fa-solid fa-house"></i> Hệ thống
+        </span>
+        <i class="fa-solid fa-chevron-right bc-sep"></i>
+        <span class="bc-group" id="bcGroupText">Phân Tích</span>
+        <i class="fa-solid fa-chevron-right bc-sep"></i>
+        <span class="bc-current" id="bcCurrentText">Phân Tích Hợp Đồng</span>
+      </nav>
+
+      <!-- MAIN -->
+      <main class="main">
 
 
     <!-- TAB 1: PHAN TICH -->
@@ -1036,6 +1132,64 @@
     <!-- TAB 6: PHÂN TÍCH HÀNH VI BẢO TRÌ -->
     <div id="behavior-tab" class="tab-panel">
 
+      <!-- CARD: TOÀN TRÌNH 360 QUALITY (TỰ ĐỘNG 12:00 MỖI NGÀY) -->
+      <div class="card" style="border:2px solid #7c3aed;margin-bottom:14px;">
+        <div class="card-header" style="background:linear-gradient(135deg,#f5f3ff 0%,#ede9fe 100%);display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <i class="fa-solid fa-robot" style="color:#7c3aed;" id="q360AutoIcon"></i>
+          <h2 style="color:#5b21b6;margin:0;">Toàn trình 360 Quality</h2>
+          <span id="q360AutoBadge" class="chip" style="background:#e2e8f0;color:#64748b;">⚪ ĐANG TẮT</span>
+          <div style="margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:8px;background:#fff;padding:5px 10px;border-radius:10px;border:1px solid #ddd6fe;">
+              <span style="font-size:0.78rem;font-weight:700;color:#5b21b6;">BẬT AUTO:</span>
+              <label class="bp-switch">
+                <input type="checkbox" id="q360AutoToggle" onchange="saveQ360AutoConfig()">
+                <span class="bp-slider"></span>
+              </label>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span style="font-size:0.78rem;font-weight:600;color:#5b21b6;">Giờ chạy:</span>
+              <input type="time" id="q360AutoTime" class="date-input" value="12:00" style="padding:5px 8px;font-size:0.8rem;border-color:#ddd6fe;" onchange="saveQ360AutoConfig()">
+            </div>
+            <button class="btn btn-sm" id="q360RunNowBtn" onclick="runQ360Now()" style="background:#7c3aed;color:#fff;font-weight:700;padding:7px 14px;border-radius:8px;">
+              <i class="fa-solid fa-bolt"></i> Chạy ngay
+            </button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div style="font-size:0.8rem;color:#475569;line-height:1.55;margin-bottom:12px;">
+            Mỗi ngày vào giờ đã đặt (mặc định <strong>12:00</strong>), hệ thống tự <strong>chạy phân tích Bảo Trì (chế độ Đầy đủ)</strong> cho các HĐ thỏa cả 2 điều kiện:
+            <span style="display:inline-block;margin:2px 4px;padding:2px 8px;background:#ede9fe;color:#6d28d9;border-radius:6px;font-weight:600;">① Có lịch sử phân tích từ Toàn trình tự động</span>
+            <span style="display:inline-block;margin:2px 4px;padding:2px 8px;background:#dcfce7;color:#15803d;border-radius:6px;font-weight:600;">② Có Data Bảo Trì hoàn tất từ ngày phân tích Tồn trở về sau</span>
+            ➜ Kết quả 360 Quality bên dưới được cập nhật theo số liệu sau bảo trì mới nhất.
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px;">
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px;text-align:center;">
+              <div style="font-size:0.7rem;color:#64748b;font-weight:700;text-transform:uppercase;">Lần chạy kế tiếp</div>
+              <div id="q360NextRun" style="font-size:0.95rem;font-weight:800;color:#5b21b6;margin-top:4px;font-family:monospace;">--</div>
+            </div>
+            <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:10px;text-align:center;">
+              <div style="font-size:0.7rem;color:#6d28d9;font-weight:700;text-transform:uppercase;">HĐ có lịch sử Toàn trình</div>
+              <div id="q360StatEligible" style="font-size:1.3rem;font-weight:800;color:#7c3aed;margin-top:2px;">0</div>
+            </div>
+            <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:10px;text-align:center;">
+              <div style="font-size:0.7rem;color:#047857;font-weight:700;text-transform:uppercase;">Có Data Bảo Trì mới</div>
+              <div id="q360StatWithBt" style="font-size:1.3rem;font-weight:800;color:#059669;margin-top:2px;">0</div>
+            </div>
+            <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px;text-align:center;">
+              <div style="font-size:0.7rem;color:#1d4ed8;font-weight:700;text-transform:uppercase;">Đã cập nhật (lần gần nhất)</div>
+              <div id="q360StatAnalyzed" style="font-size:1.3rem;font-weight:800;color:#2563eb;margin-top:2px;">0</div>
+            </div>
+          </div>
+          <div style="font-size:0.78rem;color:#334155;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;">
+            <span><i class="fa-solid fa-clock-rotate-left" style="color:#7c3aed;"></i> Lần gần nhất: <strong id="q360LastRun">Chưa chạy</strong></span>
+            <span id="q360LastResult" style="font-weight:600;color:#0f172a;"></span>
+            <span id="q360Step" style="display:none;color:#7c3aed;font-weight:700;"><i class="fa-solid fa-spinner fa-spin"></i> <span id="q360StepText"></span></span>
+            <a href="javascript:void(0)" onclick="toggleQ360Logs()" style="margin-left:auto;color:#7c3aed;font-weight:600;">Nhật ký <i class="fa-solid fa-chevron-down" id="q360LogChevron"></i></a>
+          </div>
+          <div id="q360LogBox" style="display:none;margin-top:10px;max-height:220px;overflow:auto;background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px;font-family:monospace;font-size:0.74rem;line-height:1.5;"></div>
+        </div>
+      </div>
+
       <!-- CARD: BỘ LỌC -->
       <div class="card" style="border:2px solid #a78bfa;">
         <div class="card-header" style="background:linear-gradient(135deg,#ede9fe 0%,#f5f3ff 100%);">
@@ -1198,7 +1352,7 @@
         </div>
         <div class="card-body">
           <div style="font-size:0.83rem;color:var(--text-muted);margin-bottom:14px;line-height:1.5;">
-            Hệ thống tự động quét các dòng <strong>Hậu kiểm còn trống</strong> trong Google Sheet Bypass, gọi <strong>MYBAE</strong> để tra cứu công suất thu (Rx Power) và tự động đánh giá:
+            Hệ thống tự động quét các dòng <strong>Hậu kiểm còn trống</strong> trong Google Sheet Bypass, gọi <strong>MYBAE (Thông số hệ thống)</strong> để tra cứu công suất thu (Rx Power) + <strong>Tập điểm (ghi cột N)</strong> và tự động đánh giá:
             <span style="display:inline-block;margin:2px 4px;padding:2px 8px;background:#dcfce7;color:#15803d;border-radius:6px;font-weight:600;">
               -10dBm đến -23.5dBm ➜ ĐẠT
             </span>
@@ -1207,6 +1361,12 @@
             </span>
             <span style="display:inline-block;margin:2px 4px;padding:2px 8px;background:#ffedd5;color:#c2410c;border-radius:6px;font-weight:600;">
               &gt; -10dBm đến dương / 0.0dBm ➜ Mất Tín Hiệu - KHÔNG ĐẠT
+            </span>
+            <span style="display:inline-block;margin:2px 4px;padding:2px 8px;background:#ede9fe;color:#6d28d9;border-radius:6px;font-weight:600;">
+              Tập điểm /HB + KHÔNG ĐẠT ➜ Hạ tầng đối tác (Ghi Tập điểm vào Cột N)
+            </span>
+            <span style="display:inline-block;margin:2px 4px;padding:2px 8px;background:#dbeafe;color:#1d4ed8;border-radius:6px;font-weight:600;">
+              🔄 Tự động Review lại tất cả HĐ KHÔNG ĐẠT mỗi 24H
             </span>
           </div>
 
@@ -1231,7 +1391,7 @@
           </div>
 
           <!-- KPI STAT CARDS -->
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:18px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:18px;">
             <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 16px;text-align:center;">
               <div style="font-size:0.75rem;color:#64748b;font-weight:700;text-transform:uppercase;">Tổng Số Ca Trong Sheet</div>
               <div id="bpStatTotal" style="font-size:1.6rem;font-weight:800;color:#0f172a;margin-top:4px;">0</div>
@@ -1251,6 +1411,10 @@
             <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:12px 16px;text-align:center;">
               <div style="font-size:0.75rem;color:#c2410c;font-weight:700;text-transform:uppercase;">Mất Tín Hiệu (&gt; -10 / 0.0)</div>
               <div id="bpStatMatTinHieu" style="font-size:1.6rem;font-weight:800;color:#ea580c;margin-top:4px;">0</div>
+            </div>
+            <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:12px;padding:12px 16px;text-align:center;">
+              <div style="font-size:0.75rem;color:#6d28d9;font-weight:700;text-transform:uppercase;">Hạ Tầng Đối Tác (/HB)</div>
+              <div id="bpStatHaTangDoiTac" style="font-size:1.6rem;font-weight:800;color:#7c3aed;margin-top:4px;">0</div>
             </div>
           </div>
 
@@ -1309,6 +1473,22 @@
               <span>Nhật ký Auto gần nhất:</span>
               <span id="bpAutoLastResultText" style="font-weight:600;color:#0f172a;">Chưa có phiên chạy nào</span>
             </div>
+
+            <!-- 24H REVIEW FAILED CONTRACTS BAR -->
+            <div style="margin-top:8px;padding-top:8px;border-top:1px dashed #a7f3d0;font-size:0.78rem;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;color:#334155;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <i class="fa-solid fa-clock-rotate-left" style="color:#1d4ed8;"></i>
+                <strong style="color:#1e40af;">Review 24H (HĐ Không Đạt):</strong>
+                <span>Kế tiếp: <strong id="bpReview24hNextRun" style="font-family:monospace;color:#1e40af;">--:--:--</strong></span>
+                <span style="color:#94a3b8;">|</span>
+                <span>Gần nhất: <span id="bpReview24hLastRun" style="color:#64748b;">Chưa chạy</span></span>
+                <span style="color:#94a3b8;">|</span>
+                <span id="bpReview24hLastResult" style="font-weight:600;color:#0f172a;">Tự động kiểm tra lại HĐ Không Đạt mỗi 24H</span>
+              </div>
+              <button class="btn btn-sm" onclick="triggerReviewFailedBypassNow()" style="background:#1d4ed8;color:#fff;font-weight:700;padding:5px 12px;border-radius:7px;font-size:0.75rem;box-shadow:0 2px 6px rgba(29,78,216,0.2);">
+                <i class="fa-solid fa-rotate"></i> Review HĐ Không Đạt Ngay
+              </button>
+            </div>
           </div>
 
           <!-- ACTION CONTROLS BAR -->
@@ -1318,6 +1498,9 @@
             </button>
             <button id="btnStopBypass" class="btn btn-danger" onclick="stopBypassCheck()" style="display:none;padding:10px 18px;font-weight:700;">
               <i class="fa-solid fa-stop"></i> Dừng Tiến Trình
+            </button>
+            <button class="btn btn-secondary" onclick="triggerReviewFailedBypassNow()" style="padding:10px 14px;background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8;font-weight:700;" title="Quét lại toàn bộ các Hợp đồng đang KHÔNG ĐẠT và cập nhật trạng thái mới nhất + Tập điểm lên Sheet">
+              <i class="fa-solid fa-clock-rotate-left"></i> Review Tất Cả HĐ Không Đạt
             </button>
             <button class="btn btn-secondary" onclick="loadBypassData(true)" style="padding:10px 14px;">
               <i class="fa-solid fa-rotate"></i> Tải Lại Sheet
@@ -1341,8 +1524,9 @@
                 <option value="dat">✅ Đạt chuẩn</option>
                 <option value="khong_dat">❌ Không đạt</option>
                 <option value="mat_tin_hieu">⚠️ Mất tín hiệu</option>
+                <option value="ha_tang_doi_tac">🏢 Hạ tầng đối tác (/HB)</option>
               </select>
-              <input type="text" id="bpSearchInput" class="date-input" placeholder="🔍 Tìm SHD, Inside, MSNV..." style="padding:7px 12px;font-size:0.8rem;width:200px;" oninput="filterBypassRows()">
+              <input type="text" id="bpSearchInput" class="date-input" placeholder="🔍 Tìm SHD, Tập điểm, Inside..." style="padding:7px 12px;font-size:0.8rem;width:200px;" oninput="filterBypassRows()">
             </div>
           </div>
         </div>
@@ -1395,14 +1579,15 @@
                   <th style="width:135px;padding:10px 8px;">Ngày Cập Nhật</th>
                   <th style="width:90px;padding:10px 8px;text-align:center;">Thao Tác</th>
                   <th style="width:115px;padding:10px 8px;text-align:center;">Hậu Kiểm</th>
-                  <th style="width:130px;padding:10px 8px;text-align:center;">Suy Hao Hậu Kiểm</th>
+                  <th style="width:135px;padding:10px 8px;text-align:center;">Suy Hao Hậu Kiểm</th>
+                  <th style="width:140px;padding:10px 8px;text-align:center;">Tập Điểm (Cột N)</th>
                   <th style="width:110px;padding:10px 8px;text-align:center;">Đồng Bộ</th>
                   <th style="width:90px;padding:10px 8px;text-align:center;">Hành Động</th>
                 </tr>
               </thead>
               <tbody id="bpTableBody">
                 <tr>
-                  <td colspan="12" style="text-align:center;padding:30px;color:var(--text-muted);">
+                  <td colspan="13" style="text-align:center;padding:30px;color:var(--text-muted);">
                     <i class="fa-solid fa-spinner fa-spin" style="margin-right:6px;"></i> Đang tải dữ liệu từ Google Sheet Bypass...
                   </td>
                 </tr>
@@ -1494,6 +1679,8 @@
 
 
   </main>
+    </div><!-- /.app-content-area -->
+  </div><!-- /.app-body -->
 
 </div>
 
@@ -2096,6 +2283,7 @@ function switchTab(tabId) {
   }
   if (tabId === 'behavior-tab') {
     document.getElementById("tabBtn-behavior").classList.add("active");
+    pollQ360AutoState();
   }
   if (tabId === 'bypass-tab') {
     document.getElementById("tabBtn-bypass").classList.add("active");
@@ -5695,13 +5883,13 @@ let bpPageSize = 20;
 async function loadBypassData(force = false) {
   const tbody = document.getElementById('bpTableBody');
   if (force) {
-    tbody.innerHTML = `<tr><td colspan="12" style="text-align:center;padding:30px;color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin" style="margin-right:6px;"></i> Đang tải lại dữ liệu từ Google Sheet Bypass...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="13" style="text-align:center;padding:30px;color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin" style="margin-right:6px;"></i> Đang tải lại dữ liệu từ Google Sheet Bypass...</td></tr>`;
   }
   try {
     const res = await fetch('/api/bypass/data');
     const data = await res.json();
     if (!data.success) {
-      tbody.innerHTML = `<tr><td colspan="12" style="text-align:center;padding:30px;color:#ef4444;"><i class="fa-solid fa-triangle-exclamation" style="margin-right:6px;"></i> Lỗi tải Google Sheet: ${esc(data.error || 'Không rõ nguyên nhân')}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="13" style="text-align:center;padding:30px;color:#ef4444;"><i class="fa-solid fa-triangle-exclamation" style="margin-right:6px;"></i> Lỗi tải Google Sheet: ${esc(data.error || 'Không rõ nguyên nhân')}</td></tr>`;
       return;
     }
 
@@ -5714,6 +5902,8 @@ async function loadBypassData(force = false) {
     document.getElementById('bpStatDat').textContent = stats.dat_count || 0;
     document.getElementById('bpStatKhongDat').textContent = stats.khong_dat_count || 0;
     document.getElementById('bpStatMatTinHieu').textContent = stats.mat_tin_hieu_count || 0;
+    const htdtEl = document.getElementById('bpStatHaTangDoiTac');
+    if (htdtEl) htdtEl.textContent = stats.ha_tang_doi_tac_count || 0;
 
     // Cập nhật badge trên thanh Tab
     const badge = document.getElementById('bypassPendingBadge');
@@ -5735,7 +5925,7 @@ async function loadBypassData(force = false) {
 
     filterBypassRows();
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="12" style="text-align:center;padding:30px;color:#ef4444;"><i class="fa-solid fa-triangle-exclamation"></i> Lỗi kết nối máy chủ: ${esc(err.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="13" style="text-align:center;padding:30px;color:#ef4444;"><i class="fa-solid fa-triangle-exclamation"></i> Lỗi kết nối máy chủ: ${esc(err.message)}</td></tr>`;
   }
 }
 
@@ -5759,9 +5949,15 @@ function filterBypassRows() {
       const sh = (r.suy_hao || '').toLowerCase();
       if (!sh.includes('mất tín hiệu')) return false;
     }
+    if (filterStatus === 'ha_tang_doi_tac') {
+      const sh = (r.suy_hao || '').toLowerCase();
+      const td = (r.tap_diem || '').toLowerCase();
+      if (!sh.includes('hạ tầng đối tác') && !td.includes('/hb')) return false;
+    }
 
     if (search) {
       const matchSearch = (r.shd || '').toLowerCase().includes(search) ||
+                          (r.tap_diem || '').toLowerCase().includes(search) ||
                           (r.account_inside || '').toLowerCase().includes(search) ||
                           (r.msnv || '').toLowerCase().includes(search) ||
                           (r.email || '').toLowerCase().includes(search) ||
@@ -5867,10 +6063,31 @@ function changeBypassPageSize(size) {
   renderBypassPagedTable();
 }
 
+function formatBypassSuyHaoBadge(suyHao) {
+  if (!suyHao) return `<span style="color:#94a3b8;">—</span>`;
+  const lower = suyHao.toLowerCase();
+  if (lower.includes('hạ tầng đối tác')) {
+    return `<span style="display:inline-block;padding:3px 8px;border-radius:12px;font-size:0.75rem;font-weight:700;background:#ede9fe;color:#6d28d9;border:1px solid #c4b5fd;white-space:nowrap;"><i class="fa-solid fa-building-shield"></i> Hạ tầng đối tác</span>`;
+  }
+  if (lower.includes('mất tín hiệu')) {
+    return `<span style="display:inline-block;padding:3px 8px;border-radius:12px;font-size:0.75rem;font-weight:700;background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;white-space:nowrap;"><i class="fa-solid fa-triangle-exclamation"></i> Mất Tín Hiệu</span>`;
+  }
+  return `<span style="display:inline-block;padding:3px 8px;border-radius:12px;font-size:0.75rem;font-weight:700;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0;font-family:monospace;white-space:nowrap;">${esc(suyHao)}</span>`;
+}
+
+function formatBypassTapDiemBadge(tapDiem) {
+  if (!tapDiem) return `<span style="color:#94a3b8;">—</span>`;
+  const isHb = /\/\s*hb(?:\b|[-_/\s]|$)/i.test(tapDiem);
+  if (isHb) {
+    return `<span style="display:inline-block;padding:3px 8px;border-radius:8px;font-size:0.73rem;font-weight:700;background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;font-family:monospace;white-space:nowrap;" title="Tập điểm Hạ tầng đối tác (/HB)">${esc(tapDiem)}</span>`;
+  }
+  return `<span style="font-family:monospace;font-size:0.74rem;font-weight:600;color:#334155;white-space:nowrap;">${esc(tapDiem)}</span>`;
+}
+
 function renderBypassTable(rows) {
   const tbody = document.getElementById('bpTableBody');
   if (!rows || rows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="12" style="text-align:center;padding:35px;color:var(--text-muted);"><i class="fa-solid fa-inbox" style="font-size:1.5rem;display:block;margin-bottom:8px;"></i> Không có hợp đồng nào phù hợp bộ lọc</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="13" style="text-align:center;padding:35px;color:var(--text-muted);"><i class="fa-solid fa-inbox" style="font-size:1.5rem;display:block;margin-bottom:8px;"></i> Không có hợp đồng nào phù hợp bộ lọc</td></tr>`;
     return;
   }
 
@@ -5887,14 +6104,8 @@ function renderBypassTable(rows) {
       }
     }
 
-    let shBadge = `<span style="color:#94a3b8;">—</span>`;
-    if (r.suy_hao) {
-      if (r.suy_hao.toLowerCase().includes('mất tín hiệu')) {
-        shBadge = `<span style="display:inline-block;padding:3px 8px;border-radius:12px;font-size:0.75rem;font-weight:700;background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;white-space:nowrap;"><i class="fa-solid fa-triangle-exclamation"></i> Mất Tín Hiệu</span>`;
-      } else {
-        shBadge = `<span style="display:inline-block;padding:3px 8px;border-radius:12px;font-size:0.75rem;font-weight:700;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0;font-family:monospace;white-space:nowrap;">${esc(r.suy_hao)}</span>`;
-      }
-    }
+    const shBadge = formatBypassSuyHaoBadge(r.suy_hao);
+    const tdBadge = formatBypassTapDiemBadge(r.tap_diem);
 
     let syncBadge = `<span style="color:#94a3b8;font-size:0.75rem;white-space:nowrap;">Chưa đồng bộ</span>`;
     if (r.synced || r.sync_status === 'synced') {
@@ -5922,6 +6133,7 @@ function renderBypassTable(rows) {
       <td style="text-align:center;padding:8px 6px;white-space:nowrap;"><span style="background:#f1f5f9;color:#475569;padding:2px 8px;border-radius:4px;font-size:0.73rem;font-weight:600;">${esc(r.thao_tac || '—')}</span></td>
       <td style="text-align:center;padding:8px 6px;white-space:nowrap;" id="bpHkCell-${r.row_num}">${hkBadge}</td>
       <td style="text-align:center;padding:8px 6px;white-space:nowrap;" id="bpShCell-${r.row_num}">${shBadge}</td>
+      <td style="text-align:center;padding:8px 6px;white-space:nowrap;" id="bpTdCell-${r.row_num}">${tdBadge}</td>
       <td style="text-align:center;padding:8px 6px;white-space:nowrap;" id="bpSyncCell-${r.row_num}">${syncBadge}</td>
       <td style="text-align:center;padding:8px 6px;white-space:nowrap;">
         <button class="btn btn-sm btn-secondary" onclick="checkSingleBypassRow('${esc(r.shd)}', ${r.row_num}, '${esc(r.id)}')" style="padding:3px 8px;font-size:0.72rem;white-space:nowrap;border-radius:6px;">
@@ -6022,6 +6234,7 @@ function pollBypassStatus() {
             if (rowInMem) {
               rowInMem.hau_kiem = item.hau_kiem;
               rowInMem.suy_hao = item.suy_hao;
+              if (item.tap_diem) rowInMem.tap_diem = item.tap_diem;
               rowInMem.cong_suat_thu = item.cong_suat_thu;
               rowInMem.is_empty = false;
               rowInMem.synced = item.synced;
@@ -6030,6 +6243,7 @@ function pollBypassStatus() {
 
             const hkCell = document.getElementById(`bpHkCell-${rowNum}`);
             const shCell = document.getElementById(`bpShCell-${rowNum}`);
+            const tdCell = document.getElementById(`bpTdCell-${rowNum}`);
             const syncCell = document.getElementById(`bpSyncCell-${rowNum}`);
 
             if (hkCell && item.hau_kiem) {
@@ -6043,11 +6257,11 @@ function pollBypassStatus() {
             }
 
             if (shCell && item.suy_hao) {
-              if (item.suy_hao.toLowerCase().includes('mất tín hiệu')) {
-                shCell.innerHTML = `<span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;"><i class="fa-solid fa-triangle-exclamation"></i> Mất Tín Hiệu</span>`;
-              } else {
-                shCell.innerHTML = `<span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0;font-family:monospace;">${esc(item.suy_hao)}</span>`;
-              }
+              shCell.innerHTML = formatBypassSuyHaoBadge(item.suy_hao);
+            }
+
+            if (tdCell && item.tap_diem) {
+              tdCell.innerHTML = formatBypassTapDiemBadge(item.tap_diem);
             }
 
             if (syncCell) {
@@ -6076,6 +6290,7 @@ function pollBypassStatus() {
 async function checkSingleBypassRow(shd, rowNum, id) {
   const hkCell = document.getElementById(`bpHkCell-${rowNum}`);
   const shCell = document.getElementById(`bpShCell-${rowNum}`);
+  const tdCell = document.getElementById(`bpTdCell-${rowNum}`);
   const syncCell = document.getElementById(`bpSyncCell-${rowNum}`);
 
   if (hkCell) hkCell.innerHTML = `<span style="color:#3b82f6;"><i class="fa-solid fa-spinner fa-spin"></i> Đang chạy...</span>`;
@@ -6092,6 +6307,15 @@ async function checkSingleBypassRow(shd, rowNum, id) {
       return;
     }
     const r = data.result || {};
+    const rowInMem = bpAllRows.find(row => row.row_num === rowNum || (shd && row.shd === shd));
+    if (rowInMem) {
+      if (r.hau_kiem) rowInMem.hau_kiem = r.hau_kiem;
+      if (r.suy_hao) rowInMem.suy_hao = r.suy_hao;
+      if (r.tap_diem) rowInMem.tap_diem = r.tap_diem;
+      rowInMem.synced = r.synced;
+      rowInMem.sync_msg = r.sync_msg;
+    }
+
     if (hkCell && r.hau_kiem) {
       if (r.hau_kiem.includes('ĐẠT') && !r.hau_kiem.includes('KHÔNG')) {
         hkCell.innerHTML = `<span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;background:#dcfce7;color:#15803d;border:1px solid #86efac;"><i class="fa-solid fa-circle-check"></i> ĐẠT</span>`;
@@ -6100,11 +6324,10 @@ async function checkSingleBypassRow(shd, rowNum, id) {
       }
     }
     if (shCell && r.suy_hao) {
-      if (r.suy_hao.toLowerCase().includes('mất tín hiệu')) {
-        shCell.innerHTML = `<span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;"><i class="fa-solid fa-triangle-exclamation"></i> Mất Tín Hiệu</span>`;
-      } else {
-        shCell.innerHTML = `<span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0;font-family:monospace;">${esc(r.suy_hao)}</span>`;
-      }
+      shCell.innerHTML = formatBypassSuyHaoBadge(r.suy_hao);
+    }
+    if (tdCell && r.tap_diem) {
+      tdCell.innerHTML = formatBypassTapDiemBadge(r.tap_diem);
     }
     if (syncCell) {
       if (r.synced) {
@@ -6143,6 +6366,7 @@ async function syncSelectedBypassRows() {
     let row = bpAllRows.find(r => r.row_num === rowNum);
     let hauKiem = row ? row.hau_kiem : '';
     let suyHao = row ? row.suy_hao : '';
+    let tapDiem = row ? (row.tap_diem || '') : '';
 
     // Fallback nếu trong DOM đã hiển thị kết quả
     if (!hauKiem) {
@@ -6159,6 +6383,12 @@ async function syncSelectedBypassRows() {
         suyHao = shEl.textContent.trim();
       }
     }
+    if (!tapDiem) {
+      const tdEl = document.getElementById(`bpTdCell-${rowNum}`);
+      if (tdEl && tdEl.textContent && tdEl.textContent.trim() !== '—') {
+        tapDiem = tdEl.textContent.trim();
+      }
+    }
 
     if (hauKiem) {
       updates.push({
@@ -6166,7 +6396,9 @@ async function syncSelectedBypassRows() {
         id: cb.dataset.id || (row ? row.id : String(rowNum - 1)),
         shd: cb.dataset.shd || (row ? row.shd : ''),
         hau_kiem: hauKiem,
-        suy_hao: suyHao
+        suy_hao: suyHao,
+        tap_diem: tapDiem,
+        col_n: tapDiem
       });
     }
   });
@@ -6316,6 +6548,15 @@ async function pollAutoBypassState() {
     if (lastResult && st.last_result) {
       lastResult.textContent = st.last_result;
     }
+
+    const r24Next = document.getElementById('bpReview24hNextRun');
+    const r24Last = document.getElementById('bpReview24hLastRun');
+    const r24Res = document.getElementById('bpReview24hLastResult');
+    if (r24Next) r24Next.textContent = st.next_review_24h || '--:--:--';
+    if (r24Last) r24Last.textContent = st.last_review_24h || 'Chưa chạy';
+    if (r24Res && st.last_review_24h_result) {
+      r24Res.textContent = st.last_review_24h_result;
+    }
   } catch (err) {
     console.warn('Lỗi đọc auto bypass status:', err);
   }
@@ -6364,6 +6605,142 @@ async function triggerAutoBypassNow() {
   }
 }
 
+async function triggerReviewFailedBypassNow() {
+  if (confirm('Kích hoạt Review toàn bộ HĐ KHÔNG ĐẠT ngay lập tức?\n\nHệ thống sẽ tra cứu lại MYBAE cho tất cả các HĐ đang KHÔNG ĐẠT và cập nhật trạng thái mới nhất vào cột Hậu Kiểm, Suy Hao Hậu Kiểm và Tập điểm (Cột N) trên Sheet.')) {
+    try {
+      document.getElementById('btnStartBypass').style.display = 'none';
+      document.getElementById('btnStopBypass').style.display = 'inline-block';
+      document.getElementById('bpProgressBox').style.display = 'block';
+      document.getElementById('bypassRunningDot').style.display = 'inline-block';
+
+      const res = await fetch('/api/bypass/review_failed_now', { method: 'POST' });
+      const data = await res.json();
+      if (!data.success) {
+        alert(data.message || 'Không thể khởi chạy Review HĐ Không Đạt');
+        stopBypassCheckUI();
+        return;
+      }
+      pollBypassStatus();
+      pollAutoBypassState();
+    } catch (err) {
+      alert('Lỗi khởi chạy Review HĐ Không Đạt: ' + err.message);
+      stopBypassCheckUI();
+    }
+  }
+}
+
+// ── TOÀN TRÌNH 360 QUALITY (TỰ ĐỘNG 12:00 MỖI NGÀY) ─────────────
+let q360WasRunning = false;
+let q360PreviewLoaded = false;
+
+async function pollQ360AutoState() {
+  try {
+    const res = await fetch('/api/q360/auto_status');
+    const data = await res.json();
+    const st = data.state || {};
+    const toggle = document.getElementById('q360AutoToggle');
+    const timeInp = document.getElementById('q360AutoTime');
+    if (!toggle) return;
+    if (document.activeElement !== toggle) toggle.checked = !!st.enabled;
+    if (document.activeElement !== timeInp && st.run_time) timeInp.value = st.run_time;
+
+    const badge = document.getElementById('q360AutoBadge');
+    const icon = document.getElementById('q360AutoIcon');
+    if (st.running) {
+      badge.style.background = '#7c3aed'; badge.style.color = '#fff';
+      badge.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> ĐANG CHẠY';
+    } else if (st.enabled) {
+      badge.style.background = '#10b981'; badge.style.color = '#fff';
+      badge.innerHTML = `<i class="fa-solid fa-circle-check"></i> ĐANG BẬT (${esc(st.run_time || '12:00')} mỗi ngày)`;
+    } else {
+      badge.style.background = '#e2e8f0'; badge.style.color = '#64748b';
+      badge.innerHTML = '⚪ ĐANG TẮT';
+    }
+    if (icon) icon.className = st.running ? 'fa-solid fa-robot fa-bounce' : 'fa-solid fa-robot';
+
+    let nextTxt = st.enabled ? (st.next_run || '--') : 'Đang tắt';
+    if (st.enabled && st.remaining_seconds > 0) {
+      const h = Math.floor(st.remaining_seconds / 3600), m = Math.floor((st.remaining_seconds % 3600) / 60);
+      nextTxt += ` (còn ${h}g ${m}p)`;
+    }
+    document.getElementById('q360NextRun').textContent = nextTxt;
+    document.getElementById('q360LastRun').textContent = st.last_run || 'Chưa chạy';
+    document.getElementById('q360LastResult').textContent = st.last_result || '';
+
+    const sm = st.summary || {};
+    if (sm.eligible !== undefined) {
+      document.getElementById('q360StatEligible').textContent = sm.eligible || 0;
+      document.getElementById('q360StatWithBt').textContent = sm.with_bt || 0;
+      document.getElementById('q360StatAnalyzed').textContent = sm.analyzed || 0;
+    } else if (!q360PreviewLoaded) {
+      q360PreviewLoaded = true;
+      fetch('/api/q360/preview').then(r => r.json()).then(p => {
+        if (p.success) document.getElementById('q360StatEligible').textContent = p.total_eligible || 0;
+      }).catch(() => {});
+    }
+
+    const stepBox = document.getElementById('q360Step');
+    stepBox.style.display = st.running ? 'inline' : 'none';
+    document.getElementById('q360StepText').textContent = st.step || 'Đang xử lý...';
+    document.getElementById('q360RunNowBtn').disabled = !!st.running;
+
+    const logBox = document.getElementById('q360LogBox');
+    const colors = { error: '#f87171', warning: '#fbbf24', info: '#e2e8f0' };
+    logBox.innerHTML = (st.logs || []).map(l =>
+      `<div style="color:${colors[l.level] || '#e2e8f0'}">[${esc(l.time)}] ${esc(l.msg)}</div>`).join('') || '<div style="color:#94a3b8;">Chưa có nhật ký</div>';
+
+    // Vừa chạy xong → tải lại kết quả 360 Quality
+    if (q360WasRunning && !st.running && typeof loadBehaviorAnalysis === 'function') {
+      loadBehaviorAnalysis(1);
+    }
+    q360WasRunning = !!st.running;
+  } catch (err) {
+    console.warn('Lỗi đọc trạng thái Toàn trình 360:', err);
+  }
+}
+
+async function saveQ360AutoConfig() {
+  const enabled = document.getElementById('q360AutoToggle').checked;
+  const run_time = document.getElementById('q360AutoTime').value || '12:00';
+  try {
+    await fetch('/api/q360/auto_config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled, run_time })
+    });
+    pollQ360AutoState();
+  } catch (err) {
+    alert('Lỗi lưu cấu hình Toàn trình 360: ' + err.message);
+  }
+}
+
+async function runQ360Now() {
+  if (!confirm('Chạy ngay Toàn trình 360 Quality?\n\nHệ thống sẽ phân tích Bảo Trì cho các HĐ có lịch sử Toàn trình tự động và đã có Data Bảo Trì mới.')) return;
+  try {
+    const res = await fetch('/api/q360/run_now', { method: 'POST' });
+    const data = await res.json();
+    if (!data.success) alert(data.message || 'Không thể khởi chạy');
+    const lb = document.getElementById('q360LogBox');
+    if (lb) lb.style.display = 'block';
+    setTimeout(pollQ360AutoState, 800);
+  } catch (err) {
+    alert('Lỗi: ' + err.message);
+  }
+}
+
+function toggleQ360Logs() {
+  const box = document.getElementById('q360LogBox');
+  const chev = document.getElementById('q360LogChevron');
+  const show = box.style.display === 'none';
+  box.style.display = show ? 'block' : 'none';
+  chev.className = show ? 'fa-solid fa-chevron-up' : 'fa-solid fa-chevron-down';
+}
+
+setInterval(() => {
+  const tab = document.getElementById('behavior-tab');
+  if (tab && (tab.classList.contains('active') || q360WasRunning)) pollQ360AutoState();
+}, 3000);
+
 // Khởi chạy vòng lặp cập nhật đếm ngược mỗi 2 giây
 setInterval(pollAutoBypassState, 2000);
 document.addEventListener('DOMContentLoaded', () => {
@@ -6371,6 +6748,260 @@ document.addEventListener('DOMContentLoaded', () => {
   loadBypassData();
 });
 
+/* ═══ SIDEBAR UI & BREADCRUMB CONTROLLER (PURE UI, ZERO LOGIC IMPACT) ═══ */
+const SIDEBAR_GROUPS_STORAGE_KEY = 'mybae_sidebar_groups_v1';
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'mybae_sidebar_collapsed_v1';
+
+function getSavedSidebarGroups() {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_GROUPS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveSidebarGroups(stateObj) {
+  try {
+    localStorage.setItem(SIDEBAR_GROUPS_STORAGE_KEY, JSON.stringify(stateObj));
+  } catch (e) {}
+}
+
+function toggleSidebarGroup(groupKey) {
+  const sidebar = document.getElementById('appSidebar');
+  if (sidebar && sidebar.classList.contains('sidebar-collapsed') && window.innerWidth > 900) {
+    return;
+  }
+  const groupEl = document.querySelector(`.sidebar-group[data-group="${groupKey}"]`);
+  if (!groupEl) return;
+  const isCollapsed = groupEl.classList.toggle('group-collapsed');
+  const saved = getSavedSidebarGroups();
+  saved[groupKey] = isCollapsed;
+  saveSidebarGroups(saved);
+}
+
+function applySidebarCollapsedState(collapsed) {
+  const sidebar = document.getElementById('appSidebar');
+  const icon = document.getElementById('sidebarCollapseIcon');
+  if (!sidebar) return;
+  sidebar.classList.toggle('sidebar-collapsed', !!collapsed);
+  if (icon) {
+    icon.className = collapsed ? 'fa-solid fa-angles-right' : 'fa-solid fa-angles-left';
+  }
+  hideSidebarFixedTooltip();
+}
+
+function toggleAppSidebar() {
+  const sidebar = document.getElementById('appSidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  if (!sidebar) return;
+
+  if (window.innerWidth <= 900) {
+    const isOpen = sidebar.classList.toggle('mobile-open');
+    if (backdrop) backdrop.classList.toggle('show', isOpen);
+    return;
+  }
+
+  const nextCollapsed = !sidebar.classList.contains('sidebar-collapsed');
+  applySidebarCollapsedState(nextCollapsed);
+  try {
+    localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, nextCollapsed ? '1' : '0');
+  } catch (e) {}
+}
+
+function closeMobileSidebar() {
+  const sidebar = document.getElementById('appSidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  if (sidebar) sidebar.classList.remove('mobile-open');
+  if (backdrop) backdrop.classList.remove('show');
+}
+
+function showSidebarFixedTooltip(btnEl) {
+  const sidebar = document.getElementById('appSidebar');
+  const tooltip = document.getElementById('sidebarFixedTooltip');
+  if (!sidebar || !tooltip || !btnEl) return;
+  if (!sidebar.classList.contains('sidebar-collapsed') || window.innerWidth <= 900) {
+    tooltip.classList.remove('visible');
+    return;
+  }
+  const label = btnEl.getAttribute('data-tab-label') || btnEl.getAttribute('title') || '';
+  if (!label) return;
+  const rect = btnEl.getBoundingClientRect();
+  tooltip.textContent = label;
+  tooltip.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
+  tooltip.style.left = `${Math.round(rect.right + 10)}px`;
+  tooltip.classList.add('visible');
+}
+
+function hideSidebarFixedTooltip() {
+  const tooltip = document.getElementById('sidebarFixedTooltip');
+  if (tooltip) tooltip.classList.remove('visible');
+}
+
+function syncSidebarActiveState() {
+  // 1. Bảo toàn trạng thái active của sub-tab trong Lịch Sử Chạy khi switchTab xóa .nav-tab.active
+  const histAnalysisBtn = document.getElementById('subtabBtn-hist-analysis');
+  const histNoteBtn = document.getElementById('subtabBtn-hist-note');
+  const histNotePanel = document.getElementById('subpanel-hist-note');
+  if (histAnalysisBtn && histNoteBtn) {
+    const isNoteShowing = histNotePanel && histNotePanel.style.display === 'block';
+    if (!histAnalysisBtn.classList.contains('active') && !histNoteBtn.classList.contains('active')) {
+      if (isNoteShowing) {
+        histNoteBtn.classList.add('active');
+      } else {
+        histAnalysisBtn.classList.add('active');
+      }
+    }
+  }
+
+  // 2. Xác định nút active trên sidebar
+  const activeBtn = document.querySelector('#appSidebar .nav-tab.active');
+  if (!activeBtn) return;
+
+  // 3. Cập nhật Breadcrumb
+  const groupLabel = activeBtn.getAttribute('data-group-label') || 'Hệ thống';
+  const tabLabel = activeBtn.getAttribute('data-tab-label') || activeBtn.textContent.trim();
+  const bcGroup = document.getElementById('bcGroupText');
+  const bcCurrent = document.getElementById('bcCurrentText');
+  if (bcGroup) bcGroup.textContent = groupLabel;
+  if (bcCurrent) bcCurrent.textContent = tabLabel;
+
+  // 4. Tự động mở nhóm đang thu gọn nếu chứa tab active
+  const parentGroup = activeBtn.closest('.sidebar-group');
+  if (parentGroup && parentGroup.classList.contains('group-collapsed')) {
+    parentGroup.classList.remove('group-collapsed');
+    const gKey = parentGroup.getAttribute('data-group');
+    if (gKey) {
+      const saved = getSavedSidebarGroups();
+      saved[gKey] = false;
+      saveSidebarGroups(saved);
+    }
+  }
+
+  // 5. Đóng drawer trên mobile khi chuyển tab
+  if (window.innerWidth <= 900) {
+    closeMobileSidebar();
+  }
+}
+
+function syncSidebarFooter() {
+  // 1. Đồng bộ tên người dùng & Avatar từ biến/DOM sẵn có
+  const authorEl = document.getElementById('headerAuthorText');
+  const defaultAuthor = authorEl ? authorEl.textContent.trim() : 'phongnh5';
+  const activeUser = (typeof _activeAccountId === 'string' && _activeAccountId.trim()) ? _activeAccountId.trim() : defaultAuthor;
+
+  const userNameEl = document.getElementById('sidebarUserName');
+  const avatarEl = document.getElementById('sidebarUserAvatar');
+  if (userNameEl) userNameEl.textContent = activeUser;
+  if (avatarEl) {
+    const clean = activeUser.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    avatarEl.textContent = clean.slice(0, 2) || 'US';
+  }
+
+  // 2. Đồng bộ Chi nhánh từ currentSelectedBranch / #headerBranchText
+  const headerBranchEl = document.getElementById('headerBranchText');
+  const branchFromVar = (typeof currentSelectedBranch === 'string' && currentSelectedBranch.trim())
+    ? `CN: ${currentSelectedBranch.trim()}`
+    : '';
+  const branchFromDom = headerBranchEl ? headerBranchEl.textContent.trim() : '';
+  const finalBranch = branchFromVar || (branchFromDom && branchFromDom !== 'Chi Nhánh' && branchFromDom !== 'Chọn Chi Nhánh' ? branchFromDom : 'CN: SG01');
+
+  const sbBranchEl = document.getElementById('sidebarBranchText');
+  if (sbBranchEl) sbBranchEl.textContent = finalBranch;
+
+  // 3. Đồng bộ trạng thái đăng nhập từ #loginBadge & #loginText
+  const loginBadge = document.getElementById('loginBadge');
+  const loginText = document.getElementById('loginText');
+  const sbDot = document.getElementById('sidebarLoginDot');
+  const sbLoginText = document.getElementById('sidebarLoginText');
+
+  let statusKey = 'idle';
+  if (loginBadge) {
+    if (loginBadge.classList.contains('badge-ok')) statusKey = 'ok';
+    else if (loginBadge.classList.contains('badge-pending')) statusKey = 'pending';
+    else if (loginBadge.classList.contains('badge-error')) statusKey = 'error';
+  }
+  const statusLabel = loginText ? loginText.textContent.trim() : 'Chưa đăng nhập';
+
+  if (sbDot) {
+    sbDot.className = `sidebar-login-dot ${statusKey}`;
+  }
+  if (sbLoginText) {
+    sbLoginText.textContent = statusLabel;
+  }
+
+  const footerEl = document.getElementById('sidebarFooter');
+  if (footerEl) {
+    footerEl.title = `${activeUser} • ${finalBranch} • ${statusLabel}`;
+  }
+}
+
+function initSidebarUI() {
+  // Khôi phục trạng thái thu gọn nhóm từ localStorage
+  const savedGroups = getSavedSidebarGroups();
+  document.querySelectorAll('.sidebar-group[data-group]').forEach(groupEl => {
+    const gKey = groupEl.getAttribute('data-group');
+    if (savedGroups[gKey] === true) {
+      groupEl.classList.add('group-collapsed');
+    }
+  });
+
+  // Khôi phục trạng thái thu gọn sidebar (64px) từ localStorage
+  try {
+    const savedCollapsed = localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === '1';
+    applySidebarCollapsedState(savedCollapsed);
+  } catch (e) {}
+
+  // Gắn sự kiện hover tooltip cố định cho các nút trên sidebar
+  document.querySelectorAll('#appSidebar .nav-tab').forEach(btn => {
+    btn.addEventListener('mouseenter', () => showSidebarFixedTooltip(btn));
+    btn.addEventListener('mouseleave', hideSidebarFixedTooltip);
+    btn.addEventListener('focus', () => showSidebarFixedTooltip(btn));
+    btn.addEventListener('blur', hideSidebarFixedTooltip);
+  });
+
+  // Chạy đồng bộ ngay lập tức lúc khởi tạo (Yêu cầu #4)
+  syncSidebarActiveState();
+  syncSidebarFooter();
+
+  // Khởi tạo MutationObserver theo dõi thay đổi tab và trạng thái đăng nhập/chi nhánh
+  const tabObserver = new MutationObserver(() => {
+    syncSidebarActiveState();
+  });
+  document.querySelectorAll('.tab-panel').forEach(panel => {
+    tabObserver.observe(panel, { attributes: true, attributeFilter: ['class'] });
+  });
+
+  const footerObserver = new MutationObserver(() => {
+    syncSidebarFooter();
+  });
+  ['loginBadge', 'loginText', 'headerBranchText', 'accountSelector'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      footerObserver.observe(el, {
+        attributes: true,
+        childList: true,
+        characterData: true,
+        subtree: true
+      });
+    }
+  });
+}
+
+// Phím tắt Ctrl+B thu gọn / mở rộng sidebar
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) {
+    e.preventDefault();
+    toggleAppSidebar();
+  }
+});
+
+// Chạy ngay lập tức 1 lần khi script nạp xong và lặp lại khi DOMContentLoaded
+initSidebarUI();
+document.addEventListener('DOMContentLoaded', () => {
+  syncSidebarActiveState();
+  syncSidebarFooter();
+});
 
 </script>
 </body>

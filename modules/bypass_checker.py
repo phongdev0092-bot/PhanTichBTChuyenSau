@@ -38,40 +38,56 @@ DEFAULT_BYPASS_SHEET_ID = getattr(config, "BYPASS_SHEET_ID", "1Sw-qSbLzvVdcW4rj7
 DEFAULT_BYPASS_SHEET_GID = getattr(config, "BYPASS_SHEET_GID", "0")
 
 # ──────────────────────────────────────────────
-#  CÁC QUY TẮC ĐÁNH GIÁ CÔNG SUẤT THU (RX POWER)
+#  CÁC QUY TẮC ĐÁNH GIÁ CÔNG SUẤT THU (RX POWER) & TẬP ĐIỂM
 # ──────────────────────────────────────────────
-def evaluate_bypass_power(raw_power: str) -> tuple[str, str, float | None]:
+def is_hb_tap_diem(tap_diem: str) -> bool:
+    """
+    Kiểm tra tập điểm có định dạng '/HB' (Hạ tầng đối tác) hay không.
+    Ví dụ: 'HCMV750.0016/HB', 'HCMV750.0016/HB-10/10-G'
+    """
+    if not tap_diem:
+        return False
+    td_up = str(tap_diem).strip().upper()
+    return bool(re.search(r'/\s*HB(?:\b|[-_/\s]|$)', td_up))
+
+
+def evaluate_bypass_power(raw_power: str, tap_diem: str = "") -> tuple[str, str, float | None]:
     """
     Quy tắc hậu kiểm bypass theo yêu cầu:
     - Công suất nếu <= -23.5 dBm thì KHÔNG ĐẠT và note suy hao vào cột Suy Hao Hậu Kiểm
     - Nếu suy hao -10 dBm đến -23.5 dBm : ĐẠT và note suy hao vào cột Suy Hao Hậu Kiểm
     - Nếu suy hao > -10 dBm đến dương thì : Mất tín hiệu - KHÔNG ĐẠT và note "Mất Tín Hiệu"
+    - Nếu Hậu Kiểm KHÔNG ĐẠT và Tập điểm có định dạng '/HB' thì Suy Hao Hậu Kiểm điền là "Hạ tầng đối tác"
+      chứ không mặc định là "Mất Tín Hiệu" nữa.
 
     Returns: (hau_kiem, suy_hao_note, val_float)
     """
+    is_hb = is_hb_tap_diem(tap_diem)
+    default_fail_note = "Hạ tầng đối tác" if is_hb else "Mất Tín Hiệu"
+
     if not raw_power or str(raw_power).strip() in ("", "—", "None", "nan", "null", "Unknown"):
-        return "KHÔNG ĐẠT", "Mất Tín Hiệu", None
+        return "KHÔNG ĐẠT", default_fail_note, None
 
     s = str(raw_power).strip()
     s_low = s.lower()
 
     if "mất tín hiệu" in s_low or "đứt cáp" in s_low or "mất kết nối" in s_low:
-        return "KHÔNG ĐẠT", "Mất Tín Hiệu", 0.0
+        return "KHÔNG ĐẠT", default_fail_note, 0.0
 
     # Trích xuất số thực đầu tiên
     m = re.search(r'[-+]?\d+(?:[.,]\d+)?', s)
     if not m:
-        return "KHÔNG ĐẠT", "Mất Tín Hiệu", None
+        return "KHÔNG ĐẠT", default_fail_note, None
 
     try:
         val = float(m.group(0).replace(",", "."))
     except Exception:
-        return "KHÔNG ĐẠT", "Mất Tín Hiệu", None
+        return "KHÔNG ĐẠT", default_fail_note, None
 
     # Xét các khoảng giá trị:
     # 1. > -10.0 dBm đến dương (bao gồm 0.0 dBm, số dương hoặc tín hiệu quá cao bất thường)
     if val > -10.0:
-        return "KHÔNG ĐẠT", "Mất Tín Hiệu", val
+        return "KHÔNG ĐẠT", default_fail_note, val
 
     # 2. Khoảng đạt chuẩn: -10.0 dBm đến -23.5 dBm (-23.5 < val <= -10.0)
     elif -23.5 < val <= -10.0:
@@ -79,7 +95,7 @@ def evaluate_bypass_power(raw_power: str) -> tuple[str, str, float | None]:
 
     # 3. Suy hao cao: <= -23.5 dBm
     else:
-        return "KHÔNG ĐẠT", f"{val:.2f} dBm", val
+        return "KHÔNG ĐẠT", ("Hạ tầng đối tác" if is_hb else f"{val:.2f} dBm"), val
 
 
 # ──────────────────────────────────────────────
@@ -147,7 +163,8 @@ def fetch_bypass_data(sheet_id: str = None, gid: str = None) -> dict:
         "completed_count": 0,
         "dat_count": 0,
         "khong_dat_count": 0,
-        "mat_tin_hieu_count": 0
+        "mat_tin_hieu_count": 0,
+        "ha_tang_doi_tac_count": 0
     }
 
     for idx, row in df.iterrows():
@@ -165,6 +182,7 @@ def fetch_bypass_data(sheet_id: str = None, gid: str = None) -> dict:
         thao_tac = get_col_val(row, 9, ["Thao Tác", "Thao Tac"])
         hau_kiem = get_col_val(row, 10, ["Hậu kiểm", "Hau kiem", "Hậu Kiểm"])
         suy_hao = get_col_val(row, 11, ["Suy Hao Hậu Kiểm", "Suy hao hậu kiểm", "Suy Hao"])
+        tap_diem = get_col_val(row, 13, ["Tập điểm", "Tập Điểm", "Tap diem", "Tap Diem", "Cột N"])
 
         # Kiểm tra trạng thái rỗng của Hậu kiểm
         is_empty = (not hau_kiem) or (hau_kiem.lower() in ("nan", "none", "null", "—", "-"))
@@ -178,6 +196,8 @@ def fetch_bypass_data(sheet_id: str = None, gid: str = None) -> dict:
                 stats["khong_dat_count"] += 1
                 if "mất tín hiệu" in suy_hao.lower():
                     stats["mat_tin_hieu_count"] += 1
+                elif "hạ tầng đối tác" in suy_hao.lower():
+                    stats["ha_tang_doi_tac_count"] += 1
                 status_badge = "khong_dat"
             elif "đạt" in hau_kiem.lower():
                 stats["dat_count"] += 1
@@ -199,6 +219,7 @@ def fetch_bypass_data(sheet_id: str = None, gid: str = None) -> dict:
             "thao_tac": thao_tac,
             "hau_kiem": "" if is_empty else hau_kiem,
             "suy_hao": suy_hao if pd.notna(suy_hao) else "",
+            "tap_diem": tap_diem if pd.notna(tap_diem) else "",
             "is_empty": is_empty,
             "status_badge": status_badge,
             "sync_status": "synced" if not is_empty else "pending"
@@ -216,18 +237,31 @@ def fetch_bypass_data(sheet_id: str = None, gid: str = None) -> dict:
 
 
 # ──────────────────────────────────────────────
-#  TRA CỨU CÔNG SUẤT HỢP ĐỒNG TRÊN MYBAE
+#  TRA CỨU CÔNG SUẤT & TẬP ĐIỂM HỢP ĐỒNG TRÊN MYBAE
 # ──────────────────────────────────────────────
+_SYS_TAB_LABELS = {
+    "Cổng tập điểm", "Cong tap diem", "Công suất thu", "Cong suat thu",
+    "Công suất phát", "Cong suat phat", "Tên BRAS", "Trạng thái",
+    "Trạng thái modem", "Trạng thái cổng OLT", "Trạng thái OLT",
+    "Địa chỉ IP OLT", "OLT POP", "Tên OLT", "Gói cước",
+    "Tình trạng hợp đồng", "Mật khẩu PPPoE", "Tính năng IPv6 only",
+    "Địa chỉ IPv4 hệ thống", "Địa chỉ IPv6 hệ thống", "Thời điểm Online",
+    "Thời gian Online", "Số lần rớt kết nối", "Tình trạng Fsafe",
+    "Trạng thái lỗi", "Tình trạng Loop"
+}
+
+
 def check_single_contract_power(contract_number: str, step_callback=None) -> dict:
     """
-    Thực hiện tra cứu MYBAE siêu tốc cho 1 hợp đồng để lấy thông số Công suất thu (Rx Power)
-    và đánh giá Hậu Kiểm Bypass.
+    Thực hiện tra cứu MYBAE siêu tốc cho 1 hợp đồng để lấy thông số Công suất thu (Rx Power),
+    Tập điểm (gán vào cột N trên Sheet) và đánh giá Hậu Kiểm Bypass.
     """
     clean_hd = str(contract_number).strip().upper()
     if not clean_hd:
         return {
             "shd": contract_number,
             "cong_suat_thu": "",
+            "tap_diem": "",
             "hau_kiem": "KHÔNG ĐẠT",
             "suy_hao": "Mất Tín Hiệu",
             "val_pwr": None,
@@ -246,6 +280,7 @@ def check_single_contract_power(contract_number: str, step_callback=None) -> dic
         res = {
             "shd": clean_hd,
             "cong_suat_thu": "",
+            "tap_diem": "",
             "hau_kiem": "",
             "suy_hao": "",
             "val_pwr": None,
@@ -277,9 +312,9 @@ def check_single_contract_power(contract_number: str, step_callback=None) -> dic
                 step_callback(f"⏳ Chờ hệ thống MYBAE trả kết quả chẩn đoán", 3)
             _wait_results(d)
 
-            # 5. Chuyển sang tab "Thông số hệ thống" để đọc công suất thu
+            # 5. Chuyển sang tab "Thông số hệ thống" để đọc công suất thu & tập điểm
             if step_callback:
-                step_callback(f"⚡ Đọc thông số công suất thu (Rx Power)", 4)
+                step_callback(f"⚡ Đọc thông số công suất thu & Tập điểm", 4)
             _click_mui_tab(d, "Thông số hệ thống")
             time.sleep(0.5)
 
@@ -288,26 +323,45 @@ def check_single_contract_power(contract_number: str, step_callback=None) -> dic
                 _find_value_after_label(lines_sys, "Công suất thu") or
                 _find_value_after_label(lines_sys, "Cong suat thu")
             )
-            res["cong_suat_thu"] = cs_thu or ""
-            log.info(f"[{clean_hd}] Đọc được công suất thu: '{cs_thu}'")
+            if cs_thu in _SYS_TAB_LABELS:
+                cs_thu = ""
 
-            # 6. Đánh giá Hậu Kiểm & Suy Hao Hậu Kiểm theo quy tắc chuẩn
-            hau_kiem, suy_hao_note, val_pwr = evaluate_bypass_power(cs_thu)
+            tap_diem = (
+                _find_value_after_label(lines_sys, "Tập điểm") or
+                _find_value_after_label(lines_sys, "Tap diem")
+            )
+            if tap_diem in _SYS_TAB_LABELS:
+                tap_diem = ""
+            if not tap_diem:
+                cong_td = (
+                    _find_value_after_label(lines_sys, "Cổng tập điểm") or
+                    _find_value_after_label(lines_sys, "Cong tap diem")
+                )
+                if cong_td and cong_td not in _SYS_TAB_LABELS:
+                    m_td = re.match(r'^([^\s-]+(?:/HB)?)', cong_td, re.IGNORECASE)
+                    tap_diem = m_td.group(1) if m_td else cong_td
+
+            res["cong_suat_thu"] = cs_thu or ""
+            res["tap_diem"] = tap_diem or ""
+            log.info(f"[{clean_hd}] Đọc được công suất thu: '{cs_thu}' | Tập điểm: '{tap_diem}'")
+
+            # 6. Đánh giá Hậu Kiểm & Suy Hao Hậu Kiểm theo quy tắc chuẩn (kèm kiểm tra Tập điểm /HB)
+            hau_kiem, suy_hao_note, val_pwr = evaluate_bypass_power(cs_thu, tap_diem=tap_diem)
             res["hau_kiem"] = hau_kiem
             res["suy_hao"] = suy_hao_note
             res["val_pwr"] = val_pwr
 
             if step_callback:
-                step_callback(f"✅ Hoàn tất đánh giá: {hau_kiem} ({suy_hao_note})", 5)
-            log.info(f"[{clean_hd}] => Kết luận: {hau_kiem} | {suy_hao_note}")
+                step_callback(f"✅ Hoàn tất đánh giá: {hau_kiem} ({suy_hao_note}) | Tập điểm: {tap_diem or '—'}", 5)
+            log.info(f"[{clean_hd}] => Kết luận: {hau_kiem} | {suy_hao_note} | Tập điểm: {tap_diem}")
 
         except Exception as e:
             log.error(f"[{clean_hd}] ❌ Lỗi tra cứu MYBAE: {e}", exc_info=True)
             res["status"] = "error"
             res["error"] = str(e)
-            # Theo quy tắc: nếu lỗi hoặc không có tín hiệu thì đánh giá Không Đạt - Mất tín hiệu
+            # Theo quy tắc: nếu lỗi hoặc không có tín hiệu thì đánh giá Không Đạt
             res["hau_kiem"] = "KHÔNG ĐẠT"
-            res["suy_hao"] = "Mất Tín Hiệu"
+            res["suy_hao"] = "Hạ tầng đối tác" if is_hb_tap_diem(res.get("tap_diem", "")) else "Mất Tín Hiệu"
 
         finally:
             log.info(f"[{clean_hd}] Thoát HĐ...")
@@ -391,6 +445,7 @@ class BypassManager:
             "dat_count": 0,
             "khong_dat_count": 0,
             "mat_tin_hieu_count": 0,
+            "ha_tang_doi_tac_count": 0,
             "synced_count": 0,
             "logs": [],
             "results": [],
@@ -415,19 +470,20 @@ class BypassManager:
                 return True
             return False
 
-    def start_check(self, sheet_id=None, gid=None, webhook_url=None, only_empty=True, selected_rows=None):
+    def start_check(self, sheet_id=None, gid=None, webhook_url=None, only_empty=True, selected_rows=None, only_failed=False):
         with self._lock:
             if self._is_running:
                 return False, "Tiến trình Hậu kiểm Bypass đang chạy, vui lòng chờ hoàn tất."
 
             self._is_running = True
             self._cancel_requested = False
+            mode_desc = "Review lại các HĐ KHÔNG ĐẠT" if only_failed else "Hậu kiểm Bypass"
             self._state = {
                 "is_running": True,
                 "total": 0,
                 "current_index": 0,
                 "current_shd": "",
-                "current_step": "Khởi tạo và tải dữ liệu từ Google Sheet...",
+                "current_step": f"Khởi tạo và tải dữ liệu từ Google Sheet ({mode_desc})...",
                 "step_num": 1,
                 "percent": 0,
                 "completed": 0,
@@ -435,8 +491,9 @@ class BypassManager:
                 "dat_count": 0,
                 "khong_dat_count": 0,
                 "mat_tin_hieu_count": 0,
+                "ha_tang_doi_tac_count": 0,
                 "synced_count": 0,
-                "logs": [f"[{datetime.now().strftime('%H:%M:%S')}] 🚀 Bắt đầu tiến trình Hậu kiểm Bypass..."],
+                "logs": [f"[{datetime.now().strftime('%H:%M:%S')}] 🚀 Bắt đầu tiến trình {mode_desc}..."],
                 "results": [],
                 "start_time": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
                 "end_time": "",
@@ -445,14 +502,14 @@ class BypassManager:
 
         self._thread = threading.Thread(
             target=self._worker,
-            args=(sheet_id, gid, webhook_url, only_empty, selected_rows),
+            args=(sheet_id, gid, webhook_url, only_empty, selected_rows, only_failed),
             daemon=True
         )
         self._thread.start()
-        return True, "✅ Đã khởi chạy tiến trình Hậu kiểm Bypass thành công!"
+        return True, f"✅ Đã khởi chạy tiến trình {mode_desc} thành công!"
 
-    def _worker(self, sheet_id, gid, webhook_url, only_empty, selected_rows):
-        log.info("Bắt đầu luồng kiểm tra Hậu Kiểm Bypass...")
+    def _worker(self, sheet_id, gid, webhook_url, only_empty, selected_rows, only_failed=False):
+        log.info(f"Bắt đầu luồng kiểm tra Hậu Kiểm Bypass (only_empty={only_empty}, only_failed={only_failed})...")
         try:
             # 1. Tải dữ liệu từ Sheet
             sheet_data = fetch_bypass_data(sheet_id=sheet_id, gid=gid)
@@ -460,12 +517,17 @@ class BypassManager:
                 raise RuntimeError(sheet_data.get("error", "Không thể tải dữ liệu Google Sheet"))
 
             all_rows = sheet_data.get("rows", [])
-            # Lọc các dòng cần chạy: Nếu only_empty=True thì chỉ chạy dòng có Hậu kiểm trống
+            # Lọc các dòng cần chạy:
+            # - Nếu only_failed=True: chỉ chạy dòng có Hậu kiểm là KHÔNG ĐẠT (Review 24H)
+            # - Nếu only_empty=True: chỉ chạy dòng có Hậu kiểm trống
             target_rows = []
             for r in all_rows:
                 if selected_rows and r["row_num"] not in selected_rows and r["id"] not in selected_rows:
                     continue
-                if only_empty:
+                if only_failed:
+                    if "không đạt" in str(r.get("hau_kiem", "")).lower():
+                        target_rows.append(r)
+                elif only_empty:
                     if r.get("is_empty"):
                         target_rows.append(r)
                 else:
@@ -475,7 +537,7 @@ class BypassManager:
             with self._lock:
                 self._state["total"] = total
                 self._state["logs"].append(
-                    f"[{datetime.now().strftime('%H:%M:%S')}] Tìm thấy {total} hợp đồng cần hậu kiểm (Tổng số: {len(all_rows)} dòng)"
+                    f"[{datetime.now().strftime('%H:%M:%S')}] Tìm thấy {total} hợp đồng cần kiểm tra (Tổng số: {len(all_rows)} dòng)"
                 )
 
             if total == 0:
@@ -512,12 +574,17 @@ class BypassManager:
                         self._state["current_step"] = f"[{idx}/{total}] {shd}: {msg}"
                         self._state["step_num"] = snum
 
-                # Tra cứu thông số MYBAE
+                # Tra cứu thông số MYBAE (Công suất thu + Tập điểm)
                 eval_res = check_single_contract_power(shd, step_callback=_step_cb)
 
                 hau_kiem = eval_res.get("hau_kiem", "KHÔNG ĐẠT")
                 suy_hao = eval_res.get("suy_hao", "Mất Tín Hiệu")
                 cs_raw = eval_res.get("cong_suat_thu", "")
+                tap_diem = eval_res.get("tap_diem", "") or item.get("tap_diem", "")
+
+                # Nếu có sẵn tập điểm từ trước mà lần đọc này rỗng nhưng kết quả KHÔNG ĐẠT + tập điểm /HB
+                if hau_kiem == "KHÔNG ĐẠT" and is_hb_tap_diem(tap_diem) and suy_hao == "Mất Tín Hiệu":
+                    suy_hao = "Hạ tầng đối tác"
 
                 # Đồng bộ tức thì lên Google Sheet qua Webhook (nếu có cấu hình)
                 synced_ok = False
@@ -528,7 +595,9 @@ class BypassManager:
                         "id": item_id,
                         "shd": shd,
                         "hau_kiem": hau_kiem,
-                        "suy_hao": suy_hao
+                        "suy_hao": suy_hao,
+                        "tap_diem": tap_diem,
+                        "col_n": tap_diem
                     }
                     ok, msg = update_google_sheet_via_webhook(webhook_url, [update_item])
                     synced_ok = ok
@@ -541,6 +610,7 @@ class BypassManager:
                     "account_inside": item.get("account_inside", ""),
                     "ngay_cap_nhat": item.get("ngay_cap_nhat", ""),
                     "cong_suat_thu": cs_raw,
+                    "tap_diem": tap_diem,
                     "hau_kiem": hau_kiem,
                     "suy_hao": suy_hao,
                     "synced": synced_ok,
@@ -557,13 +627,15 @@ class BypassManager:
                         self._state["khong_dat_count"] += 1
                         if "Mất Tín Hiệu" in suy_hao:
                             self._state["mat_tin_hieu_count"] += 1
+                        elif "Hạ tầng đối tác" in suy_hao:
+                            self._state["ha_tang_doi_tac_count"] += 1
 
                     if synced_ok:
                         self._state["synced_count"] += 1
 
                     self._state["percent"] = int(idx / total * 100)
                     self._state["logs"].append(
-                        f"[{datetime.now().strftime('%H:%M:%S')}] [{idx}/{total}] HĐ {shd}: {hau_kiem} ({suy_hao}) | {sync_msg}"
+                        f"[{datetime.now().strftime('%H:%M:%S')}] [{idx}/{total}] HĐ {shd}: {hau_kiem} ({suy_hao}) | Tập điểm: {tap_diem or '—'} | {sync_msg}"
                     )
 
                 time.sleep(1)
@@ -576,7 +648,9 @@ class BypassManager:
                         "id": r["id"],
                         "shd": r["shd"],
                         "hau_kiem": r["hau_kiem"],
-                        "suy_hao": r["suy_hao"]
+                        "suy_hao": r["suy_hao"],
+                        "tap_diem": r.get("tap_diem", ""),
+                        "col_n": r.get("tap_diem", "")
                     }
                     for r in self._state["results"] if not r.get("synced")
                 ]
@@ -596,7 +670,7 @@ class BypassManager:
                 self._state["percent"] = 100
                 self._state["current_step"] = "✅ Hoàn tất toàn bộ danh sách Hậu kiểm Bypass!"
                 self._state["logs"].append(
-                    f"[{datetime.now().strftime('%H:%M:%S')}] 🎉 Hoàn tất: Đạt {self._state['dat_count']} | Không đạt {self._state['khong_dat_count']} | Đồng bộ Sheet {self._state['synced_count']}/{self._state['completed']}"
+                    f"[{datetime.now().strftime('%H:%M:%S')}] 🎉 Hoàn tất: Đạt {self._state['dat_count']} | Không đạt {self._state['khong_dat_count']} (Hạ tầng đối tác: {self._state['ha_tang_doi_tac_count']}, Mất tín hiệu: {self._state['mat_tin_hieu_count']}) | Đồng bộ Sheet {self._state['synced_count']}/{self._state['completed']}"
                 )
 
         except Exception as e:
@@ -619,18 +693,26 @@ bypass_manager = BypassManager()
 
 
 # ──────────────────────────────────────────────
-#  CƠ CHẾ AUTO HẬU KIỂM & ĐỒNG BỘ ĐỊNH KỲ (1 TIẾNG / LẦN)
+#  CƠ CHẾ AUTO HẬU KIỂM (1 TIẾNG/LẦN) & REVIEW HĐ KHÔNG ĐẠT (24 TIẾNG/LẦN)
 # ──────────────────────────────────────────────
 class AutoBypassScheduler:
     def __init__(self, manager: BypassManager):
         self._manager = manager
         self._lock = threading.Lock()
         self._enabled = False
-        self._interval_minutes = 60  # Mặc định 1 tiếng / lần
+        self._interval_minutes = 60  # Mặc định 1 tiếng / lần cho ca mới
         self._next_run_ts = 0
         self._last_run = ""
         self._next_run = ""
         self._last_result = ""
+
+        # Chu kỳ 24H Review tất cả HĐ Không Đạt
+        self._review_24h_interval_seconds = 24 * 3600
+        self._next_review_24h_ts = 0
+        self._last_review_24h = ""
+        self._next_review_24h = ""
+        self._last_review_24h_result = ""
+
         self._thread = None
         self._stop_event = threading.Event()
         self._logs = []
@@ -650,18 +732,24 @@ class AutoBypassScheduler:
             if enabled is not None:
                 self._enabled = bool(enabled)
                 if self._enabled:
+                    # Khởi tạo mốc Review 24H nếu chưa có
+                    if self._next_review_24h_ts <= 0:
+                        self._next_review_24h_ts = time.time() + self._review_24h_interval_seconds
+                        self._next_review_24h = datetime.fromtimestamp(self._next_review_24h_ts).strftime("%d/%m %H:%M:%S")
                     # Nếu chưa từng chạy lần nào (vừa khởi động hoặc vừa bật) hoặc yêu cầu quét sớm
                     if immediate or not self._last_run:
                         self._next_run_ts = time.time() + 15
                         self._next_run = datetime.fromtimestamp(self._next_run_ts).strftime("%H:%M:%S")
-                        self._log(f"🟢 Đã BẬT cơ chế Auto Hậu Kiểm Bypass (Chu kỳ {self._interval_minutes} phút/lần). Sẽ quét lần đầu sau 15 giây...")
+                        self._log(f"🟢 Đã BẬT Auto Hậu Kiểm Bypass (Chu kỳ {self._interval_minutes}p/lần + Review HĐ Không Đạt mỗi 24h). Quét lần đầu sau 15 giây...")
                     else:
                         self._next_run_ts = time.time() + (self._interval_minutes * 60)
                         self._next_run = datetime.fromtimestamp(self._next_run_ts).strftime("%H:%M:%S")
-                        self._log(f"🟢 Đã BẬT cơ chế Auto Hậu Kiểm Bypass (Chu kỳ {self._interval_minutes} phút/lần). Lần quét tiếp theo: {self._next_run}")
+                        self._log(f"🟢 Đã BẬT Auto Hậu Kiểm Bypass (Chu kỳ {self._interval_minutes}p/lần). Lần quét tiếp theo: {self._next_run} | Review 24h kế tiếp: {self._next_review_24h}")
                 else:
                     self._next_run_ts = 0
                     self._next_run = ""
+                    self._next_review_24h_ts = 0
+                    self._next_review_24h = ""
                     self._log("⏸️ Đã TẮT cơ chế Auto Hậu Kiểm Bypass.")
 
     def start(self):
@@ -669,7 +757,7 @@ class AutoBypassScheduler:
             self._stop_event.clear()
             self._thread = threading.Thread(target=self._loop, daemon=True)
             self._thread.start()
-            log.info("Khởi động luồng chạy ngầm Auto Bypass (1 tiếng/lần)...")
+            log.info("Khởi động luồng chạy ngầm Auto Bypass (1 tiếng/lần & Review Không Đạt 24h/lần)...")
 
     def stop(self):
         self._stop_event.set()
@@ -685,6 +773,7 @@ class AutoBypassScheduler:
         with self._lock:
             now_ts = time.time()
             rem = max(0, int(self._next_run_ts - now_ts)) if (self._enabled and self._next_run_ts > 0) else 0
+            rem_24h = max(0, int(self._next_review_24h_ts - now_ts)) if (self._enabled and self._next_review_24h_ts > 0) else 0
             return {
                 "enabled": self._enabled,
                 "interval_minutes": self._interval_minutes,
@@ -692,6 +781,10 @@ class AutoBypassScheduler:
                 "next_run": self._next_run,
                 "remaining_seconds": rem,
                 "last_result": self._last_result,
+                "last_review_24h": self._last_review_24h,
+                "next_review_24h": self._next_review_24h,
+                "review_24h_remaining_seconds": rem_24h,
+                "last_review_24h_result": self._last_review_24h_result,
                 "is_running": self._manager.is_running(),
                 "logs": list(self._logs)
             }
@@ -706,6 +799,16 @@ class AutoBypassScheduler:
                 self._next_run = datetime.fromtimestamp(self._next_run_ts).strftime("%H:%M:%S")
         threading.Thread(target=self._execute_cycle, kwargs={"manual": True}, daemon=True).start()
         return True, "🚀 Đã kích hoạt quét Sheet và Hậu kiểm Bypass ngay lập tức!"
+
+    def trigger_review_failed_now(self):
+        if self._manager.is_running():
+            return False, "Tiến trình Hậu kiểm đang chạy, vui lòng chờ."
+        with self._lock:
+            if self._enabled:
+                self._next_review_24h_ts = time.time() + self._review_24h_interval_seconds
+                self._next_review_24h = datetime.fromtimestamp(self._next_review_24h_ts).strftime("%d/%m %H:%M:%S")
+        threading.Thread(target=self._execute_review_failed_cycle, kwargs={"manual": True}, daemon=True).start()
+        return True, "🔄 Đã kích hoạt Review toàn bộ HĐ KHÔNG ĐẠT ngay lập tức!"
 
     def _execute_cycle(self, manual=False):
         tag = "[Thủ công]" if manual else "[Định kỳ 1h]"
@@ -755,7 +858,8 @@ class AutoBypassScheduler:
                 sheet_id=sheet_id,
                 gid=gid,
                 webhook_url=webhook_url,
-                only_empty=True
+                only_empty=True,
+                only_failed=False
             )
             if not ok:
                 self._log(f"⚠️ {start_msg}")
@@ -766,7 +870,11 @@ class AutoBypassScheduler:
                 time.sleep(2)
 
             st = self._manager.get_status()
-            res_summary = f"Hoàn tất: Đạt {st.get('dat_count', 0)} | Không đạt {st.get('khong_dat_count', 0)} (Mất tín hiệu {st.get('mat_tin_hieu_count', 0)}) | Đã đồng bộ Sheet: {st.get('synced_count', 0)}/{st.get('completed', 0)}"
+            res_summary = (
+                f"Hoàn tất: Đạt {st.get('dat_count', 0)} | Không đạt {st.get('khong_dat_count', 0)} "
+                f"(Hạ tầng đối tác {st.get('ha_tang_doi_tac_count', 0)}, Mất tín hiệu {st.get('mat_tin_hieu_count', 0)}) | "
+                f"Đã đồng bộ Sheet: {st.get('synced_count', 0)}/{st.get('completed', 0)}"
+            )
             self._log(f"🎉 {res_summary}")
             with self._lock:
                 self._last_run = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
@@ -777,13 +885,90 @@ class AutoBypassScheduler:
             with self._lock:
                 self._last_result = f"Lỗi: {e}"
 
+    def _execute_review_failed_cycle(self, manual=False):
+        tag = "[Review Thủ công]" if manual else "[Review Định kỳ 24H]"
+        self._log(f"🔄 {tag} Bắt đầu quét và Review lại toàn bộ HĐ KHÔNG ĐẠT trên Google Sheet...")
+        try:
+            cfg = self._get_config_hook() if self._get_config_hook else {}
+            sheet_id = cfg.get("bypass_sheet_id") or getattr(config, "BYPASS_SHEET_ID", DEFAULT_BYPASS_SHEET_ID)
+            gid = cfg.get("bypass_sheet_gid") or getattr(config, "BYPASS_SHEET_GID", DEFAULT_BYPASS_SHEET_GID)
+            webhook_url = cfg.get("bypass_webhook_url") or getattr(config, "BYPASS_WEBHOOK_URL", "")
+
+            # 1. Đảm bảo đăng nhập MYBAE
+            if self._login_hook:
+                ok_login, msg_login = self._login_hook(force_reset=False)
+                if not ok_login:
+                    self._log("Phiên MYBAE cần làm mới trước khi Review 24H, tiến hành đăng nhập lại...")
+                    ok_login, msg_login = self._login_hook(force_reset=True)
+                    if not ok_login:
+                        self._log(f"❌ Không thể đăng nhập MYBAE: {msg_login}")
+                        with self._lock:
+                            self._last_review_24h_result = f"Lỗi đăng nhập: {msg_login}"
+                        return
+
+            # 2. Đọc Sheet và lọc các dòng KHÔNG ĐẠT
+            sheet_data = fetch_bypass_data(sheet_id=sheet_id, gid=gid)
+            if not sheet_data.get("success"):
+                err = sheet_data.get("error", "Lỗi đọc Sheet")
+                self._log(f"❌ Không đọc được Google Sheet khi Review 24H: {err}")
+                with self._lock:
+                    self._last_review_24h_result = f"Lỗi đọc Sheet: {err}"
+                return
+
+            rows = sheet_data.get("rows", [])
+            failed_rows = [r for r in rows if "không đạt" in str(r.get("hau_kiem", "")).lower()]
+
+            if not failed_rows:
+                msg = f"Đã quét {len(rows)} dòng: Không có hợp đồng nào đang ở trạng thái KHÔNG ĐẠT cần Review."
+                self._log(f"✅ {msg}")
+                with self._lock:
+                    self._last_review_24h = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+                    self._last_review_24h_result = msg
+                    self._last_result = f"[Review 24H] {msg}"
+                return
+
+            self._log(f"🔎 {tag} Phát hiện {len(failed_rows)} HĐ KHÔNG ĐẠT. Tiến hành kiểm tra lại trên MYBAE và cập nhật tình trạng mới nhất...")
+
+            # 3. Khởi động tiến trình chạy chế độ only_failed=True
+            ok, start_msg = self._manager.start_check(
+                sheet_id=sheet_id,
+                gid=gid,
+                webhook_url=webhook_url,
+                only_empty=False,
+                only_failed=True
+            )
+            if not ok:
+                self._log(f"⚠️ {start_msg}")
+                return
+
+            while self._manager.is_running():
+                time.sleep(2)
+
+            st = self._manager.get_status()
+            res_summary = (
+                f"Review 24H ({len(failed_rows)} HĐ Không Đạt): Chuyển ĐẠT {st.get('dat_count', 0)} | "
+                f"Còn KHÔNG ĐẠT {st.get('khong_dat_count', 0)} (Hạ tầng đối tác {st.get('ha_tang_doi_tac_count', 0)}, Mất tín hiệu {st.get('mat_tin_hieu_count', 0)}) | "
+                f"Đồng bộ Sheet: {st.get('synced_count', 0)}/{st.get('completed', 0)}"
+            )
+            self._log(f"🎉 {res_summary}")
+            with self._lock:
+                self._last_review_24h = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+                self._last_review_24h_result = res_summary
+                self._last_result = res_summary
+
+        except Exception as e:
+            self._log(f"❌ Ngoại lệ trong chu kỳ Review 24H: {e}")
+            with self._lock:
+                self._last_review_24h_result = f"Lỗi: {e}"
+
     def _loop(self):
         while not self._stop_event.is_set():
             now_ts = time.time()
             with self._lock:
                 should_run = (self._enabled and self._next_run_ts > 0 and now_ts >= self._next_run_ts)
+                should_review_24h = (self._enabled and self._next_review_24h_ts > 0 and now_ts >= self._next_review_24h_ts)
 
-            if should_run:
+            if should_run or should_review_24h:
                 is_busy = False
                 if self._busy_hook:
                     try:
@@ -794,18 +979,32 @@ class AutoBypassScheduler:
                 if is_busy or self._manager.is_running():
                     self._log("Tiến trình đang bận hoặc hệ thống đang thực hiện tác vụ khác, dời lịch quét lại 2 phút...")
                     with self._lock:
-                        self._next_run_ts = time.time() + 120
-                        self._next_run = datetime.fromtimestamp(self._next_run_ts).strftime("%H:%M:%S")
+                        if should_run:
+                            self._next_run_ts = time.time() + 120
+                            self._next_run = datetime.fromtimestamp(self._next_run_ts).strftime("%H:%M:%S")
+                        if should_review_24h:
+                            self._next_review_24h_ts = time.time() + 120
+                            self._next_review_24h = datetime.fromtimestamp(self._next_review_24h_ts).strftime("%d/%m %H:%M:%S")
                 else:
-                    try:
-                        self._execute_cycle()
-                    finally:
-                        # Sau khi hoàn tất chu kỳ, lên lịch lần chạy tiếp theo đúng chu kỳ (1 tiếng)
-                        with self._lock:
-                            if self._enabled:
-                                self._next_run_ts = time.time() + (self._interval_minutes * 60)
-                                self._next_run = datetime.fromtimestamp(self._next_run_ts).strftime("%H:%M:%S")
-                                self._log(f"⏰ Chu kỳ kế tiếp dự kiến lúc: {self._next_run} (sau {self._interval_minutes} phút)")
+                    if should_run:
+                        try:
+                            self._execute_cycle()
+                        finally:
+                            with self._lock:
+                                if self._enabled:
+                                    self._next_run_ts = time.time() + (self._interval_minutes * 60)
+                                    self._next_run = datetime.fromtimestamp(self._next_run_ts).strftime("%H:%M:%S")
+                                    self._log(f"⏰ Chu kỳ kế tiếp dự kiến lúc: {self._next_run} (sau {self._interval_minutes} phút)")
+
+                    if should_review_24h:
+                        try:
+                            self._execute_review_failed_cycle()
+                        finally:
+                            with self._lock:
+                                if self._enabled:
+                                    self._next_review_24h_ts = time.time() + self._review_24h_interval_seconds
+                                    self._next_review_24h = datetime.fromtimestamp(self._next_review_24h_ts).strftime("%d/%m %H:%M:%S")
+                                    self._log(f"⏰ Kỳ Review 24H (HĐ Không Đạt) kế tiếp dự kiến lúc: {self._next_review_24h}")
 
             self._stop_event.wait(5)
 
@@ -848,6 +1047,7 @@ function doPost(e) {
     
     // Cột K (cột 11, 1-based): Hậu kiểm
     // Cột L (cột 12, 1-based): Suy Hao Hậu Kiểm
+    // Cột N (cột 14, 1-based): Tập điểm
     for (var i = 0; i < updates.length; i++) {
       var item = updates[i];
       var targetRow = -1;
@@ -890,11 +1090,19 @@ function doPost(e) {
           var valSh = String(item.suy_hao);
           var cellSh = sheet.getRange(targetRow, 12);
           cellSh.setValue(valSh);
-          if (valSh.toLowerCase().indexOf("mất tín hiệu") !== -1) {
+          var shLow = valSh.toLowerCase();
+          if (shLow.indexOf("mất tín hiệu") !== -1) {
             cellSh.setBackground("#ffedd5").setFontColor("#c2410c").setFontWeight("bold");
+          } else if (shLow.indexOf("hạ tầng đối tác") !== -1) {
+            cellSh.setBackground("#ede9fe").setFontColor("#6d28d9").setFontWeight("bold");
           } else {
             cellSh.setBackground("#ffffff").setFontColor("#000000").setFontWeight("normal");
           }
+        }
+        var valTd = item.tap_diem !== undefined ? item.tap_diem : item.col_n;
+        if (valTd !== undefined && valTd !== null && String(valTd).trim() !== "") {
+          var cellTd = sheet.getRange(targetRow, 14);
+          cellTd.setValue(String(valTd).trim());
         }
         updatedCount++;
       }

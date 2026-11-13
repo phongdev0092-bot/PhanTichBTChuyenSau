@@ -1,0 +1,317 @@
+"""
+quality360_auto.py – Toàn trình tự động 360 Quality
+
+Mỗi ngày vào 12:00 (cấu hình được), hệ thống tự động:
+  1. Lấy danh sách HĐ có lịch sử phân tích TRƯỚC bảo trì do *Toàn trình tự động* chạy
+     (data_source = ton_bao_tri, triggered_by = auto_flow; lịch sử cũ nhận diện qua
+     start_date/end_date rỗng + có Đội trưởng).
+  2. Đối chiếu với Data Bảo Trì hiện hữu (bảng PostgreSQL bt / bt_[donvi]): chỉ giữ HĐ
+     đã có bản ghi bảo trì hoàn tất KỂ TỪ ngày phân tích trước bảo trì gần nhất.
+  3. Chạy phân tích Bảo Trì (chế độ Đầy đủ) cho các HĐ đó → lưu lịch sử (data_source = bao_tri,
+     triggered_by = q360_auto) → tab 360 Quality tự cập nhật kết quả SAU bảo trì mới nhất.
+"""
+import os
+import json
+import time
+import logging
+import threading
+from datetime import datetime, timedelta
+
+log = logging.getLogger("quality360_auto")
+
+STATE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "q360_auto_state.json")
+
+TRIGGER_AUTO_FLOW = "auto_flow"
+TRIGGER_Q360 = "q360_auto"
+
+
+def _load_state() -> dict:
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+def _save_state(state: dict):
+    try:
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        log.warning(f"Không lưu được {STATE_FILE}: {e}")
+
+
+def is_auto_flow_run(run: dict) -> bool:
+    """Run phân tích TRƯỚC bảo trì có phải do Toàn trình tự động tạo ra không."""
+    if run.get("data_source") != "ton_bao_tri":
+        return False
+    trig = run.get("triggered_by")
+    if trig:
+        return trig == TRIGGER_AUTO_FLOW
+    # Lịch sử cũ (trước khi có nhãn triggered_by): Toàn trình không truyền khoảng ngày
+    # và luôn chạy theo Đội trưởng.
+    return (not run.get("start_date")) and (not run.get("end_date")) and bool(run.get("team_captain"))
+
+
+class Quality360AutoScheduler:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._enabled = True
+        self._run_time = "12:00"
+        self._running = False
+        self._thread = None
+        self._started = False
+        st = _load_state()
+        self._last_run = st.get("last_run")
+        self._last_run_date = st.get("last_run_date")
+        self._last_result = st.get("last_result", "")
+        self._step = ""
+        self._logs = []
+        self._summary = st.get("summary", {})
+        self._hooks = {}
+
+    # ── Cấu hình ─────────────────────────────────────────────────────────────
+    def set_hooks(self, **hooks):
+        """
+        hooks:
+          eligible()            -> {table_key: {"branch": str, "hds": {SO_HD: before_ts}}}
+          fetch_bt(hds, branch) -> list[dict] (supabase_db.get_bt_contracts_by_hd)
+          busy()                -> bool
+          ensure_login(force_reset) -> (ok, msg)
+          filter(payload)       -> dict (POST /api/filter)
+          job_state()           -> dict
+          on_config_change(enabled, run_time) -> None (lưu user_config)
+        """
+        self._hooks.update(hooks)
+
+    def configure(self, enabled=None, run_time=None):
+        with self._lock:
+            if enabled is not None:
+                self._enabled = bool(enabled)
+            if run_time:
+                try:
+                    datetime.strptime(str(run_time).strip(), "%H:%M")
+                    self._run_time = str(run_time).strip()
+                except ValueError:
+                    pass
+        cb = self._hooks.get("on_config_change")
+        if cb:
+            try:
+                cb(self._enabled, self._run_time)
+            except Exception as e:
+                log.warning(f"Lưu cấu hình 360 Auto lỗi: {e}")
+
+    def is_running(self) -> bool:
+        return self._running
+
+    # ── Trạng thái ───────────────────────────────────────────────────────────
+    def _next_run_dt(self, now=None):
+        now = now or datetime.now()
+        hh, mm = map(int, self._run_time.split(":"))
+        target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        today = now.strftime("%Y-%m-%d")
+        if now >= target and (self._last_run_date == today or now.strftime("%H:%M") >= self._grace_end()):
+            target += timedelta(days=1)
+        return target
+
+    def get_status(self) -> dict:
+        now = datetime.now()
+        nxt = self._next_run_dt(now) if self._enabled else None
+        return {
+            "enabled": self._enabled,
+            "run_time": self._run_time,
+            "running": self._running,
+            "step": self._step,
+            "last_run": self._last_run,
+            "last_result": self._last_result,
+            "next_run": nxt.strftime("%d/%m/%Y %H:%M") if nxt else None,
+            "remaining_seconds": max(0, int((nxt - now).total_seconds())) if nxt else 0,
+            "summary": dict(self._summary),
+            "logs": list(self._logs[-80:]),
+        }
+
+    def preview(self) -> dict:
+        """Đếm số HĐ đủ điều kiện (lịch sử Toàn trình) theo từng đơn vị – không chạy phân tích."""
+        elig = self._hooks["eligible"]()
+        return {
+            "groups": [{"table": k, "branch": v["branch"], "eligible": len(v["hds"])} for k, v in elig.items()],
+            "total_eligible": sum(len(v["hds"]) for v in elig.values()),
+        }
+
+    def _log(self, msg, level="info"):
+        self._logs.append({"time": datetime.now().strftime("%H:%M:%S"), "level": level, "msg": msg})
+        if len(self._logs) > 300:
+            self._logs = self._logs[-300:]
+        getattr(log, "error" if level == "error" else "warning" if level == "warning" else "info")(msg)
+
+    # ── Vòng lặp ─────────────────────────────────────────────────────────────
+    def start(self):
+        if self._started:
+            return
+        self._started = True
+        self._thread = threading.Thread(target=self._ticker, daemon=True)
+        self._thread.start()
+        log.info(f"360 Quality Auto scheduler khởi động (chạy lúc {self._run_time} mỗi ngày)")
+
+    def _ticker(self):
+        while True:
+            try:
+                now = datetime.now()
+                today = now.strftime("%Y-%m-%d")
+                if (self._enabled and not self._running and self._last_run_date != today
+                        and now.strftime("%H:%M") >= self._run_time
+                        and now.strftime("%H:%M") < self._grace_end()):
+                    self._last_run_date = today
+                    _save_state({**_load_state(), "last_run_date": today})
+                    self._run_cycle(manual=False)
+            except Exception as e:
+                log.exception(f"Lỗi ticker 360 Auto: {e}")
+            time.sleep(20)
+
+    def _grace_end(self) -> str:
+        """Cho phép bắt lịch trễ tối đa 3 tiếng (VD: app mở lại lúc 12:40 vẫn chạy bù)."""
+        hh, mm = map(int, self._run_time.split(":"))
+        end = datetime.now().replace(hour=hh, minute=mm) + timedelta(hours=3)
+        return "23:59" if end.day != datetime.now().day else end.strftime("%H:%M")
+
+    def trigger_now(self) -> tuple[bool, str]:
+        if self._running:
+            return False, "Toàn trình 360 Quality đang chạy, vui lòng chờ hoàn tất."
+        threading.Thread(target=self._run_cycle, kwargs={"manual": True}, daemon=True).start()
+        return True, "Đã kích hoạt Toàn trình 360 Quality."
+
+    # ── Chu kỳ chính ─────────────────────────────────────────────────────────
+    def _run_cycle(self, manual=False):
+        h = self._hooks
+        with self._lock:
+            if self._running:
+                return
+            self._running = True
+        self._logs = []
+        self._summary = {"eligible": 0, "with_bt": 0, "analyzed": 0, "errors": 0, "groups": []}
+        tag = "Thủ công" if manual else f"Định kỳ {self._run_time}"
+        self._log(f"▶ Bắt đầu Toàn trình 360 Quality ({tag})")
+        result_msg = ""
+        try:
+            # 1. HĐ đủ điều kiện từ lịch sử Toàn trình tự động
+            self._step = "Lấy danh sách HĐ có lịch sử Toàn trình tự động"
+            elig = h["eligible"]()
+            total_elig = sum(len(v["hds"]) for v in elig.values())
+            self._summary["eligible"] = total_elig
+            self._log(f"Có {total_elig} HĐ có lịch sử phân tích từ Toàn trình tự động ({len(elig)} đơn vị)")
+            if not total_elig:
+                result_msg = "Không có HĐ nào có lịch sử từ Toàn trình tự động"
+                return
+
+            # 2. Đối chiếu Data Bảo Trì hiện hữu
+            self._step = "Đối chiếu Data Bảo Trì hiện hữu"
+            jobs = []
+            for table_key, grp in elig.items():
+                branch, hds = grp["branch"], grp["hds"]
+                try:
+                    bt_rows = h["fetch_bt"](list(hds.keys()), branch)
+                except Exception as e:
+                    self._log(f"❌ Lỗi đọc Data Bảo Trì bảng {table_key}: {e}", "error")
+                    continue
+                selected, skipped_old = [], 0
+                for r in bt_rows:
+                    before_ts = hds.get(r["so_hd"].strip().upper(), "")
+                    before_date = before_ts[:10]
+                    cdt = r.get("complete_dt")
+                    # Chỉ lấy bảo trì hoàn tất KỂ TỪ ngày phân tích trước bảo trì gần nhất
+                    if cdt and before_date and cdt.strftime("%Y-%m-%d") < before_date:
+                        skipped_old += 1
+                        continue
+                    selected.append({k: v for k, v in r.items() if k != "complete_dt"})
+                self._log(f"[{branch or 'SG01'} – {table_key}] {len(bt_rows)}/{len(hds)} HĐ có Data Bảo Trì"
+                          f" → {len(selected)} HĐ bảo trì sau lần phân tích Tồn"
+                          + (f" (bỏ {skipped_old} HĐ bảo trì cũ hơn)" if skipped_old else ""))
+                self._summary["groups"].append({"table": table_key, "branch": branch, "eligible": len(hds),
+                                                "with_bt": len(selected)})
+                if selected:
+                    jobs.append((branch, table_key, selected))
+            self._summary["with_bt"] = sum(len(j[2]) for j in jobs)
+            if not jobs:
+                result_msg = f"{total_elig} HĐ đủ điều kiện nhưng chưa có Data Bảo Trì mới → không cần chạy"
+                return
+
+            # 3. Đăng nhập MYBAE (chờ tiến trình khác nếu đang bận)
+            self._wait_idle("trước khi đăng nhập")
+            self._step = "Đăng nhập MYBAE"
+            ok, msg = h["ensure_login"](force_reset=False)
+            if not ok:
+                self._log("Phiên MYBAE chưa sẵn sàng, đăng nhập lại...", "warning")
+                ok, msg = h["ensure_login"](force_reset=True)
+            if not ok:
+                result_msg = f"Không đăng nhập được MYBAE: {msg}"
+                self._log(f"❌ {result_msg}", "error")
+                return
+            self._log(f"Đăng nhập MYBAE: {msg}")
+
+            # 4. Phân tích Bảo Trì từng đơn vị
+            analyzed = errors = 0
+            for branch, table_key, contracts in jobs:
+                self._wait_idle(f"trước khi phân tích {table_key}")
+                self._step = f"Phân tích Bảo Trì {len(contracts)} HĐ ({branch or 'SG01'})"
+                self._log(f"🔎 Phân tích Bảo Trì {len(contracts)} HĐ – đơn vị {branch or 'SG01'} (chế độ Đầy đủ)")
+                res = h["filter"]({
+                    "employees": [],
+                    "chi_nhanh": branch,
+                    "data_source": "bao_tri",
+                    "analysis_mode": "full",
+                    "triggered_by": TRIGGER_Q360,
+                    "contracts_override": contracts,
+                })
+                if not res.get("success"):
+                    self._log(f"❌ Không chạy được phân tích: {res.get('error')}", "error")
+                    errors += len(contracts)
+                    continue
+                if not res.get("total"):
+                    self._log(res.get("message") or "Không có HĐ để phân tích", "warning")
+                    continue
+                time.sleep(2)
+                while True:
+                    job = h["job_state"]()
+                    self._step = (f"Phân tích Bảo Trì ({branch or 'SG01'}): "
+                                  f"{job.get('progress', 0)}/{job.get('total', 0)} HĐ")
+                    if not job.get("running"):
+                        break
+                    time.sleep(3)
+                done = len(job.get("results") or [])
+                err = sum(1 for r in (job.get("results") or []) if r.get("status") == "error")
+                analyzed += done - err
+                errors += err
+                self._log(f"✔ {branch or 'SG01'}: phân tích xong {done} HĐ (lỗi {err}) – trạng thái {job.get('status')}")
+
+            self._summary.update(analyzed=analyzed, errors=errors)
+            result_msg = (f"Hoàn tất: {total_elig} HĐ có lịch sử Toàn trình → "
+                          f"{self._summary['with_bt']} HĐ có Data Bảo Trì → đã cập nhật {analyzed} HĐ"
+                          + (f" (lỗi {errors})" if errors else ""))
+        except Exception as e:
+            log.exception("Lỗi Toàn trình 360 Quality")
+            result_msg = f"Lỗi: {e}"
+            self._log(f"❌ {result_msg}", "error")
+        finally:
+            self._last_run = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+            self._last_result = result_msg
+            if result_msg and not result_msg.startswith("Lỗi"):
+                self._log(("✅ " if "Hoàn tất" in result_msg else "ℹ️ ") + result_msg)
+            self._step = ""
+            self._running = False
+            _save_state({
+                "last_run_date": self._last_run_date,
+                "last_run": self._last_run,
+                "last_result": self._last_result,
+                "summary": self._summary,
+            })
+
+    def _wait_idle(self, reason: str):
+        busy = self._hooks.get("busy")
+        if busy and busy():
+            self._log(f"Có tiến trình khác đang chạy, chờ {reason}...", "warning")
+            self._step = "Đang chờ tiến trình khác hoàn tất"
+            while busy():
+                time.sleep(5)
+
+
+quality360_scheduler = Quality360AutoScheduler()

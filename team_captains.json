@@ -21,6 +21,29 @@
         "PNC01.ANHV",
         "PNC01.ANNP1"
       ]
+    },
+    "SG01": {
+      "Đội Trưởng Thử Nghiệm": [
+        "PNC01.ANHNH9",
+        "PNC01.ANHV",
+        "PNC01.ANNP1"
+      ],
+      "Nguyễn Hồng Phong": [
+        "PNC01.NHOVN",
+        "PNC01.TANHLV1",
+        "PNC01.BIENTHH",
+        "PNC01.DUCNH5",
+        "PNC01.DINHCN",
+        "PNC01.QUYENLN2",
+        "PNC01.QUICV",
+        "PNC01.HUNGNM",
+        "PNC01.TRIEUCT",
+        "PNC01.PHUND3",
+        "PNC01.KHOATD13",
+        "PNC01.CUAKV",
+        "PNC01.HIEPPT1",
+        "PNC01.DONGNH4"
+      ]
     }
   },
   "default": {

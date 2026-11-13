@@ -1086,9 +1086,25 @@ def api_filter():
             final_selected.update(captain_members)
 
     # Lấy danh sách hợp đồng từ đúng bảng và chi nhánh
+    # (Toàn trình 360 Quality truyền sẵn danh sách HĐ cần phân tích qua "contracts_override")
+    triggered_by = str(data.get("triggered_by") or "manual").strip() or "manual"
+    contracts_override = data.get("contracts_override")
     try:
-        contracts = get_contracts(list(final_selected), start_date=start_date,
-                                  end_date=end_date, table=data_source, branch=branch)
+        if isinstance(contracts_override, list) and contracts_override:
+            contracts = [
+                {
+                    "so_hd": str(c.get("so_hd") or "").strip(),
+                    "nhan_vien": str(c.get("nhan_vien") or "").strip(),
+                    "tg_hoan_tat": str(c.get("tg_hoan_tat") or "").strip(),
+                    "tg_tao": str(c.get("tg_tao") or "").strip(),
+                    "ngay": str(c.get("ngay") or "").strip(),
+                    "data_source": data_source,
+                }
+                for c in contracts_override if str(c.get("so_hd") or "").strip()
+            ]
+        else:
+            contracts = get_contracts(list(final_selected), start_date=start_date,
+                                      end_date=end_date, table=data_source, branch=branch)
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
@@ -1265,6 +1281,7 @@ def api_filter():
                     "team_captain": team_captain or "",
                     "chi_nhanh": branch or "",
                     "data_source": data_source,
+                    "triggered_by": triggered_by,
                     "analysis_mode": analysis_mode,
                     "employees": list(final_selected),
                     "total_contracts": len(_job_results),
@@ -1965,6 +1982,7 @@ def api_bypass_start():
     gid = data.get("gid") or cfg.get("bypass_sheet_gid") or getattr(config, "BYPASS_SHEET_GID", "0")
     webhook_url = data.get("webhook_url") or cfg.get("bypass_webhook_url") or getattr(config, "BYPASS_WEBHOOK_URL", "")
     only_empty = data.get("only_empty", True)
+    only_failed = bool(data.get("only_failed", False))
     selected_rows = data.get("selected_rows", None)
 
     ok, msg = bypass_manager.start_check(
@@ -1972,7 +1990,8 @@ def api_bypass_start():
         gid=gid,
         webhook_url=webhook_url,
         only_empty=only_empty,
-        selected_rows=selected_rows
+        selected_rows=selected_rows,
+        only_failed=only_failed
     )
     return jsonify({"success": ok, "message": msg})
 
@@ -2004,12 +2023,15 @@ def api_bypass_check_single():
     synced = False
     sync_msg = ""
     if webhook_url and res.get("status") == "ok":
+        tap_diem = res.get("tap_diem", "")
         update_item = {
             "row": row_num,
             "id": item_id,
             "shd": shd,
             "hau_kiem": res.get("hau_kiem"),
-            "suy_hao": res.get("suy_hao")
+            "suy_hao": res.get("suy_hao"),
+            "tap_diem": tap_diem,
+            "col_n": tap_diem
         }
         synced, sync_msg = update_google_sheet_via_webhook(webhook_url, [update_item])
 
@@ -2098,6 +2120,12 @@ def api_bypass_auto_run_now():
     return jsonify({"success": ok, "message": msg})
 
 
+@app.route("/api/bypass/review_failed_now", methods=["POST"])
+def api_bypass_review_failed_now():
+    ok, msg = auto_bypass_scheduler.trigger_review_failed_now()
+    return jsonify({"success": ok, "message": msg})
+
+
 @app.route("/api/bypass/export_excel", methods=["GET"])
 def api_bypass_export_excel():
     cfg = load_user_config()
@@ -2117,9 +2145,11 @@ def api_bypass_export_excel():
         shd = r.get("shd")
         hau_kiem = r.get("hau_kiem")
         suy_hao = r.get("suy_hao")
+        tap_diem = r.get("tap_diem", "")
         if shd in mem_results:
             hau_kiem = mem_results[shd].get("hau_kiem")
             suy_hao = mem_results[shd].get("suy_hao")
+            tap_diem = mem_results[shd].get("tap_diem") or tap_diem
 
         export_rows.append({
             "ID": r.get("id"),
@@ -2133,7 +2163,8 @@ def api_bypass_export_excel():
             "Ngày Cập Nhật": r.get("ngay_cap_nhat"),
             "Thao Tác": r.get("thao_tac"),
             "Hậu kiểm": hau_kiem,
-            "Suy Hao Hậu Kiểm": suy_hao
+            "Suy Hao Hậu Kiểm": suy_hao,
+            "Tập Điểm (Cột N)": tap_diem
         })
 
     df = pd.DataFrame(export_rows)
@@ -2216,10 +2247,71 @@ def _sched_ensure_login(force_reset: bool = True):
     return False, "Cần nhập OTP thủ công" if ok else msg
 
 
+def _q360_eligible_contracts():
+    """
+    HĐ đủ điều kiện cho Toàn trình 360 Quality: có lịch sử phân tích TRƯỚC bảo trì
+    do Toàn trình tự động tạo ra. Gom theo bảng Bảo Trì (bt / bt_[donvi]).
+    Trả về {table: {"branch": str, "hds": {SO_HD: before_ts_gan_nhat}}}.
+    """
+    from modules.quality360_auto import is_auto_flow_run
+    groups = {}
+    for run in load_history():
+        if not is_auto_flow_run(run):
+            continue
+        branch = run.get("chi_nhanh", "") or ""
+        table = branch_manager.get_bt_table_name(branch)
+        grp = groups.setdefault(table, {"branch": "SG01" if branch_manager.is_sg01_branch(branch) else branch, "hds": {}})
+        ts = run.get("timestamp", "")
+        for item in run.get("results", []):
+            if item.get("status") == "error":
+                continue
+            so_hd = (item.get("so_hd") or "").strip().upper()
+            if so_hd and ts > grp["hds"].get(so_hd, ""):
+                grp["hds"][so_hd] = ts
+    return {k: v for k, v in groups.items() if v["hds"]}
+
+
+def _q360_save_config(enabled, run_time):
+    cfg = load_user_config()
+    cfg["q360_auto_enabled"] = bool(enabled)
+    cfg["q360_auto_time"] = run_time
+    save_user_config(cfg)
+
+
+from modules.quality360_auto import quality360_scheduler
+
+
+@app.route("/api/q360/auto_status", methods=["GET"])
+def api_q360_auto_status():
+    return jsonify({"success": True, "state": quality360_scheduler.get_status()})
+
+
+@app.route("/api/q360/auto_config", methods=["POST"])
+def api_q360_auto_config():
+    data = request.get_json() or {}
+    quality360_scheduler.configure(enabled=data.get("enabled"), run_time=data.get("run_time"))
+    return jsonify({"success": True, "state": quality360_scheduler.get_status()})
+
+
+@app.route("/api/q360/run_now", methods=["POST"])
+def api_q360_run_now():
+    ok, msg = quality360_scheduler.trigger_now()
+    return jsonify({"success": ok, "message": msg}), (200 if ok else 400)
+
+
+@app.route("/api/q360/preview", methods=["GET"])
+def api_q360_preview():
+    try:
+        return jsonify({"success": True, **quality360_scheduler.preview()})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 def start_scheduler():
     scheduler.start({
         "ensure_login": _sched_ensure_login,
-        "busy": lambda: inside_import._running or inside_fpt._auto_note_running or _job_running or bypass_manager.is_running(),
+        "busy": lambda: (inside_import._running or inside_fpt._auto_note_running or _job_running
+                         or bypass_manager.is_running() or quality360_scheduler.is_running()),
         "run_import": _sched_run_import,
         "filter": lambda p: _sched_post("/api/filter", p),
         "job_state": _sched_job_state,
@@ -2232,13 +2324,32 @@ def start_scheduler():
     auto_bypass_scheduler.set_hooks(
         login_hook=_sched_ensure_login,
         get_config_hook=load_user_config,
-        busy_hook=lambda: inside_import._running or inside_fpt._auto_note_running or _job_running
+        busy_hook=lambda: (inside_import._running or inside_fpt._auto_note_running or _job_running
+                           or quality360_scheduler.is_running())
     )
     auto_bypass_scheduler.configure(
         enabled=cfg.get("bypass_auto_enabled", True),
         interval_minutes=cfg.get("bypass_auto_interval", 60)
     )
     auto_bypass_scheduler.start()
+
+    # Toàn trình 360 Quality: phân tích Bảo Trì tự động mỗi ngày lúc 12:00
+    from modules.supabase_db import get_bt_contracts_by_hd
+    quality360_scheduler.set_hooks(
+        eligible=_q360_eligible_contracts,
+        fetch_bt=get_bt_contracts_by_hd,
+        busy=lambda: (inside_import._running or inside_fpt._auto_note_running or _job_running
+                      or bypass_manager.is_running() or scheduler.get_state().get("running")),
+        ensure_login=_sched_ensure_login,
+        filter=lambda p: _sched_post("/api/filter", p),
+        job_state=_sched_job_state,
+    )
+    quality360_scheduler.configure(
+        enabled=cfg.get("q360_auto_enabled", True),
+        run_time=cfg.get("q360_auto_time", "12:00"),
+    )
+    quality360_scheduler.set_hooks(on_config_change=_q360_save_config)
+    quality360_scheduler.start()
 
 
 if __name__ == "__main__":

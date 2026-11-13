@@ -705,6 +705,71 @@ def _get_bt_contracts_pg(selected_employees: list, start_date=None, end_date=Non
     return results
 
 
+def get_bt_contracts_by_hd(so_hd_list: list, branch: str = None) -> list[dict]:
+    """
+    Lấy bản ghi Bảo Trì (Data sau bảo trì) từ bảng 'bt' / 'bt_[donvi]' theo danh sách Số HĐ
+    (không phụ thuộc nhân viên). Mỗi HĐ trả về bản ghi có TG Hoàn Tất mới nhất.
+    Dùng cho Toàn trình 360 Quality.
+    """
+    codes = sorted({str(x).strip().upper() for x in (so_hd_list or []) if str(x).strip()})
+    if not codes:
+        return []
+    bt_table = branch_manager.get_bt_table_name(branch)
+    ident = _safe_ident(bt_table)
+    if not branch_manager.is_sg01_branch(branch):
+        ensure_bt_unit_table(branch)
+
+    conn = None
+    rows = []
+    try:
+        conn = _get_bt_pg_connection(branch)
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                f'SELECT "Số_HĐ", "Nhân_viên", "TG_Hoàn_Tất", "TG_Tạo", "date_complete", "dt_complete" '
+                f'FROM {ident} WHERE UPPER(TRIM("Số_HĐ")) = ANY(%s);',
+                (codes,),
+            )
+            rows = cur.fetchall()
+    except Exception as e:
+        log.error(f"Lỗi truy vấn Bảo Trì theo Số HĐ từ bảng {bt_table}: {e}")
+        raise
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    best = {}
+    for r in rows:
+        so_hd = str(r.get("Số_HĐ") or "").strip()
+        if not so_hd or so_hd.upper() in ("NAN", "NONE"):
+            continue
+        tg_hoan_tat = str(r.get("TG_Hoàn_Tất") or r.get("dt_complete") or "").strip()
+        date_raw = str(r.get("TG_Hoàn_Tất") or r.get("dt_complete") or r.get("date_complete") or "").strip()
+        dt = pd.to_datetime(date_raw, errors="coerce", dayfirst=True) if date_raw else pd.NaT
+        key = so_hd.upper()
+        cur_best = best.get(key)
+        if cur_best is None or (pd.notna(dt) and (pd.isna(cur_best["_dt"]) or dt > cur_best["_dt"])):
+            best[key] = {
+                "so_hd": so_hd,
+                "nhan_vien": str(r.get("Nhân_viên") or "").strip(),
+                "tg_hoan_tat": tg_hoan_tat,
+                "tg_tao": str(r.get("TG_Tạo") or "").strip(),
+                "ngay": str(dt.date()) if pd.notna(dt) else "",
+                "data_source": "bao_tri",
+                "_dt": dt,
+            }
+
+    results = []
+    for v in best.values():
+        dt = v.pop("_dt")
+        v["complete_dt"] = dt.to_pydatetime() if pd.notna(dt) else None
+        results.append(v)
+    log.info(f"PostgreSQL ({bt_table}): Tìm thấy {len(results)}/{len(codes)} HĐ có Data Bảo Trì")
+    return results
+
+
 def get_contracts(selected_employees: list, start_date=None, end_date=None,
                   lookback_days: int = 2, table: str = "bao_tri", branch: str = None) -> list[dict]:
     """

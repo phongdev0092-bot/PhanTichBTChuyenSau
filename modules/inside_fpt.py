@@ -157,10 +157,22 @@ def _get_inside_driver(headless: bool = True):
     options.add_experimental_option("excludeSwitches", ["enable-logging", "enable-automation"])
     options.add_experimental_option("useAutomationExtension", False)
 
+    # Chrome bản mới (HTTPS-First / "Luôn dùng kết nối bảo mật") chặn trang http://
+    # → inside.fpt.net & login.fpt.net hiện trang trắng. Tắt cơ chế này cho driver Inside.
+    options.add_argument(
+        "--disable-features=HttpsUpgrades,HttpsFirstModeV2,HttpsFirstBalancedModeAutoEnable,"
+        "HttpsFirstModeV2ForEngagedSites,HttpsFirstModeIncognito,HttpsFirstModeForTypicallySecureUsers,"
+        "BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessRespectPreflightResults,LocalNetworkAccessChecks"
+    )
+    options.add_argument("--allow-running-insecure-content")
+    options.add_argument("--unsafely-treat-insecure-origin-as-secure=http://inside.fpt.net,http://login.fpt.net")
+
     # Tải file thẳng vào downloads/inside_import, không hiện hộp thoại chọn nơi lưu
     _dl_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "downloads", "inside_import")
     os.makedirs(_dl_dir, exist_ok=True)
     options.add_experimental_option("prefs", {
+        "https_only_mode_enabled": False,
+        "https_first_balanced_mode_enabled": False,
         "download.default_directory": _dl_dir,
         "download.prompt_for_download": False,
         "download.directory_upgrade": True,
@@ -277,6 +289,161 @@ def _wait_for(driver, by, value, timeout=15, condition="clickable"):
 # ─────────────────────────────────────────────────────────────────────────────
 #  ĐĂNG NHẬP FPT INSIDE
 # ─────────────────────────────────────────────────────────────────────────────
+_IAM_BTN_XPATH = (
+    "//*[self::button or self::a or self::div or self::span]"
+    "[(normalize-space(.)='ĐĂNG NHẬP VỚI IAM' or normalize-space(.)='Đăng nhập với IAM' "
+    "or contains(normalize-space(.), 'ĐĂNG NHẬP VỚI IAM') or contains(normalize-space(.), 'Đăng nhập với IAM')) "
+    "and not(contains(., 'Hướng dẫn')) and not(contains(@href, '.docx')) and not(.//button) and not(.//a)] | "
+    "//input[contains(@value, 'ĐĂNG NHẬP VỚI IAM') or contains(@value, 'IAM')]"
+)
+
+
+def _should_use_iam_login(d) -> bool:
+    """Kiểm tra trang hiện tại có yêu cầu đăng nhập qua IAM/AM hay không."""
+    cur = (d.current_url or "").lower()
+    if "iam.fpt." in cur or "login.microsoftonline.com" in cur:
+        return True
+    iam_btns = d.find_elements(By.XPATH, _IAM_BTN_XPATH)
+    if any(b.is_displayed() for b in iam_btns):
+        return True
+    p_els = d.find_elements(By.ID, "fPassword")
+    if p_els and p_els[0].get_attribute("disabled") is not None:
+        return True
+    return False
+
+
+def _login_inside_via_iam_am(d, am_email: str, am_pwd: str) -> None:
+    """Đăng nhập Inside bằng nút ĐĂNG NHẬP VỚI IAM + tài khoản AM (Azure AD / Microsoft)."""
+    if "@" not in am_email:
+        am_email = f"{am_email}@fpt.net"
+    wait = WebDriverWait(d, 15)
+
+    cur = (d.current_url or "").lower()
+    if "login.fpt.net" in cur or "inside.fpt.net" in cur:
+        iam_btns = [b for b in d.find_elements(By.XPATH, _IAM_BTN_XPATH) if b.is_displayed()]
+        if iam_btns:
+            _log("Đang bấm nút [ĐĂNG NHẬP VỚI IAM]...")
+            try:
+                iam_btns[0].click()
+            except Exception:
+                d.execute_script("arguments[0].click();", iam_btns[0])
+            time.sleep(2.5)
+
+    cur = (d.current_url or "").lower()
+    if "iam.fpt." in cur:
+        try:
+            btn_az = WebDriverWait(d, 10).until(
+                EC.element_to_be_clickable((
+                    By.XPATH,
+                    "//a[contains(., 'Azure AD')] | //button[contains(., 'Azure AD')] | //*[@id='zocial-azure-ad'] | //*[contains(text(), 'Azure AD')]",
+                ))
+            )
+            _log("Đang chọn phương thức [Azure AD] trên IAM...")
+            d.execute_script("arguments[0].click();", btn_az)
+            time.sleep(2.5)
+        except Exception:
+            u_inps = [e for e in d.find_elements(By.XPATH, "//input[@id='username' or @name='username' or @type='email']") if e.is_displayed()]
+            p_inps = [e for e in d.find_elements(By.XPATH, "//input[@type='password']") if e.is_displayed()]
+            if u_inps and p_inps:
+                _log("Đang điền tài khoản AM trên trang IAM...")
+                u_inps[0].send_keys(Keys.CONTROL, "a")
+                u_inps[0].send_keys(am_email)
+                p_inps[0].send_keys(Keys.CONTROL, "a")
+                p_inps[0].send_keys(am_pwd)
+                sub = d.find_elements(By.XPATH, "//input[@type='submit'] | //button[@type='submit']")
+                if sub:
+                    d.execute_script("arguments[0].click();", sub[0])
+                time.sleep(2.5)
+
+    try:
+        WebDriverWait(d, 15).until(
+            lambda drv: "login.microsoftonline.com" in (drv.current_url or "").lower()
+            or ("inside.fpt.net" in (drv.current_url or "").lower() and "login.fpt.net" not in (drv.current_url or "").lower())
+        )
+    except Exception:
+        pass
+
+    cur = (d.current_url or "").lower()
+    if "login.microsoftonline.com" in cur:
+        base_user = am_email.split("@")[0].lower()
+        picker = d.find_elements(
+            By.XPATH,
+            f"//div[contains(@data-test-id, '{am_email}') or contains(translate(text(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '{base_user}') or contains(translate(text(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '{am_email.lower()}') or contains(@data-username, '{am_email}')]",
+        )
+        displayed_pickers = [p for p in picker if p.is_displayed()]
+        if displayed_pickers:
+            _log(f"Chọn tài khoản AM đã lưu: {am_email}")
+            try:
+                displayed_pickers[0].click()
+            except Exception:
+                d.execute_script("arguments[0].click();", displayed_pickers[0])
+            time.sleep(2.0)
+        else:
+            emails = [e for e in d.find_elements(By.XPATH, "//input[@type='email' or @name='loginfmt' or @id='i0116']") if e.is_displayed()]
+            if emails:
+                _log(f"Điền email tài khoản AM: {am_email}")
+                emails[0].send_keys(Keys.CONTROL, "a")
+                emails[0].send_keys(Keys.BACKSPACE)
+                time.sleep(0.2)
+                emails[0].send_keys(am_email)
+                time.sleep(0.5)
+                btn_next = wait.until(EC.element_to_be_clickable((
+                    By.XPATH, "//input[@type='submit' or @id='idSIButton9' or @value='Next'] | //button[@type='submit' or @id='idSIButton9']"
+                )))
+                d.execute_script("arguments[0].click();", btn_next)
+                time.sleep(2.5)
+
+        pass_elem = None
+        for _ in range(12):
+            c_url = (d.current_url or "").lower()
+            if "inside.fpt.net" in c_url and "login.fpt.net" not in c_url:
+                break
+            disp_pass = [p for p in d.find_elements(By.XPATH, "//input[@type='password' or @name='passwd' or @id='i0118']") if p.is_displayed()]
+            if disp_pass:
+                pass_elem = disp_pass[0]
+                break
+            btn_yes = d.find_elements(By.XPATH, "//input[@id='idSIButton9' or @value='Yes'] | //button[@id='idSIButton9' or contains(text(), 'Yes')]")
+            if any(b.is_displayed() for b in btn_yes):
+                break
+            time.sleep(0.8)
+
+        if pass_elem is not None:
+            _log("Đang điền mật khẩu tài khoản AM...")
+            pass_elem.send_keys(Keys.CONTROL, "a")
+            pass_elem.send_keys(Keys.BACKSPACE)
+            time.sleep(0.2)
+            pass_elem.send_keys(am_pwd)
+            time.sleep(0.5)
+            btn_signin = wait.until(EC.element_to_be_clickable((
+                By.XPATH, "//input[@type='submit' or @id='idSIButton9' or @value='Sign in'] | //button[@type='submit' or @id='idSIButton9']"
+            )))
+            d.execute_script("arguments[0].click();", btn_signin)
+            time.sleep(2.5)
+
+            err_boxes = d.find_elements(By.XPATH, "//*[@id='passwordError'] | //*[contains(@class, 'error') and (contains(text(), 'incorrect') or contains(text(), 'không đúng'))]")
+            for eb in err_boxes:
+                if eb.is_displayed() and eb.text.strip():
+                    raise RuntimeError(f"Sai mật khẩu hoặc tài khoản Microsoft AM: {eb.text.strip()}")
+
+        try:
+            btn_yes = WebDriverWait(d, 8).until(EC.element_to_be_clickable((
+                By.XPATH, "//input[@id='idSIButton9' or @value='Yes'] | //button[@id='idSIButton9' or contains(text(), 'Yes')]"
+            )))
+            _log("Nhấn [YES] duy trì trạng thái đăng nhập...")
+            d.execute_script("arguments[0].click();", btn_yes)
+            time.sleep(2.5)
+        except Exception:
+            pass
+
+    _log("Đang chờ chuyển hướng vào inside.fpt.net (tối đa 45s)...")
+    WebDriverWait(d, 45).until(
+        lambda drv: "inside.fpt.net" in (drv.current_url or "").lower()
+        and "login.fpt.net" not in (drv.current_url or "").lower()
+        and "iam.fpt." not in (drv.current_url or "").lower()
+        and "login.microsoftonline.com" not in (drv.current_url or "").lower()
+    )
+
+
 def login_inside_fpt(account: str = None, password: str = None, use_otp: bool = True, totp_secret: str = None) -> tuple[bool, str]:
     """
     Đăng nhập vào FPT Inside qua login.fpt.net.
@@ -312,11 +479,27 @@ def login_inside_fpt(account: str = None, password: str = None, use_otp: bool = 
             _inside_logged_in = True
             _log(f"✅ Đã ở sẵn trang FPT Inside! (URL: {d.current_url})")
             return True, f"✅ Đã đăng nhập FPT Inside thành công! (URL: {d.current_url})"
-        if "login.fpt.net" not in (d.current_url or "").lower():
+        if "login.fpt.net" not in (d.current_url or "").lower() and "iam.fpt." not in (d.current_url or "").lower():
             d.get("http://login.fpt.net/?urlreturn=inside.fpt.net")
             time.sleep(2)
     except Exception as e:
         return False, f"❌ Không mở được trang đăng nhập: {e}"
+
+    # ── 1b. Nếu trang yêu cầu đăng nhập IAM / AM -> thực hiện luồng IAM + Azure AD ──
+    if _should_use_iam_login(d):
+        am_email = active.get("email") or getattr(config, "EMAIL", "") or acc
+        am_pwd = active.get("email_password") or getattr(config, "EMAIL_PASSWORD", "") or pwd
+        try:
+            _login_inside_via_iam_am(d, am_email, am_pwd)
+            current_url = d.current_url or ""
+            if "inside.fpt.net" in current_url.lower() and "default.asp" not in current_url.lower():
+                d.get(inside_url)
+                time.sleep(2)
+            _inside_logged_in = True
+            _log(f"✅ Đã đăng nhập FPT Inside qua IAM/AM thành công! (URL: {d.current_url})")
+            return True, f"✅ Đã đăng nhập FPT Inside qua IAM/AM thành công! (URL: {d.current_url})"
+        except Exception as e:
+            return False, f"❌ Đăng nhập Inside qua IAM/AM thất bại: {e}"
 
     # ── 2. Xử lý checkbox 'Sử dụng OTP' (cbOTP) ──────────────────────────
     try:
@@ -337,9 +520,18 @@ def login_inside_fpt(account: str = None, password: str = None, use_otp: bool = 
     # ── 3. Nhập tài khoản ─────────────────────────────────────────────────
     _log(f"Nhập tài khoản: {acc}")
     try:
-        username_el = WebDriverWait(d, 10).until(EC.visibility_of_element_located((By.ID, "fUserName")))
-    except NoSuchElementException:
-        username_el = d.find_element(By.XPATH, '//input[@type="text"][1]')
+        username_el = WebDriverWait(d, 15).until(EC.visibility_of_element_located((By.ID, "fUserName")))
+    except (TimeoutException, NoSuchElementException):
+        els = d.find_elements(By.XPATH, '//input[@type="text"]')
+        if not els:
+            try:
+                os.makedirs(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "debug_shots"), exist_ok=True)
+                d.save_screenshot(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "debug_shots", "inside_login_fail.png"))
+            except Exception:
+                pass
+            return False, (f"❌ Trang đăng nhập Inside không hiển thị ô Tên đăng nhập "
+                           f"(URL: {d.current_url}, title: {d.title!r}). Có thể Chrome chặn trang http hoặc Inside đang lỗi.")
+        username_el = els[0]
     username_el.clear()
     username_el.send_keys(acc)
     time.sleep(0.3)
@@ -348,8 +540,11 @@ def login_inside_fpt(account: str = None, password: str = None, use_otp: bool = 
     _log("Nhập mật khẩu...")
     try:
         password_el = WebDriverWait(d, 10).until(EC.visibility_of_element_located((By.ID, "fPassword")))
-    except NoSuchElementException:
-        password_el = d.find_element(By.XPATH, '//input[@type="password"]')
+    except (TimeoutException, NoSuchElementException):
+        els = d.find_elements(By.XPATH, '//input[@type="password"]')
+        if not els:
+            return False, f"❌ Không tìm thấy ô Mật khẩu trên trang đăng nhập Inside (URL: {d.current_url})"
+        password_el = els[0]
     password_el.clear()
     password_el.send_keys(pwd)
     time.sleep(0.3)

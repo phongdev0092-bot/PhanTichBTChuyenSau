@@ -162,7 +162,7 @@ def run_pipeline(sched: dict) -> tuple[bool, str]:
     # 3. Phân tích theo đội trưởng
     _step("analyze", "running", "Đang lấy danh sách HĐ")
     payload = {"employees": [], "team_captain": captain, "chi_nhanh": chi_nhanh,
-               "data_source": "ton_bao_tri"}
+               "data_source": "ton_bao_tri", "triggered_by": "auto_flow"}
     count = h["filter"]({**payload, "check_count_only": True})
     if not count.get("success"):
         _step("analyze", "error", str(count.get("error")))
