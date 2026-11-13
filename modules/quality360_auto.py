@@ -58,7 +58,9 @@ class Quality360AutoScheduler:
         self._lock = threading.Lock()
         self._enabled = True
         self._run_time = "12:00"
+        self._analysis_mode = "compact"
         self._running = False
+        self._cancel_requested = False
         self._thread = None
         self._started = False
         st = _load_state()
@@ -84,7 +86,7 @@ class Quality360AutoScheduler:
         """
         self._hooks.update(hooks)
 
-    def configure(self, enabled=None, run_time=None):
+    def configure(self, enabled=None, run_time=None, analysis_mode=None):
         with self._lock:
             if enabled is not None:
                 self._enabled = bool(enabled)
@@ -94,12 +96,24 @@ class Quality360AutoScheduler:
                     self._run_time = str(run_time).strip()
                 except ValueError:
                     pass
+            if analysis_mode in ("compact", "full"):
+                self._analysis_mode = analysis_mode
         cb = self._hooks.get("on_config_change")
         if cb:
             try:
-                cb(self._enabled, self._run_time)
+                cb(self._enabled, self._run_time, self._analysis_mode)
             except Exception as e:
                 log.warning(f"Lưu cấu hình 360 Auto lỗi: {e}")
+
+    def cancel(self):
+        self._cancel_requested = True
+        cancel_fn = self._hooks.get("cancel_job")
+        if cancel_fn:
+            try:
+                cancel_fn()
+            except Exception:
+                pass
+        self._log("⛔ Đã nhận lệnh dừng Toàn trình 360 Quality...", "warning")
 
     def is_running(self) -> bool:
         return self._running
@@ -120,6 +134,7 @@ class Quality360AutoScheduler:
         return {
             "enabled": self._enabled,
             "run_time": self._run_time,
+            "analysis_mode": self._analysis_mode,
             "running": self._running,
             "step": self._step,
             "last_run": self._last_run,
@@ -187,6 +202,7 @@ class Quality360AutoScheduler:
             if self._running:
                 return
             self._running = True
+            self._cancel_requested = False
         self._logs = []
         self._summary = {"eligible": 0, "with_bt": 0, "analyzed": 0, "errors": 0, "groups": []}
         tag = "Thủ công" if manual else f"Định kỳ {self._run_time}"
@@ -249,16 +265,22 @@ class Quality360AutoScheduler:
             self._log(f"Đăng nhập MYBAE: {msg}")
 
             # 4. Phân tích Bảo Trì từng đơn vị
+            mode = self._analysis_mode if self._analysis_mode in ("compact", "full") else "compact"
+            mode_label = "Rút gọn" if mode == "compact" else "Đầy đủ"
             analyzed = errors = 0
             for branch, table_key, contracts in jobs:
+                if self._cancel_requested:
+                    break
                 self._wait_idle(f"trước khi phân tích {table_key}")
-                self._step = f"Phân tích Bảo Trì {len(contracts)} HĐ ({branch or 'SG01'})"
-                self._log(f"🔎 Phân tích Bảo Trì {len(contracts)} HĐ – đơn vị {branch or 'SG01'} (chế độ Đầy đủ)")
+                if self._cancel_requested:
+                    break
+                self._step = f"Phân tích Bảo Trì {len(contracts)} HĐ ({branch or 'SG01'} – {mode_label})"
+                self._log(f"🔎 Phân tích Bảo Trì {len(contracts)} HĐ – đơn vị {branch or 'SG01'} (chế độ {mode_label})")
                 res = h["filter"]({
                     "employees": [],
                     "chi_nhanh": branch,
                     "data_source": "bao_tri",
-                    "analysis_mode": "full",
+                    "analysis_mode": mode,
                     "triggered_by": TRIGGER_Q360,
                     "contracts_override": contracts,
                 })
@@ -269,14 +291,26 @@ class Quality360AutoScheduler:
                 if not res.get("total"):
                     self._log(res.get("message") or "Không có HĐ để phân tích", "warning")
                     continue
-                time.sleep(2)
+                time.sleep(1.5)
+                last_prog = -1
                 while True:
                     job = h["job_state"]()
-                    self._step = (f"Phân tích Bảo Trì ({branch or 'SG01'}): "
-                                  f"{job.get('progress', 0)}/{job.get('total', 0)} HĐ")
-                    if not job.get("running"):
+                    prog = job.get("progress", 0)
+                    tot = job.get("total", 0)
+                    cur_hd = job.get("current_contract") or ""
+                    cur_step = job.get("step_msg") or ""
+                    detail = f" — [{cur_hd}] {cur_step}" if cur_hd else ""
+                    self._step = f"Phân tích Bảo Trì ({branch or 'SG01'} – {mode_label}): {prog}/{tot} HĐ{detail}"
+                    cur_res = job.get("results") or []
+                    self._summary["analyzed"] = analyzed + sum(1 for r in cur_res if r.get("status") != "error")
+                    if prog > last_prog and prog > 0:
+                        last_prog = prog
+                        last_item = cur_res[-1] if cur_res else {}
+                        st_txt = "❌ lỗi" if last_item.get("status") == "error" else "✔ xong"
+                        self._log(f"  [{prog}/{tot}] {last_item.get('so_hd', '')} {st_txt}")
+                    if not job.get("running") or self._cancel_requested:
                         break
-                    time.sleep(3)
+                    time.sleep(2)
                 done = len(job.get("results") or [])
                 err = sum(1 for r in (job.get("results") or []) if r.get("status") == "error")
                 analyzed += done - err
@@ -284,9 +318,12 @@ class Quality360AutoScheduler:
                 self._log(f"✔ {branch or 'SG01'}: phân tích xong {done} HĐ (lỗi {err}) – trạng thái {job.get('status')}")
 
             self._summary.update(analyzed=analyzed, errors=errors)
-            result_msg = (f"Hoàn tất: {total_elig} HĐ có lịch sử Toàn trình → "
-                          f"{self._summary['with_bt']} HĐ có Data Bảo Trì → đã cập nhật {analyzed} HĐ"
-                          + (f" (lỗi {errors})" if errors else ""))
+            if self._cancel_requested:
+                result_msg = f"Đã dừng thủ công (đã cập nhật {analyzed} HĐ)"
+            else:
+                result_msg = (f"Hoàn tất: {total_elig} HĐ có lịch sử Toàn trình → "
+                              f"{self._summary['with_bt']} HĐ có Data Bảo Trì → đã cập nhật {analyzed} HĐ"
+                              + (f" (lỗi {errors})" if errors else ""))
         except Exception as e:
             log.exception("Lỗi Toàn trình 360 Quality")
             result_msg = f"Lỗi: {e}"
@@ -310,8 +347,8 @@ class Quality360AutoScheduler:
         if busy and busy():
             self._log(f"Có tiến trình khác đang chạy, chờ {reason}...", "warning")
             self._step = "Đang chờ tiến trình khác hoàn tất"
-            while busy():
-                time.sleep(5)
+            while busy() and not self._cancel_requested:
+                time.sleep(3)
 
 
 quality360_scheduler = Quality360AutoScheduler()

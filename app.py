@@ -2207,8 +2207,15 @@ def _sched_post(path, payload):
 
 def _sched_job_state():
     with _job_lock:
-        return {"running": _job_running, "status": _job_status, "progress": _job_progress,
-                "total": _job_total, "results": list(_job_results)}
+        return {
+            "running": _job_running,
+            "status": _job_status,
+            "progress": _job_progress,
+            "total": _job_total,
+            "current_contract": _job_current_contract,
+            "step_msg": _job_step_msg,
+            "results": list(_job_results),
+        }
 
 
 def _sched_ensure_login(force_reset: bool = True):
@@ -2271,10 +2278,11 @@ def _q360_eligible_contracts():
     return {k: v for k, v in groups.items() if v["hds"]}
 
 
-def _q360_save_config(enabled, run_time):
+def _q360_save_config(enabled, run_time, analysis_mode="compact"):
     cfg = load_user_config()
     cfg["q360_auto_enabled"] = bool(enabled)
     cfg["q360_auto_time"] = run_time
+    cfg["q360_analysis_mode"] = analysis_mode
     save_user_config(cfg)
 
 
@@ -2289,7 +2297,11 @@ def api_q360_auto_status():
 @app.route("/api/q360/auto_config", methods=["POST"])
 def api_q360_auto_config():
     data = request.get_json() or {}
-    quality360_scheduler.configure(enabled=data.get("enabled"), run_time=data.get("run_time"))
+    quality360_scheduler.configure(
+        enabled=data.get("enabled"),
+        run_time=data.get("run_time"),
+        analysis_mode=data.get("analysis_mode"),
+    )
     return jsonify({"success": True, "state": quality360_scheduler.get_status()})
 
 
@@ -2297,6 +2309,12 @@ def api_q360_auto_config():
 def api_q360_run_now():
     ok, msg = quality360_scheduler.trigger_now()
     return jsonify({"success": ok, "message": msg}), (200 if ok else 400)
+
+
+@app.route("/api/q360/cancel", methods=["POST"])
+def api_q360_cancel():
+    quality360_scheduler.cancel()
+    return jsonify({"success": True, "message": "Đã gửi lệnh dừng Toàn trình 360 Quality"})
 
 
 @app.route("/api/q360/preview", methods=["GET"])
@@ -2335,6 +2353,10 @@ def start_scheduler():
 
     # Toàn trình 360 Quality: phân tích Bảo Trì tự động mỗi ngày lúc 12:00
     from modules.supabase_db import get_bt_contracts_by_hd
+    def _q360_cancel_job():
+        global _job_cancel_requested
+        _job_cancel_requested = True
+
     quality360_scheduler.set_hooks(
         eligible=_q360_eligible_contracts,
         fetch_bt=get_bt_contracts_by_hd,
@@ -2343,10 +2365,12 @@ def start_scheduler():
         ensure_login=_sched_ensure_login,
         filter=lambda p: _sched_post("/api/filter", p),
         job_state=_sched_job_state,
+        cancel_job=_q360_cancel_job,
     )
     quality360_scheduler.configure(
         enabled=cfg.get("q360_auto_enabled", True),
         run_time=cfg.get("q360_auto_time", "12:00"),
+        analysis_mode=cfg.get("q360_analysis_mode", "compact"),
     )
     quality360_scheduler.set_hooks(on_config_change=_q360_save_config)
     quality360_scheduler.start()

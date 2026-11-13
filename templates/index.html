@@ -1150,14 +1150,24 @@
               <span style="font-size:0.78rem;font-weight:600;color:#5b21b6;">Giờ chạy:</span>
               <input type="time" id="q360AutoTime" class="date-input" value="12:00" style="padding:5px 8px;font-size:0.8rem;border-color:#ddd6fe;" onchange="saveQ360AutoConfig()">
             </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span style="font-size:0.78rem;font-weight:600;color:#5b21b6;">Chế độ:</span>
+              <select id="q360AnalysisMode" class="date-input" style="padding:5px 8px;font-size:0.8rem;border-color:#ddd6fe;font-weight:600;" onchange="saveQ360AutoConfig()">
+                <option value="compact" selected>⚡ Rút gọn (Đủ 360, nhanh)</option>
+                <option value="full">🔍 Đầy đủ (Quét OLT & Tập điểm)</option>
+              </select>
+            </div>
             <button class="btn btn-sm" id="q360RunNowBtn" onclick="runQ360Now()" style="background:#7c3aed;color:#fff;font-weight:700;padding:7px 14px;border-radius:8px;">
               <i class="fa-solid fa-bolt"></i> Chạy ngay
+            </button>
+            <button class="btn btn-sm btn-danger" id="q360StopBtn" onclick="stopQ360Now()" style="display:none;font-weight:700;padding:7px 12px;border-radius:8px;">
+              <i class="fa-solid fa-stop"></i> Dừng
             </button>
           </div>
         </div>
         <div class="card-body">
           <div style="font-size:0.8rem;color:#475569;line-height:1.55;margin-bottom:12px;">
-            Mỗi ngày vào giờ đã đặt (mặc định <strong>12:00</strong>), hệ thống tự <strong>chạy phân tích Bảo Trì (chế độ Đầy đủ)</strong> cho các HĐ thỏa cả 2 điều kiện:
+            Mỗi ngày vào giờ đã đặt (mặc định <strong>12:00</strong>), hệ thống tự <strong>chạy phân tích Bảo Trì</strong> (mặc định <strong>Rút gọn</strong> — vẫn lấy đủ 100% 4 tiêu chí 360 Quality và nhanh hơn nhiều lần) cho các HĐ thỏa cả 2 điều kiện:
             <span style="display:inline-block;margin:2px 4px;padding:2px 8px;background:#ede9fe;color:#6d28d9;border-radius:6px;font-weight:600;">① Có lịch sử phân tích từ Toàn trình tự động</span>
             <span style="display:inline-block;margin:2px 4px;padding:2px 8px;background:#dcfce7;color:#15803d;border-radius:6px;font-weight:600;">② Có Data Bảo Trì hoàn tất từ ngày phân tích Tồn trở về sau</span>
             ➜ Kết quả 360 Quality bên dưới được cập nhật theo số liệu sau bảo trì mới nhất.
@@ -6640,9 +6650,11 @@ async function pollQ360AutoState() {
     const st = data.state || {};
     const toggle = document.getElementById('q360AutoToggle');
     const timeInp = document.getElementById('q360AutoTime');
+    const modeSel = document.getElementById('q360AnalysisMode');
     if (!toggle) return;
     if (document.activeElement !== toggle) toggle.checked = !!st.enabled;
     if (document.activeElement !== timeInp && st.run_time) timeInp.value = st.run_time;
+    if (modeSel && document.activeElement !== modeSel && st.analysis_mode) modeSel.value = st.analysis_mode;
 
     const badge = document.getElementById('q360AutoBadge');
     const icon = document.getElementById('q360AutoIcon');
@@ -6683,6 +6695,8 @@ async function pollQ360AutoState() {
     stepBox.style.display = st.running ? 'inline' : 'none';
     document.getElementById('q360StepText').textContent = st.step || 'Đang xử lý...';
     document.getElementById('q360RunNowBtn').disabled = !!st.running;
+    const stopBtn = document.getElementById('q360StopBtn');
+    if (stopBtn) stopBtn.style.display = st.running ? 'inline-block' : 'none';
 
     const logBox = document.getElementById('q360LogBox');
     const colors = { error: '#f87171', warning: '#fbbf24', info: '#e2e8f0' };
@@ -6702,15 +6716,27 @@ async function pollQ360AutoState() {
 async function saveQ360AutoConfig() {
   const enabled = document.getElementById('q360AutoToggle').checked;
   const run_time = document.getElementById('q360AutoTime').value || '12:00';
+  const modeEl = document.getElementById('q360AnalysisMode');
+  const analysis_mode = modeEl ? modeEl.value : 'compact';
   try {
     await fetch('/api/q360/auto_config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled, run_time })
+      body: JSON.stringify({ enabled, run_time, analysis_mode })
     });
     pollQ360AutoState();
   } catch (err) {
     alert('Lỗi lưu cấu hình Toàn trình 360: ' + err.message);
+  }
+}
+
+async function stopQ360Now() {
+  if (!confirm('Dừng tiến trình Toàn trình 360 Quality đang chạy?')) return;
+  try {
+    await fetch('/api/q360/cancel', { method: 'POST' });
+    setTimeout(pollQ360AutoState, 600);
+  } catch (err) {
+    alert('Lỗi khi dừng: ' + err.message);
   }
 }
 
