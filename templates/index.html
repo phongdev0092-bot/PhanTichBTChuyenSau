@@ -1132,112 +1132,123 @@
     <!-- TAB 6: PHÂN TÍCH HÀNH VI BẢO TRÌ -->
     <div id="behavior-tab" class="tab-panel">
 
-      <!-- CARD: TOÀN TRÌNH 360 QUALITY (TỰ ĐỘNG 12:00 MỖI NGÀY) -->
-      <div class="card" style="border:2px solid #7c3aed;margin-bottom:14px;">
-        <div class="card-header" style="background:linear-gradient(135deg,#f5f3ff 0%,#ede9fe 100%);display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <!-- 1. THANH AUTO GỌN 1 DÒNG: TOÀN TRÌNH 360 QUALITY -->
+      <div class="card" style="border:1.5px solid #7c3aed;margin-bottom:10px;position:relative;">
+        <div class="card-header" style="background:linear-gradient(135deg,#f5f3ff 0%,#ede9fe 100%);padding:8px 14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <i class="fa-solid fa-robot" style="color:#7c3aed;" id="q360AutoIcon"></i>
-          <h2 style="color:#5b21b6;margin:0;">Toàn trình 360 Quality</h2>
-          <span id="q360AutoBadge" class="chip" style="background:#e2e8f0;color:#64748b;">⚪ ĐANG TẮT</span>
-          <div style="margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <div style="display:flex;align-items:center;gap:8px;background:#fff;padding:5px 10px;border-radius:10px;border:1px solid #ddd6fe;">
-              <span style="font-size:0.78rem;font-weight:700;color:#5b21b6;">BẬT AUTO:</span>
-              <label class="bp-switch">
+          <h2 style="color:#5b21b6;margin:0;font-size:0.95rem;">Toàn trình 360 Quality</h2>
+          <button type="button" onclick="toggleQ360InfoPopover(event)" title="Xem quy tắc chạy tự động 360 Quality" style="width:20px;height:20px;border-radius:50%;border:1px solid #c4b5fd;background:#fff;color:#6d28d9;font-size:0.72rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;">
+            <i class="fa-solid fa-info"></i>
+          </button>
+          <span id="q360AutoBadge" class="chip" style="background:#e2e8f0;color:#64748b;font-size:0.72rem;padding:2px 8px;">⚪ ĐANG TẮT</span>
+
+          <!-- Các badge số liệu thu gọn trên cùng thanh -->
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:0.73rem;">
+            <span style="background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:2px 8px;color:#475569;">
+              Kế tiếp: <strong id="q360NextRun" style="color:#5b21b6;font-family:monospace;">--</strong>
+            </span>
+            <span style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:6px;padding:2px 8px;color:#6d28d9;">
+              Toàn trình: <strong id="q360StatEligible">0</strong>
+            </span>
+            <span style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:6px;padding:2px 8px;color:#047857;">
+              Data BT mới: <strong id="q360StatWithBt">0</strong>
+            </span>
+            <span style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:2px 8px;color:#1d4ed8;">
+              Đã cập nhật: <strong id="q360StatAnalyzed">0</strong>
+            </span>
+          </div>
+
+          <!-- Điều khiển Auto bên phải -->
+          <div style="margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:5px;background:#fff;padding:3px 8px;border-radius:8px;border:1px solid #ddd6fe;">
+              <span style="font-size:0.72rem;font-weight:700;color:#5b21b6;">AUTO:</span>
+              <label class="bp-switch" style="transform:scale(0.88);transform-origin:center;">
                 <input type="checkbox" id="q360AutoToggle" onchange="saveQ360AutoConfig()">
                 <span class="bp-slider"></span>
               </label>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <span style="font-size:0.78rem;font-weight:600;color:#5b21b6;">Giờ chạy:</span>
-              <input type="time" id="q360AutoTime" class="date-input" value="12:00" style="padding:5px 8px;font-size:0.8rem;border-color:#ddd6fe;" onchange="saveQ360AutoConfig()">
-            </div>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <span style="font-size:0.78rem;font-weight:600;color:#5b21b6;">Chế độ:</span>
-              <select id="q360AnalysisMode" class="date-input" style="padding:5px 8px;font-size:0.8rem;border-color:#ddd6fe;font-weight:600;" onchange="saveQ360AutoConfig()">
-                <option value="compact" selected>⚡ Rút gọn (Đủ 360, nhanh)</option>
-                <option value="full">🔍 Đầy đủ (Quét OLT & Tập điểm)</option>
-              </select>
-            </div>
-            <button class="btn btn-sm" id="q360RunNowBtn" onclick="runQ360Now()" style="background:#7c3aed;color:#fff;font-weight:700;padding:7px 14px;border-radius:8px;">
+            <input type="time" id="q360AutoTime" class="date-input" value="12:00" title="Giờ tự chạy mỗi ngày" style="padding:4px 6px;font-size:0.76rem;border-color:#ddd6fe;height:30px;" onchange="saveQ360AutoConfig()">
+            <select id="q360AnalysisMode" class="date-input" title="Chế độ phân tích" style="padding:4px 6px;font-size:0.76rem;border-color:#ddd6fe;font-weight:600;height:30px;" onchange="saveQ360AutoConfig()">
+              <option value="compact" selected>⚡ Rút gọn</option>
+              <option value="full">🔍 Đầy đủ</option>
+            </select>
+            <button class="btn btn-sm" id="q360RunNowBtn" onclick="runQ360Now()" style="background:#7c3aed;color:#fff;font-weight:700;padding:5px 10px;border-radius:7px;font-size:0.76rem;height:30px;">
               <i class="fa-solid fa-bolt"></i> Chạy ngay
             </button>
-            <button class="btn btn-sm btn-danger" id="q360StopBtn" onclick="stopQ360Now()" style="display:none;font-weight:700;padding:7px 12px;border-radius:8px;">
+            <button class="btn btn-sm btn-danger" id="q360StopBtn" onclick="stopQ360Now()" style="display:none;font-weight:700;padding:5px 10px;border-radius:7px;font-size:0.76rem;height:30px;">
               <i class="fa-solid fa-stop"></i> Dừng
+            </button>
+            <button type="button" onclick="toggleQ360Logs()" style="background:#fff;border:1px solid #ddd6fe;color:#6d28d9;font-weight:600;padding:4px 9px;border-radius:7px;font-size:0.75rem;cursor:pointer;height:30px;">
+              Nhật ký <i class="fa-solid fa-chevron-down" id="q360LogChevron"></i>
             </button>
           </div>
         </div>
-        <div class="card-body">
-          <div style="font-size:0.8rem;color:#475569;line-height:1.55;margin-bottom:12px;">
-            Mỗi ngày vào giờ đã đặt (mặc định <strong>12:00</strong>), hệ thống tự <strong>chạy phân tích Bảo Trì</strong> (mặc định <strong>Rút gọn</strong> — vẫn lấy đủ 100% 4 tiêu chí 360 Quality và nhanh hơn nhiều lần) cho các HĐ thỏa cả 2 điều kiện:
-            <span style="display:inline-block;margin:2px 4px;padding:2px 8px;background:#ede9fe;color:#6d28d9;border-radius:6px;font-weight:600;">① Có lịch sử phân tích từ Toàn trình tự động</span>
-            <span style="display:inline-block;margin:2px 4px;padding:2px 8px;background:#dcfce7;color:#15803d;border-radius:6px;font-weight:600;">② Có Data Bảo Trì hoàn tất từ ngày phân tích Tồn trở về sau</span>
-            ➜ Kết quả 360 Quality bên dưới được cập nhật theo số liệu sau bảo trì mới nhất.
+
+        <!-- Popover thông tin ⓘ (ẩn mặc định) -->
+        <div id="q360InfoPopover" style="display:none;position:absolute;top:44px;left:16px;z-index:50;max-width:560px;background:#fff;border:1.5px solid #c4b5fd;border-radius:10px;padding:12px 14px;box-shadow:0 10px 25px rgba(91,33,182,0.16);font-size:0.79rem;color:#334155;line-height:1.55;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong style="color:#5b21b6;"><i class="fa-solid fa-circle-info"></i> Cơ chế Toàn trình 360 Quality</strong>
+            <button type="button" onclick="document.getElementById('q360InfoPopover').style.display='none'" style="border:none;background:none;color:#64748b;cursor:pointer;font-size:0.9rem;">✕</button>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px;">
-            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px;text-align:center;">
-              <div style="font-size:0.7rem;color:#64748b;font-weight:700;text-transform:uppercase;">Lần chạy kế tiếp</div>
-              <div id="q360NextRun" style="font-size:0.95rem;font-weight:800;color:#5b21b6;margin-top:4px;font-family:monospace;">--</div>
-            </div>
-            <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:10px;text-align:center;">
-              <div style="font-size:0.7rem;color:#6d28d9;font-weight:700;text-transform:uppercase;">HĐ có lịch sử Toàn trình</div>
-              <div id="q360StatEligible" style="font-size:1.3rem;font-weight:800;color:#7c3aed;margin-top:2px;">0</div>
-            </div>
-            <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:10px;text-align:center;">
-              <div style="font-size:0.7rem;color:#047857;font-weight:700;text-transform:uppercase;">Có Data Bảo Trì mới</div>
-              <div id="q360StatWithBt" style="font-size:1.3rem;font-weight:800;color:#059669;margin-top:2px;">0</div>
-            </div>
-            <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px;text-align:center;">
-              <div style="font-size:0.7rem;color:#1d4ed8;font-weight:700;text-transform:uppercase;">Đã cập nhật (lần gần nhất)</div>
-              <div id="q360StatAnalyzed" style="font-size:1.3rem;font-weight:800;color:#2563eb;margin-top:2px;">0</div>
-            </div>
-          </div>
-          <div style="font-size:0.78rem;color:#334155;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;">
-            <span><i class="fa-solid fa-clock-rotate-left" style="color:#7c3aed;"></i> Lần gần nhất: <strong id="q360LastRun">Chưa chạy</strong></span>
-            <span id="q360LastResult" style="font-weight:600;color:#0f172a;"></span>
-            <span id="q360Step" style="display:none;color:#7c3aed;font-weight:700;"><i class="fa-solid fa-spinner fa-spin"></i> <span id="q360StepText"></span></span>
-            <a href="javascript:void(0)" onclick="toggleQ360Logs()" style="margin-left:auto;color:#7c3aed;font-weight:600;">Nhật ký <i class="fa-solid fa-chevron-down" id="q360LogChevron"></i></a>
-          </div>
-          <div id="q360LogBox" style="display:none;margin-top:10px;max-height:220px;overflow:auto;background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px;font-family:monospace;font-size:0.74rem;line-height:1.5;"></div>
+          Mỗi ngày vào giờ đã đặt (mặc định <strong>12:00</strong>), hệ thống tự chạy phân tích Bảo Trì (mặc định <strong>Rút gọn</strong> — vẫn lấy đủ 100% 4 tiêu chí 360 Quality và nhanh hơn nhiều lần) cho các HĐ thỏa cả 2 điều kiện:
+          <ul style="margin:6px 0 4px 18px;padding:0;">
+            <li><strong>① Có lịch sử phân tích từ Toàn trình tự động</strong> (nguồn Tồn BT).</li>
+            <li><strong>② Có Data Bảo Trì hoàn tất từ ngày phân tích Tồn trở về sau.</strong></li>
+          </ul>
+          Kết quả 360 Quality bên dưới tự cập nhật theo số liệu sau bảo trì mới nhất.
         </div>
+
+        <!-- Dòng trạng thái mảnh + Khung log thu gọn mặc định -->
+        <div style="padding:5px 14px;background:#faf9ff;border-top:1px solid #ede9fe;font-size:0.75rem;color:#475569;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;">
+          <span><i class="fa-solid fa-clock-rotate-left" style="color:#7c3aed;"></i> Gần nhất: <strong id="q360LastRun">Chưa chạy</strong></span>
+          <span id="q360LastResult" style="font-weight:600;color:#0f172a;"></span>
+          <span id="q360Step" style="display:none;color:#7c3aed;font-weight:700;"><i class="fa-solid fa-spinner fa-spin"></i> <span id="q360StepText"></span></span>
+        </div>
+        <div id="q360LogBox" style="display:none;margin:0 14px 10px 14px;max-height:190px;overflow:auto;background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px;font-family:monospace;font-size:0.73rem;line-height:1.5;"></div>
       </div>
 
-      <!-- CARD: BỘ LỌC -->
-      <div class="card" style="border:2px solid #a78bfa;">
-        <div class="card-header" style="background:linear-gradient(135deg,#ede9fe 0%,#f5f3ff 100%);">
-          <i class="fa-solid fa-crosshairs" style="color:#7c3aed;"></i>
-          <h2 style="color:#5b21b6;">360 Quality</h2>
-          <span class="chip" style="background:#7c3aed;color:#fff;">Đánh giá chất lượng Trước & Sau BT</span>
-        </div>
-        <div class="card-body">
-          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
-            <div style="flex:1;min-width:140px;">
-              <label style="font-size:0.78rem;font-weight:700;color:var(--text-muted);margin-bottom:4px;display:block;">
-                <i class="fa-regular fa-calendar"></i> Từ ngày
-              </label>
-              <input type="date" id="bhvDateFrom" class="date-input" style="width:100%;" />
+      <!-- 2. THANH LỌC ĐẶT NGAY PHÍA TRÊN BẢNG KẾT QUẢ -->
+      <div class="card" style="border:1.5px solid #a78bfa;margin-bottom:10px;">
+        <div class="card-body" style="padding:10px 14px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+            <span style="font-size:0.76rem;font-weight:700;color:#5b21b6;"><i class="fa-regular fa-calendar"></i> Thời gian:</span>
+            <button type="button" class="preset-btn active" data-bhv-preset="this_month" onclick="setBhvPreset('this_month')">Tháng này</button>
+            <button type="button" class="preset-btn" data-bhv-preset="last_month" onclick="setBhvPreset('last_month')">Tháng trước</button>
+            <button type="button" class="preset-btn" data-bhv-preset="7days" onclick="setBhvPreset('7days')">7 ngày</button>
+            <button type="button" class="preset-btn" data-bhv-preset="30days" onclick="setBhvPreset('30days')">30 ngày</button>
+            <button type="button" class="preset-btn" data-bhv-preset="all" onclick="setBhvPreset('all')">Tất cả</button>
+            <button type="button" class="preset-btn" data-bhv-preset="custom" onclick="setBhvPreset('custom')">Tùy chọn</button>
+            <span id="bhvDateRangeHint" style="font-size:0.74rem;color:#64748b;margin-left:4px;"></span>
+          </div>
+
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+            <div id="bhvCustomDateWrap" style="display:none;gap:8px;align-items:flex-end;">
+              <div style="min-width:135px;">
+                <label style="font-size:0.72rem;font-weight:700;color:var(--text-muted);margin-bottom:3px;display:block;">Từ ngày</label>
+                <input type="date" id="bhvDateFrom" class="date-input" style="width:100%;padding:6px 8px;font-size:0.8rem;" />
+              </div>
+              <div style="min-width:135px;">
+                <label style="font-size:0.72rem;font-weight:700;color:var(--text-muted);margin-bottom:3px;display:block;">Đến ngày</label>
+                <input type="date" id="bhvDateTo" class="date-input" style="width:100%;padding:6px 8px;font-size:0.8rem;" />
+              </div>
             </div>
-            <div style="flex:1;min-width:140px;">
-              <label style="font-size:0.78rem;font-weight:700;color:var(--text-muted);margin-bottom:4px;display:block;">
-                <i class="fa-regular fa-calendar"></i> Đến ngày
-              </label>
-              <input type="date" id="bhvDateTo" class="date-input" style="width:100%;" />
-            </div>
-            <div style="flex:1.5;min-width:180px;">
-              <label style="font-size:0.78rem;font-weight:700;color:var(--text-muted);margin-bottom:4px;display:block;">
+            <div style="flex:1.3;min-width:160px;">
+              <label style="font-size:0.72rem;font-weight:700;color:var(--text-muted);margin-bottom:3px;display:block;">
                 <i class="fa-solid fa-user-tie"></i> Nhân viên
               </label>
-              <input type="text" id="bhvEmployee" class="date-input" placeholder="VD: PNC01.PHONGNH" style="width:100%;text-transform:uppercase;" />
+              <input type="text" id="bhvEmployee" class="date-input" placeholder="VD: PNC01.PHONGNH" style="width:100%;padding:6px 10px;font-size:0.8rem;text-transform:uppercase;" />
             </div>
-            <div style="flex:1.5;min-width:180px;">
-              <label style="font-size:0.78rem;font-weight:700;color:var(--text-muted);margin-bottom:4px;display:block;">
+            <div style="flex:1.2;min-width:150px;">
+              <label style="font-size:0.72rem;font-weight:700;color:var(--text-muted);margin-bottom:3px;display:block;">
                 <i class="fa-solid fa-file-contract"></i> Số HĐ
               </label>
-              <input type="text" id="bhvSoHD" class="date-input" placeholder="VD: SGABC1234" style="width:100%;text-transform:uppercase;" />
+              <input type="text" id="bhvSoHD" class="date-input" placeholder="VD: SGABC1234" style="width:100%;padding:6px 10px;font-size:0.8rem;text-transform:uppercase;" />
             </div>
-            <div style="flex:1;min-width:160px;">
-              <label style="font-size:0.78rem;font-weight:700;color:var(--text-muted);margin-bottom:4px;display:block;">
+            <div style="flex:1;min-width:150px;">
+              <label style="font-size:0.72rem;font-weight:700;color:var(--text-muted);margin-bottom:3px;display:block;">
                 <i class="fa-solid fa-filter"></i> Kết quả
               </label>
-              <select id="bhvFilterResult" class="date-input" style="width:100%;padding:8px 10px;">
+              <select id="bhvFilterResult" class="date-input" style="width:100%;padding:6px 8px;font-size:0.8rem;" onchange="onBhvFilterResultChange()">
                 <option value="">-- Tất cả --</option>
                 <option value="rat_tot">🌟 Rất tốt (4/4)</option>
                 <option value="dat">✅ Đạt (3/4)</option>
@@ -1247,71 +1258,69 @@
                 <option value="chua_doi_chieu">🔍 Chưa có KQ sau BT</option>
               </select>
             </div>
-            <button class="btn btn-primary" onclick="loadBehaviorAnalysis(1)" style="height:40px;white-space:nowrap;">
+            <button class="btn btn-primary" onclick="loadBehaviorAnalysis(1)" style="height:34px;padding:0 16px;white-space:nowrap;font-size:0.82rem;">
               <i class="fa-solid fa-search"></i> Phân tích
             </button>
           </div>
-          <!-- Preset nhanh -->
-          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="preset-btn" onclick="setBhvPreset('7days')">7 ngày gần nhất</button>
-            <button class="preset-btn" onclick="setBhvPreset('30days')">30 ngày</button>
-            <button class="preset-btn" onclick="setBhvPreset('all')">Tất cả</button>
+        </div>
+      </div>
+
+      <!-- 3. THẺ THỐNG KÊ THU NHỎ 1 HÀNG GỌN -->
+      <div id="bhvStatsRow" style="display:grid;margin-bottom:10px;grid-template-columns:repeat(6,minmax(100px,1fr));gap:8px;">
+        <div class="stat-card bhv-stat-pill" data-bhv-stat="" style="border-left:4px solid #7c3aed;border-top:none;padding:7px 10px;cursor:pointer;" onclick="filterBhvByResult('')">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="font-size:0.74rem;font-weight:700;color:#475569;">Tổng HD</span>
+            <strong id="bhvStatTotal" style="color:#7c3aed;font-size:1.15rem;">0</strong>
+          </div>
+        </div>
+        <div class="stat-card bhv-stat-pill" data-bhv-stat="rat_tot" style="border-left:4px solid #16a34a;border-top:none;padding:7px 10px;cursor:pointer;" onclick="filterBhvByResult('rat_tot')">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="font-size:0.74rem;font-weight:700;color:#475569;">🌟 Rất tốt</span>
+            <strong id="bhvStatRatTot" style="color:#16a34a;font-size:1.15rem;">0</strong>
+          </div>
+        </div>
+        <div class="stat-card bhv-stat-pill" data-bhv-stat="dat" style="border-left:4px solid #3b82f6;border-top:none;padding:7px 10px;cursor:pointer;" onclick="filterBhvByResult('dat')">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="font-size:0.74rem;font-weight:700;color:#475569;">✅ Đạt</span>
+            <strong id="bhvStatDat" style="color:#3b82f6;font-size:1.15rem;">0</strong>
+          </div>
+        </div>
+        <div class="stat-card bhv-stat-pill" data-bhv-stat="canh_bao" style="border-left:4px solid #f59e0b;border-top:none;padding:7px 10px;cursor:pointer;" onclick="filterBhvByResult('canh_bao')">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="font-size:0.74rem;font-weight:700;color:#475569;">⚠️ Cảnh báo</span>
+            <strong id="bhvStatCanhBao" style="color:#f59e0b;font-size:1.15rem;">0</strong>
+          </div>
+        </div>
+        <div class="stat-card bhv-stat-pill" data-bhv-stat="chua_dat" style="border-left:4px solid #ea580c;border-top:none;padding:7px 10px;cursor:pointer;" onclick="filterBhvByResult('chua_dat')">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="font-size:0.74rem;font-weight:700;color:#475569;">❌ Chưa đạt</span>
+            <strong id="bhvStatChuaDat" style="color:#ea580c;font-size:1.15rem;">0</strong>
+          </div>
+        </div>
+        <div class="stat-card bhv-stat-pill" data-bhv-stat="khan_cap" style="border-left:4px solid #dc2626;border-top:none;padding:7px 10px;cursor:pointer;" onclick="filterBhvByResult('khan_cap')">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="font-size:0.74rem;font-weight:700;color:#475569;">🚨 Khẩn cấp</span>
+            <strong id="bhvStatKhanCap" style="color:#dc2626;font-size:1.15rem;">0</strong>
           </div>
         </div>
       </div>
 
-      <!-- STATS CARDS -->
-      <div id="bhvStatsRow" style="display:none;margin-top:16px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;">
-        <div class="stat-card" style="border-left:4px solid #7c3aed;border-top:none;" onclick="filterBhvByResult('')">
-          <div class="stat-content">
-            <div class="stat-num" id="bhvStatTotal" style="color:#7c3aed;font-size:1.6rem;">0</div>
-            <div class="stat-label">Tổng HD</div>
-          </div>
-        </div>
-        <div class="stat-card" style="border-left:4px solid #16a34a;border-top:none;cursor:pointer;" onclick="filterBhvByResult('rat_tot')">
-          <div class="stat-content">
-            <div class="stat-num" id="bhvStatRatTot" style="color:#16a34a;font-size:1.6rem;">0</div>
-            <div class="stat-label">🌟 Rất tốt</div>
-          </div>
-        </div>
-        <div class="stat-card" style="border-left:4px solid #3b82f6;border-top:none;cursor:pointer;" onclick="filterBhvByResult('dat')">
-          <div class="stat-content">
-            <div class="stat-num" id="bhvStatDat" style="color:#3b82f6;font-size:1.6rem;">0</div>
-            <div class="stat-label">✅ Đạt</div>
-          </div>
-        </div>
-        <div class="stat-card" style="border-left:4px solid #f59e0b;border-top:none;cursor:pointer;" onclick="filterBhvByResult('canh_bao')">
-          <div class="stat-content">
-            <div class="stat-num" id="bhvStatCanhBao" style="color:#f59e0b;font-size:1.6rem;">0</div>
-            <div class="stat-label">⚠️ Cảnh báo</div>
-          </div>
-        </div>
-        <div class="stat-card" style="border-left:4px solid #ea580c;border-top:none;cursor:pointer;" onclick="filterBhvByResult('chua_dat')">
-          <div class="stat-content">
-            <div class="stat-num" id="bhvStatChuaDat" style="color:#ea580c;font-size:1.6rem;">0</div>
-            <div class="stat-label">❌ Chưa đạt</div>
-          </div>
-        </div>
-        <div class="stat-card" style="border-left:4px solid #dc2626;border-top:none;cursor:pointer;" onclick="filterBhvByResult('khan_cap')">
-          <div class="stat-content">
-            <div class="stat-num" id="bhvStatKhanCap" style="color:#dc2626;font-size:1.6rem;">0</div>
-            <div class="stat-label">🚨 Khẩn cấp</div>
-          </div>
-        </div>
-        <div class="stat-card" style="border-left:4px solid #8b5cf6;border-top:none;cursor:pointer;" onclick="filterBhvByResult('chua_doi_chieu')">
-          <div class="stat-content">
-            <div class="stat-num" id="bhvStatChua" style="color:#8b5cf6;font-size:1.6rem;">0</div>
-            <div class="stat-label">🔍 Chưa có sau BT</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- KẾT QUẢ BẢNG -->
-      <div id="bhvResultCard" class="card" style="margin-top:16px;display:none;">
-        <div class="card-header">
+      <!-- 4. BẢNG KẾT QUẢ 360 QUALITY -->
+      <div id="bhvResultCard" class="card">
+        <div class="card-header" style="padding:10px 14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <i class="fa-solid fa-crosshairs" style="color:#7c3aed;"></i>
-          <h2>Kết Quả 360 Quality</h2>
+          <h2 style="margin:0;font-size:0.96rem;">Kết Quả 360 Quality</h2>
           <span class="chip" id="bhvResultCount">0 kết quả</span>
+
+          <!-- Tách riêng tab Đủ thông tin vs Chờ dữ liệu sau BT -->
+          <div style="margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <button type="button" id="bhvModeReadyBtn" class="preset-btn active" onclick="setBhvViewMode('ready')" style="font-size:0.76rem;padding:4px 10px;">
+              ✅ Đủ thông tin (<span id="bhvReadyCount">0</span>)
+            </button>
+            <button type="button" id="bhvModePendingBtn" class="preset-btn" onclick="setBhvViewMode('pending')" style="font-size:0.76rem;padding:4px 10px;">
+              ⏳ Chờ dữ liệu sau BT (<span id="bhvStatChua">0</span>)
+            </button>
+          </div>
         </div>
         <div class="card-body" style="padding:0;">
           <div style="overflow-x:auto;">
@@ -1330,12 +1339,12 @@
                 </tr>
               </thead>
               <tbody id="bhvTableBody">
-                <tr><td colspan="9" class="td-muted" style="text-align:center;padding:30px;">Bấm "Phân tích" để tải kết quả</td></tr>
+                <tr><td colspan="9" class="td-muted" style="text-align:center;padding:30px;">Đang chuẩn bị dữ liệu tháng này...</td></tr>
               </tbody>
             </table>
           </div>
           <!-- PAGINATION -->
-          <div id="bhvPagination" style="display:none;padding:12px 16px;border-top:1px solid var(--border);align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div id="bhvPagination" style="display:none;padding:10px 16px;border-top:1px solid var(--border);align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
             <div style="font-size:0.8rem;color:var(--text-muted);" id="bhvPageInfo">Trang 1 / 1</div>
             <div style="display:flex;gap:6px;" id="bhvPageButtons"></div>
           </div>
@@ -2294,6 +2303,7 @@ function switchTab(tabId) {
   if (tabId === 'behavior-tab') {
     document.getElementById("tabBtn-behavior").classList.add("active");
     pollQ360AutoState();
+    initBehaviorTabDefault();
   }
   if (tabId === 'bypass-tab') {
     document.getElementById("tabBtn-bypass").classList.add("active");
@@ -5636,45 +5646,130 @@ function renderAutoNoteResults(results, status) {
 // ─────────────────────────────────────────────────────────────
 
 let _bhvCurrentPage = 1;
+const _bhvPageSize = 20;
 let _bhvData = null;
+let _bhvAllItems = [];
+let _bhvViewMode = 'ready'; // 'ready' | 'pending'
+let _bhvPreset = 'this_month';
+let _bhvInitialized = false;
+
+function initBehaviorTabDefault() {
+  if (_bhvInitialized) return;
+  _bhvInitialized = true;
+  setBhvPreset('this_month');
+}
 
 function setBhvPreset(preset) {
+  _bhvPreset = preset || 'this_month';
   const today = new Date();
-  function fmtDate(d) {
-    return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+  const fmtDate = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const fmtVi = iso => iso ? iso.split('-').reverse().join('/') : '';
+
+  document.querySelectorAll('[data-bhv-preset]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.bhvPreset === _bhvPreset);
+  });
+
+  const customWrap = document.getElementById('bhvCustomDateWrap');
+  if (customWrap) {
+    customWrap.style.display = (_bhvPreset === 'custom') ? 'flex' : 'none';
   }
-  if (preset === '7days') {
+
+  let fromVal = '', toVal = '';
+  if (_bhvPreset === 'this_month') {
+    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+    fromVal = fmtDate(firstDay);
+    toVal = fmtDate(today);
+  } else if (_bhvPreset === 'last_month') {
+    const firstPrev = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const lastPrev = new Date(today.getFullYear(), today.getMonth(), 0);
+    fromVal = fmtDate(firstPrev);
+    toVal = fmtDate(lastPrev);
+  } else if (_bhvPreset === '7days') {
     const from = new Date(today); from.setDate(from.getDate() - 7);
-    document.getElementById('bhvDateFrom').value = fmtDate(from);
-    document.getElementById('bhvDateTo').value = fmtDate(today);
-  } else if (preset === '30days') {
+    fromVal = fmtDate(from);
+    toVal = fmtDate(today);
+  } else if (_bhvPreset === '30days') {
     const from = new Date(today); from.setDate(from.getDate() - 30);
-    document.getElementById('bhvDateFrom').value = fmtDate(from);
-    document.getElementById('bhvDateTo').value = fmtDate(today);
-  } else {
-    document.getElementById('bhvDateFrom').value = '';
-    document.getElementById('bhvDateTo').value = '';
+    fromVal = fmtDate(from);
+    toVal = fmtDate(today);
+  } else if (_bhvPreset === 'all') {
+    fromVal = '';
+    toVal = '';
+  } else if (_bhvPreset === 'custom') {
+    const hint = document.getElementById('bhvDateRangeHint');
+    if (hint) hint.textContent = 'Chọn Từ ngày / Đến ngày rồi bấm Phân tích';
+    return;
+  }
+
+  document.getElementById('bhvDateFrom').value = fromVal;
+  document.getElementById('bhvDateTo').value = toVal;
+  const hint = document.getElementById('bhvDateRangeHint');
+  if (hint) {
+    hint.textContent = (fromVal || toVal) ? `${fmtVi(fromVal)} → ${fmtVi(toVal)}` : 'Toàn bộ thời gian';
   }
   loadBehaviorAnalysis(1);
+}
+
+function setBhvViewMode(mode) {
+  _bhvViewMode = (mode === 'pending') ? 'pending' : 'ready';
+  const rBtn = document.getElementById('bhvModeReadyBtn');
+  const pBtn = document.getElementById('bhvModePendingBtn');
+  if (rBtn) rBtn.classList.toggle('active', _bhvViewMode === 'ready');
+  if (pBtn) pBtn.classList.toggle('active', _bhvViewMode === 'pending');
+
+  const filterSel = document.getElementById('bhvFilterResult');
+  if (_bhvViewMode === 'pending' && filterSel && filterSel.value && filterSel.value !== 'chua_doi_chieu') {
+    filterSel.value = '';
+  } else if (_bhvViewMode === 'ready' && filterSel && filterSel.value === 'chua_doi_chieu') {
+    filterSel.value = '';
+  }
+  _bhvCurrentPage = 1;
+  renderBhvCurrentView();
+}
+
+function onBhvFilterResultChange() {
+  const val = document.getElementById('bhvFilterResult').value;
+  _bhvViewMode = (val === 'chua_doi_chieu') ? 'pending' : 'ready';
+  const rBtn = document.getElementById('bhvModeReadyBtn');
+  const pBtn = document.getElementById('bhvModePendingBtn');
+  if (rBtn) rBtn.classList.toggle('active', _bhvViewMode === 'ready');
+  if (pBtn) pBtn.classList.toggle('active', _bhvViewMode === 'pending');
+  _bhvCurrentPage = 1;
+  renderBhvCurrentView();
 }
 
 function filterBhvByResult(val) {
-  document.getElementById('bhvFilterResult').value = val;
-  loadBehaviorAnalysis(1);
+  const filterSel = document.getElementById('bhvFilterResult');
+  if (filterSel) filterSel.value = val;
+  _bhvViewMode = (val === 'chua_doi_chieu') ? 'pending' : 'ready';
+  const rBtn = document.getElementById('bhvModeReadyBtn');
+  const pBtn = document.getElementById('bhvModePendingBtn');
+  if (rBtn) rBtn.classList.toggle('active', _bhvViewMode === 'ready');
+  if (pBtn) pBtn.classList.toggle('active', _bhvViewMode === 'pending');
+  _bhvCurrentPage = 1;
+  renderBhvCurrentView();
 }
 
 async function loadBehaviorAnalysis(page) {
+  _bhvInitialized = true;
   page = page || 1;
   _bhvCurrentPage = page;
 
-  const body = {
+  if (_bhvPreset === 'custom') {
+    const f = document.getElementById('bhvDateFrom').value || '';
+    const t = document.getElementById('bhvDateTo').value || '';
+    const fmtVi = iso => iso ? iso.split('-').reverse().join('/') : '...';
+    const hint = document.getElementById('bhvDateRangeHint');
+    if (hint) hint.textContent = (f || t) ? `${fmtVi(f)} → ${fmtVi(t)}` : 'Toàn bộ thời gian';
+  }
+
+  const baseBody = {
     date_from: document.getElementById('bhvDateFrom').value || '',
     date_to: document.getElementById('bhvDateTo').value || '',
     employee: document.getElementById('bhvEmployee').value.trim(),
     so_hd: document.getElementById('bhvSoHD').value.trim(),
-    filter_result: document.getElementById('bhvFilterResult').value,
-    page: page,
-    page_size: 20,
+    filter_result: '',
+    page_size: 100,
   };
 
   document.getElementById('bhvTableBody').innerHTML = '<tr><td colspan="9" style="text-align:center;padding:30px;"><i class="fa-solid fa-spinner fa-spin"></i> Đang tải dữ liệu...</td></tr>';
@@ -5682,23 +5777,94 @@ async function loadBehaviorAnalysis(page) {
   document.getElementById('bhvStatsRow').style.display = 'grid';
 
   try {
-    const res = await fetch('/api/maintenance-behavior', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(body)
-    });
-    const data = await res.json();
-    if (!data.success) {
-      showToast('Lỗi: ' + (data.error || 'Không xác định'), 'error');
-      return;
+    let allItems = [];
+    let p = 1, totalPages = 1;
+    do {
+      const res = await fetch('/api/maintenance-behavior', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ ...baseBody, page: p })
+      });
+      const data = await res.json();
+      if (!data.success) {
+        showToast('Lỗi: ' + (data.error || 'Không xác định'), 'error');
+        return;
+      }
+      allItems = allItems.concat(data.items || []);
+      totalPages = data.pages || 1;
+      p += 1;
+    } while (p <= totalPages && p <= 30);
+
+    _bhvAllItems = allItems;
+    _bhvData = { items: allItems, total: allItems.length };
+
+    const selResult = document.getElementById('bhvFilterResult').value;
+    if (selResult === 'chua_doi_chieu') {
+      _bhvViewMode = 'pending';
     }
-    _bhvData = data;
-    renderBhvStats(data.stats);
-    renderBhvTable(data);
-    renderBhvPagination(data);
+    const rBtn = document.getElementById('bhvModeReadyBtn');
+    const pBtn = document.getElementById('bhvModePendingBtn');
+    if (rBtn) rBtn.classList.toggle('active', _bhvViewMode === 'ready');
+    if (pBtn) pBtn.classList.toggle('active', _bhvViewMode === 'pending');
+
+    renderBhvCurrentView();
   } catch(e) {
     showToast('Lỗi kết nối: ' + e.message, 'error');
   }
+}
+
+function renderBhvCurrentView() {
+  const readyAll = _bhvAllItems.filter(x => x.overall !== 'chua_doi_chieu');
+  const pendingAll = _bhvAllItems.filter(x => x.overall === 'chua_doi_chieu');
+
+  // Cập nhật số liệu thống kê theo đúng bộ lọc đang chọn (tính trên tập Đủ thông tin)
+  const stats = {
+    total: readyAll.length,
+    rat_tot: readyAll.filter(x => x.overall === 'rat_tot').length,
+    dat: readyAll.filter(x => x.overall === 'dat').length,
+    canh_bao: readyAll.filter(x => x.overall === 'canh_bao').length,
+    chua_dat: readyAll.filter(x => x.overall === 'chua_dat').length,
+    khan_cap: readyAll.filter(x => x.overall === 'khan_cap').length,
+    chua_doi_chieu: pendingAll.length,
+  };
+  renderBhvStats(stats);
+
+  const readyCountEl = document.getElementById('bhvReadyCount');
+  if (readyCountEl) readyCountEl.textContent = readyAll.length;
+
+  const selResult = document.getElementById('bhvFilterResult').value;
+  document.querySelectorAll('.bhv-stat-pill').forEach(card => {
+    const active = (_bhvViewMode === 'ready' && card.dataset.bhvStat === selResult);
+    card.style.boxShadow = active ? '0 0 0 2px #7c3aed' : '';
+    card.style.background = active ? '#f5f3ff' : '';
+  });
+
+  let filtered = _bhvViewMode === 'pending' ? pendingAll : readyAll;
+  if (_bhvViewMode === 'ready' && selResult) {
+    filtered = readyAll.filter(x => x.overall === selResult);
+  }
+
+  const total = filtered.length;
+  const pages = Math.max(1, Math.ceil(total / _bhvPageSize));
+  if (_bhvCurrentPage > pages) _bhvCurrentPage = pages;
+  if (_bhvCurrentPage < 1) _bhvCurrentPage = 1;
+  const startIdx = (_bhvCurrentPage - 1) * _bhvPageSize;
+  const pageItems = filtered.slice(startIdx, startIdx + _bhvPageSize);
+
+  const pagePayload = {
+    items: pageItems,
+    total: total,
+    page: _bhvCurrentPage,
+    pages: pages,
+    page_size: _bhvPageSize,
+  };
+  renderBhvTable(pagePayload);
+  renderBhvPagination(pagePayload);
+}
+
+function goBhvPage(page) {
+  _bhvCurrentPage = page;
+  renderBhvCurrentView();
 }
 
 function renderBhvStats(stats) {
@@ -5782,7 +5948,7 @@ function renderBhvPagination(data) {
 
   // Previous
   if (data.page > 1) {
-    btns += `<button class="preset-btn" onclick="loadBehaviorAnalysis(${data.page - 1})">« Trước</button>`;
+    btns += `<button class="preset-btn" onclick="goBhvPage(${data.page - 1})">« Trước</button>`;
   }
 
   // Page numbers
@@ -5792,12 +5958,12 @@ function renderBhvPagination(data) {
   if (endP - startP < maxShow - 1) startP = Math.max(1, endP - maxShow + 1);
 
   for (let p = startP; p <= endP; p++) {
-    btns += `<button class="preset-btn${p === data.page ? ' active' : ''}" onclick="loadBehaviorAnalysis(${p})">${p}</button>`;
+    btns += `<button class="preset-btn${p === data.page ? ' active' : ''}" onclick="goBhvPage(${p})">${p}</button>`;
   }
 
   // Next
   if (data.page < data.pages) {
-    btns += `<button class="preset-btn" onclick="loadBehaviorAnalysis(${data.page + 1})">Sau »</button>`;
+    btns += `<button class="preset-btn" onclick="goBhvPage(${data.page + 1})">Sau »</button>`;
   }
 
   btnsEl.innerHTML = btns;
@@ -6753,6 +6919,20 @@ async function runQ360Now() {
     alert('Lỗi: ' + err.message);
   }
 }
+
+function toggleQ360InfoPopover(e) {
+  if (e) e.stopPropagation();
+  const pop = document.getElementById('q360InfoPopover');
+  if (!pop) return;
+  pop.style.display = (pop.style.display === 'none' || !pop.style.display) ? 'block' : 'none';
+}
+
+document.addEventListener('click', (e) => {
+  const pop = document.getElementById('q360InfoPopover');
+  if (pop && pop.style.display === 'block' && !pop.contains(e.target)) {
+    pop.style.display = 'none';
+  }
+});
 
 function toggleQ360Logs() {
   const box = document.getElementById('q360LogBox');
