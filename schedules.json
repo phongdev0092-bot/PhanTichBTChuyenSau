@@ -140,8 +140,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-12 16:11",
-    "last_status": "OK: Hoàn tất: import → phân tích 4 HĐ → note 4 HĐ"
+    "last_run": "2026-11-13 16:00",
+    "last_status": "Đang chờ chạy..."
   },
   {
     "id": "c97e7c6a",
@@ -158,8 +158,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-11 17:07",
-    "last_status": "OK: Hoàn tất: import → phân tích 3 HĐ → note 3 HĐ"
+    "last_run": "2026-11-13 17:02",
+    "last_status": "LỖI: Import thất bại: ❌ Đăng nhập Inside qua IAM/AM thất bại: Message: \n"
   },
   {
     "id": "612b2e8d",

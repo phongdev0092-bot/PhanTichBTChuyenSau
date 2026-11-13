@@ -1,3 +1,19 @@
 {
-  "last_run_date": "2026-11-13"
+  "last_run_date": "2026-11-13",
+  "last_run": "13/11/2026 17:09:19",
+  "last_result": "⏸️ Tạm nhường tại 78/437 HĐ (chờ tác vụ ưu tiên cao hơn)",
+  "summary": {
+    "eligible": 1513,
+    "with_bt": 437,
+    "analyzed": 78,
+    "errors": 0,
+    "groups": [
+      {
+        "table": "bt",
+        "branch": "SG01",
+        "eligible": 1513,
+        "with_bt": 437
+      }
+    ]
+  }
 }

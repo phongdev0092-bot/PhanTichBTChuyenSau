@@ -1,0 +1,129 @@
+{
+  "current_task": {
+    "task_id": "quality_360",
+    "name": "360 Quality",
+    "priority": 3,
+    "code": "P3",
+    "started_at": "13/11/2026 17:09:23",
+    "started_ts": 1794564563.1261816,
+    "last_heartbeat_ts": 1794564563.1261816,
+    "progress": "78/437",
+    "yield_requested": false,
+    "yield_by": null,
+    "max_idle_seconds": 1200,
+    "max_duration_seconds": 21600
+  },
+  "queue": [],
+  "yielded": {},
+  "logs": [
+    {
+      "time": "16:07:13",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "16:07:44",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "16:08:46",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho 360 Quality (P3)"
+    },
+    {
+      "time": "16:37:47",
+      "event": "YÊU CẦU NHƯỜNG",
+      "level": "warning",
+      "msg": "Hậu Kiểm (P2) yêu cầu 360 Quality (P3) tạm nhường sau khi xong HĐ hiện tại."
+    },
+    {
+      "time": "16:38:05",
+      "event": "TẠM NHƯỜNG",
+      "level": "warning",
+      "msg": "360 Quality (P3) dừng an toàn tại [36/437] để nhường cho Hậu Kiểm (P2)."
+    },
+    {
+      "time": "16:38:05",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "16:38:45",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "16:38:45",
+      "event": "TIẾP TỤC",
+      "level": "info",
+      "msg": "Cấp khóa cho 360 Quality (P3) — tiếp tục từ 36/437"
+    },
+    {
+      "time": "17:00:18",
+      "event": "YÊU CẦU NHƯỜNG",
+      "level": "warning",
+      "msg": "Tồn Bảo Trì (P1) yêu cầu 360 Quality (P3) tạm nhường sau khi xong HĐ hiện tại."
+    },
+    {
+      "time": "17:00:49",
+      "event": "TẠM NHƯỜNG",
+      "level": "warning",
+      "msg": "360 Quality (P3) dừng an toàn tại [68/437] để nhường cho Tồn Bảo Trì (P1)."
+    },
+    {
+      "time": "17:00:49",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Tồn Bảo Trì (P1)"
+    },
+    {
+      "time": "17:02:05",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Tồn Bảo Trì (P1) hoàn tất và nhả khóa (Import thất bại: ❌ Đăng nhập Inside qua IAM/AM thất bại: Message: \n)"
+    },
+    {
+      "time": "17:02:05",
+      "event": "TIẾP TỤC",
+      "level": "info",
+      "msg": "Cấp khóa cho 360 Quality (P3) — tiếp tục từ 68/437"
+    },
+    {
+      "time": "17:08:48",
+      "event": "YÊU CẦU NHƯỜNG",
+      "level": "warning",
+      "msg": "Hậu Kiểm (P2) yêu cầu 360 Quality (P3) tạm nhường sau khi xong HĐ hiện tại."
+    },
+    {
+      "time": "17:09:19",
+      "event": "TẠM NHƯỜNG",
+      "level": "warning",
+      "msg": "360 Quality (P3) dừng an toàn tại [78/437] để nhường cho Hậu Kiểm (P2)."
+    },
+    {
+      "time": "17:09:19",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "17:09:23",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "17:09:23",
+      "event": "TIẾP TỤC",
+      "level": "info",
+      "msg": "Cấp khóa cho 360 Quality (P3) — tiếp tục từ 78/437"
+    }
+  ],
+  "updated_at": "2026-11-13 17:09:23"
+}

@@ -262,14 +262,16 @@ class Quality360AutoScheduler:
                 jobs = []
                 for table_key, grp in elig.items():
                     branch, hds = grp["branch"], grp["hds"]
+                    done_after = grp.get("done_after", {})
                     try:
                         bt_rows = h["fetch_bt"](list(hds.keys()), branch)
                     except Exception as e:
                         self._log(f"❌ Lỗi đọc Data Bảo Trì bảng {table_key}: {e}", "error")
                         continue
-                    selected, skipped_old, skipped_range = [], 0, 0
+                    selected, skipped_old, skipped_range, skipped_done = [], 0, 0, 0
                     for r in bt_rows:
-                        before_ts = hds.get(r["so_hd"].strip().upper(), "")
+                        hd_key = r["so_hd"].strip().upper()
+                        before_ts = hds.get(hd_key, "")
                         before_date = before_ts[:10]
                         cdt = r.get("complete_dt")
                         comp_date = cdt.strftime("%Y-%m-%d") if cdt else ""
@@ -282,12 +284,20 @@ class Quality360AutoScheduler:
                         if comp_date and before_date and comp_date < before_date:
                             skipped_old += 1
                             continue
+                        # Bỏ qua nếu HĐ đã có kết quả Sau BT (bao_tri) mới nhất >= ngày hoàn tất BT
+                        after_ts = done_after.get(hd_key, "")
+                        after_date = after_ts[:10]
+                        if after_ts and after_ts >= before_ts and (not comp_date or after_date >= comp_date):
+                            skipped_done += 1
+                            continue
                         selected.append({k: v for k, v in r.items() if k != "complete_dt"})
                     extra = []
                     if skipped_range:
                         extra.append(f"bỏ {skipped_range} ngoài khoảng TG hoàn tất")
                     if skipped_old:
                         extra.append(f"bỏ {skipped_old} bảo trì cũ hơn")
+                    if skipped_done:
+                        extra.append(f"bỏ {skipped_done} đã có KQ sau BT")
                     extra_txt = f" ({', '.join(extra)})" if extra else ""
                     self._log(f"[{branch or 'SG01'} – {table_key}] {len(bt_rows)}/{len(hds)} HĐ có Data Bảo Trì"
                               f" → {len(selected)} HĐ đủ điều kiện{extra_txt}")

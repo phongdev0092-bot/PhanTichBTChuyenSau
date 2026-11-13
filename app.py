@@ -1054,6 +1054,25 @@ def save_history_run(run_data):
         log.error(f"Error saving history: {e}")
 
 
+def upsert_history_run(run_data):
+    """Lưu hoặc cập nhật tại chỗ bản ghi lịch sử theo run_data['id'] (hỗ trợ lưu tăng dần từng HĐ)."""
+    history = load_history()
+    rid = run_data.get("id")
+    updated = False
+    if rid:
+        for idx, item in enumerate(history):
+            if item.get("id") == rid:
+                history[idx] = run_data
+                updated = True
+                break
+    if not updated:
+        history.insert(0, run_data)
+    try:
+        zstore.save_json(HISTORY_FILE, history)
+    except Exception as e:
+        log.error(f"Error upserting history: {e}")
+
+
 @app.route("/api/filter", methods=["POST"])
 def api_filter():
     global _job_results, _job_progress, _job_total, _job_running, _job_status, _job_message, _job_cancel_requested
@@ -1185,10 +1204,32 @@ def api_filter():
         _job_step_num         = 0
         _job_percent          = 0
 
+    def _build_run_record(run_id, run_ts):
+        return {
+            "id": run_id,
+            "timestamp": run_ts,
+            "start_date": start_date or "",
+            "end_date": end_date or "",
+            "team_captain": team_captain or "",
+            "chi_nhanh": branch or "",
+            "data_source": data_source,
+            "triggered_by": triggered_by,
+            "analysis_mode": analysis_mode,
+            "employees": list(final_selected),
+            "total_contracts": len(_job_results),
+            "auto_count": sum(1 for r in _job_results if r.get("xu_ly_loi_tu_dong") and r.get("xu_ly_loi_tu_dong") != "—"),
+            "need_count": sum(1 for r in _job_results if r.get("can_xu_ly") and r.get("can_xu_ly") != "—"),
+            "warn_count": sum(1 for r in _job_results if r.get("canh_bao") and r.get("canh_bao") != "—"),
+            "error_count": sum(1 for r in _job_results if r.get("status") == "error"),
+            "results": list(_job_results),
+        }
+
     def run_job():
         global _job_results, _job_progress, _job_running, _job_status, _job_message
         global _job_current_contract, _job_step_msg, _job_step_num, _job_percent
         total_cnt = len(contracts)
+        run_id = f"run_{int(time.time()*1000)}"
+        run_ts = time.strftime("%Y-%m-%d %H:%M:%S")
         try:
             for i, c in enumerate(contracts):
                 # Kiểm tra yêu cầu hủy tiến trình từ người dùng
@@ -1265,6 +1306,10 @@ def api_filter():
                     _job_percent = int(((i + 1) / total_cnt) * 100)
 
                 if triggered_by == "q360_auto":
+                    try:
+                        upsert_history_run(_build_run_record(run_id, run_ts))
+                    except Exception as inc_err:
+                        log.warning(f"Lỗi lưu tăng dần 360 Quality: {inc_err}")
                     task_coordinator.update_progress("quality_360", f"{i + 1}/{total_cnt} HĐ {c.get('shd', '')}")
                     if task_coordinator.should_yield("quality_360"):
                         with _job_lock:
@@ -1284,25 +1329,7 @@ def api_filter():
 
             # Lưu vào lịch sử phân tích
             try:
-                run_record = {
-                    "id": f"run_{int(time.time()*1000)}",
-                    "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "start_date": start_date or "",
-                    "end_date": end_date or "",
-                    "team_captain": team_captain or "",
-                    "chi_nhanh": branch or "",
-                    "data_source": data_source,
-                    "triggered_by": triggered_by,
-                    "analysis_mode": analysis_mode,
-                    "employees": list(final_selected),
-                    "total_contracts": len(_job_results),
-                    "auto_count": sum(1 for r in _job_results if r.get("xu_ly_loi_tu_dong") and r.get("xu_ly_loi_tu_dong") != "—"),
-                    "need_count": sum(1 for r in _job_results if r.get("can_xu_ly") and r.get("can_xu_ly") != "—"),
-                    "warn_count": sum(1 for r in _job_results if r.get("canh_bao") and r.get("canh_bao") != "—"),
-                    "error_count": sum(1 for r in _job_results if r.get("status") == "error"),
-                    "results": list(_job_results),
-                }
-                save_history_run(run_record)
+                upsert_history_run(_build_run_record(run_id, run_ts))
             except Exception as hist_err:
                 log.error(f"Lỗi khi lưu lịch sử: {hist_err}")
 
@@ -2276,23 +2303,34 @@ def _q360_eligible_contracts():
     """
     HĐ đủ điều kiện cho Toàn trình 360 Quality: có lịch sử phân tích TRƯỚC bảo trì
     do Toàn trình tự động tạo ra. Gom theo bảng Bảo Trì (bt / bt_[donvi]).
-    Trả về {table: {"branch": str, "hds": {SO_HD: before_ts_gan_nhat}}}.
+    Trả về {table: {"branch": str, "hds": {SO_HD: before_ts_gan_nhat}, "done_after": {SO_HD: after_ts_gan_nhat}}}.
     """
     from modules.quality360_auto import is_auto_flow_run
     groups = {}
+    after_by_hd = {}
     for run in load_history():
+        ts = run.get("timestamp", "")
+        if run.get("data_source") == "bao_tri":
+            for item in run.get("results", []):
+                if item.get("status") == "error":
+                    continue
+                so_hd = (item.get("so_hd") or "").strip().upper()
+                if so_hd and ts > after_by_hd.get(so_hd, ""):
+                    after_by_hd[so_hd] = ts
+            continue
         if not is_auto_flow_run(run):
             continue
         branch = run.get("chi_nhanh", "") or ""
         table = branch_manager.get_bt_table_name(branch)
-        grp = groups.setdefault(table, {"branch": "SG01" if branch_manager.is_sg01_branch(branch) else branch, "hds": {}})
-        ts = run.get("timestamp", "")
+        grp = groups.setdefault(table, {"branch": "SG01" if branch_manager.is_sg01_branch(branch) else branch, "hds": {}, "done_after": {}})
         for item in run.get("results", []):
             if item.get("status") == "error":
                 continue
             so_hd = (item.get("so_hd") or "").strip().upper()
             if so_hd and ts > grp["hds"].get(so_hd, ""):
                 grp["hds"][so_hd] = ts
+    for grp in groups.values():
+        grp["done_after"] = {hd: after_by_hd[hd] for hd in grp["hds"] if hd in after_by_hd}
     return {k: v for k, v in groups.items() if v["hds"]}
 
 
