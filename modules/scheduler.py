@@ -13,6 +13,7 @@ import logging
 import threading
 import uuid
 from datetime import datetime
+from modules.task_coordinator import task_coordinator
 
 log = logging.getLogger("scheduler")
 
@@ -110,6 +111,7 @@ def _step(key: str, status: str, detail: str = ""):
     _state["steps"][key] = {"status": status, "detail": detail}
     if status == "running":
         _state["step"] = key
+        task_coordinator.update_progress("ton_bao_tri", f"{key}: {detail}" if detail else key)
 
 
 _reset_steps()
@@ -216,24 +218,43 @@ def _worker():
         if not sched:
             _queued_ids.discard(sid)
             continue
-        _reset_steps()
-        _state.update(running=True, schedule_id=sid, step="", logs=[], last=None,
-                      schedule={k: sched[k] for k in ("time", "chi_nhanh", "captain")},
-                      started_at=datetime.now().strftime("%H:%M:%S"))
-        try:
-            ok, msg = run_pipeline(sched)
-        except Exception as e:
-            log.exception("Lỗi pipeline lịch")
-            ok, msg = False, f"Lỗi: {e}"
-            cur = _state.get("step")
-            if cur in _state["steps"] and _state["steps"][cur]["status"] == "running":
-                _step(cur, "error", str(e))
-        _log(("✅ " if ok else "❌ ") + msg, "info" if ok else "error")
-        _update_schedule(sid, last_run=datetime.now().strftime("%Y-%m-%d %H:%M"),
-                         last_status=("OK: " if ok else "LỖI: ") + msg)
-        _state.update(running=False, schedule_id=None, step="",
-                      last={"ok": ok, "message": msg, "at": datetime.now().strftime("%H:%M:%S"), "schedule_id": sid})
-        _queued_ids.discard(sid)
+        done_event = threading.Event()
+        label = f"{sched.get('chi_nhanh', '')} / {sched.get('captain', '')}".strip(" /")
+
+        def _exec_locked():
+            _reset_steps()
+            _state.update(running=True, schedule_id=sid, step="", logs=[], last=None,
+                          schedule={k: sched[k] for k in ("time", "chi_nhanh", "captain")},
+                          started_at=datetime.now().strftime("%H:%M:%S"))
+            ok, msg = False, ""
+            try:
+                ok, msg = run_pipeline(sched)
+            except Exception as e:
+                log.exception("Lỗi pipeline lịch")
+                ok, msg = False, f"Lỗi: {e}"
+                cur = _state.get("step")
+                if cur in _state["steps"] and _state["steps"][cur]["status"] == "running":
+                    _step(cur, "error", str(e))
+            finally:
+                _log(("✅ " if ok else "❌ ") + msg, "info" if ok else "error")
+                _update_schedule(sid, last_run=datetime.now().strftime("%Y-%m-%d %H:%M"),
+                                 last_status=("OK: " if ok else "LỖI: ") + msg)
+                _state.update(running=False, schedule_id=None, step="",
+                              last={"ok": ok, "message": msg, "at": datetime.now().strftime("%H:%M:%S"), "schedule_id": sid})
+                _queued_ids.discard(sid)
+                task_coordinator.release("ton_bao_tri", yielded=False, note=("OK" if ok else msg[:80]))
+                done_event.set()
+
+        coord_status, coord_msg = task_coordinator.request_run(
+            "ton_bao_tri", runner_fn=_exec_locked, progress_label=label or "Tồn Bảo Trì"
+        )
+        if coord_status in ("started", "queued", "preempting"):
+            if coord_status == "preempting":
+                _update_schedule(sid, last_status=coord_msg)
+            done_event.wait()
+        else:
+            _log(f"⚠️ Điều phối Tồn Bảo Trì: {coord_msg}", "warning")
+            _queued_ids.discard(sid)
 
 
 def enqueue(sid: str) -> bool:

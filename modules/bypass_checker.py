@@ -19,6 +19,7 @@ import pandas as pd
 from datetime import datetime
 
 import config
+from modules.task_coordinator import task_coordinator
 from modules.auth import get_driver, is_logged_in, _try_load_session
 from modules.analyzer import (
     _driver_lock,
@@ -470,77 +471,126 @@ class BypassManager:
                 return True
             return False
 
-    def start_check(self, sheet_id=None, gid=None, webhook_url=None, only_empty=True, selected_rows=None, only_failed=False):
+    def start_check(self, sheet_id=None, gid=None, webhook_url=None, only_empty=True,
+                    selected_rows=None, only_failed=False, _use_coordinator=True, _resume_checkpoint=None):
         with self._lock:
             if self._is_running:
                 return False, "Tiến trình Hậu kiểm Bypass đang chạy, vui lòng chờ hoàn tất."
+        mode_desc = "Review lại các HĐ KHÔNG ĐẠT" if only_failed else "Hậu kiểm Bypass"
 
-            self._is_running = True
-            self._cancel_requested = False
-            mode_desc = "Review lại các HĐ KHÔNG ĐẠT" if only_failed else "Hậu kiểm Bypass"
-            self._state = {
-                "is_running": True,
-                "total": 0,
-                "current_index": 0,
-                "current_shd": "",
-                "current_step": f"Khởi tạo và tải dữ liệu từ Google Sheet ({mode_desc})...",
-                "step_num": 1,
-                "percent": 0,
-                "completed": 0,
-                "success_count": 0,
-                "dat_count": 0,
-                "khong_dat_count": 0,
-                "mat_tin_hieu_count": 0,
-                "ha_tang_doi_tac_count": 0,
-                "synced_count": 0,
-                "logs": [f"[{datetime.now().strftime('%H:%M:%S')}] 🚀 Bắt đầu tiến trình {mode_desc}..."],
-                "results": [],
-                "start_time": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
-                "end_time": "",
-                "error": ""
-            }
-
-        self._thread = threading.Thread(
-            target=self._worker,
-            args=(sheet_id, gid, webhook_url, only_empty, selected_rows, only_failed),
-            daemon=True
-        )
-        self._thread.start()
-        return True, f"✅ Đã khởi chạy tiến trình {mode_desc} thành công!"
-
-    def _worker(self, sheet_id, gid, webhook_url, only_empty, selected_rows, only_failed=False):
-        log.info(f"Bắt đầu luồng kiểm tra Hậu Kiểm Bypass (only_empty={only_empty}, only_failed={only_failed})...")
-        try:
-            # 1. Tải dữ liệu từ Sheet
-            sheet_data = fetch_bypass_data(sheet_id=sheet_id, gid=gid)
-            if not sheet_data.get("success"):
-                raise RuntimeError(sheet_data.get("error", "Không thể tải dữ liệu Google Sheet"))
-
-            all_rows = sheet_data.get("rows", [])
-            # Lọc các dòng cần chạy:
-            # - Nếu only_failed=True: chỉ chạy dòng có Hậu kiểm là KHÔNG ĐẠT (Review 24H)
-            # - Nếu only_empty=True: chỉ chạy dòng có Hậu kiểm trống
-            target_rows = []
-            for r in all_rows:
-                if selected_rows and r["row_num"] not in selected_rows and r["id"] not in selected_rows:
-                    continue
-                if only_failed:
-                    if "không đạt" in str(r.get("hau_kiem", "")).lower():
-                        target_rows.append(r)
-                elif only_empty:
-                    if r.get("is_empty"):
-                        target_rows.append(r)
-                else:
-                    target_rows.append(r)
-
-            total = len(target_rows)
+        def _launch_worker(release_coord: bool):
             with self._lock:
-                self._state["total"] = total
-                self._state["logs"].append(
-                    f"[{datetime.now().strftime('%H:%M:%S')}] Tìm thấy {total} hợp đồng cần kiểm tra (Tổng số: {len(all_rows)} dòng)"
+                if self._is_running:
+                    return False, "Tiến trình Hậu kiểm Bypass đang chạy, vui lòng chờ hoàn tất."
+                self._is_running = True
+                self._cancel_requested = False
+                self._state = {
+                    "is_running": True,
+                    "yielded": False,
+                    "total": 0,
+                    "current_index": 0,
+                    "current_shd": "",
+                    "current_step": f"Khởi tạo và tải dữ liệu từ Google Sheet ({mode_desc})...",
+                    "step_num": 1,
+                    "percent": 0,
+                    "completed": 0,
+                    "success_count": 0,
+                    "dat_count": 0,
+                    "khong_dat_count": 0,
+                    "mat_tin_hieu_count": 0,
+                    "ha_tang_doi_tac_count": 0,
+                    "synced_count": 0,
+                    "logs": [f"[{datetime.now().strftime('%H:%M:%S')}] 🚀 Bắt đầu tiến trình {mode_desc}..."],
+                    "results": [],
+                    "start_time": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
+                    "end_time": "",
+                    "error": ""
+                }
+            if release_coord:
+                # Chạy đồng bộ trong thread của TaskCoordinator
+                self._worker(sheet_id, gid, webhook_url, only_empty, selected_rows, only_failed,
+                             release_coordinator=True, resume_checkpoint=_resume_checkpoint)
+            else:
+                self._thread = threading.Thread(
+                    target=self._worker,
+                    args=(sheet_id, gid, webhook_url, only_empty, selected_rows, only_failed, False, _resume_checkpoint),
+                    daemon=True
                 )
+                self._thread.start()
+            return True, f"✅ Đã khởi chạy tiến trình {mode_desc} thành công!"
 
-            if total == 0:
+        if not _use_coordinator:
+            return _launch_worker(release_coord=False)
+
+        coord_status, coord_msg = task_coordinator.request_run(
+            "hau_kiem",
+            runner_fn=lambda: _launch_worker(release_coord=True),
+            progress_label=mode_desc,
+        )
+        if coord_status in ("started", "queued", "preempting"):
+            return True, coord_msg
+        return False, coord_msg
+
+    def _worker(self, sheet_id, gid, webhook_url, only_empty, selected_rows, only_failed=False,
+                release_coordinator=False, resume_checkpoint=None):
+        log.info(f"Bắt đầu luồng kiểm tra Hậu Kiểm Bypass (only_empty={only_empty}, only_failed={only_failed})...")
+        yielded = False
+        try:
+            cp = resume_checkpoint or (task_coordinator.pop_yield_checkpoint("hau_kiem") if release_coordinator else None)
+            if cp:
+                target_rows = cp.get("remaining_rows", [])
+                total = int(cp.get("total", len(target_rows)))
+                done_offset = int(cp.get("done_offset", 0))
+                sheet_id = cp.get("sheet_id", sheet_id)
+                gid = cp.get("gid", gid)
+                webhook_url = cp.get("webhook_url", webhook_url)
+                only_empty = cp.get("only_empty", only_empty)
+                only_failed = cp.get("only_failed", only_failed)
+                selected_rows = cp.get("selected_rows", selected_rows)
+                with self._lock:
+                    self._state["total"] = total
+                    self._state["completed"] = done_offset
+                    self._state["dat_count"] = int(cp.get("dat_count", 0))
+                    self._state["khong_dat_count"] = int(cp.get("khong_dat_count", 0))
+                    self._state["mat_tin_hieu_count"] = int(cp.get("mat_tin_hieu_count", 0))
+                    self._state["ha_tang_doi_tac_count"] = int(cp.get("ha_tang_doi_tac_count", 0))
+                    self._state["synced_count"] = int(cp.get("synced_count", 0))
+                    self._state["percent"] = int(done_offset / total * 100) if total else 0
+                    self._state["logs"].append(
+                        f"[{datetime.now().strftime('%H:%M:%S')}] ▶️ Tiếp tục Hậu Kiểm từ {done_offset}/{total} HĐ (còn {len(target_rows)} HĐ)."
+                    )
+            else:
+                done_offset = 0
+                # 1. Tải dữ liệu từ Sheet
+                sheet_data = fetch_bypass_data(sheet_id=sheet_id, gid=gid)
+                if not sheet_data.get("success"):
+                    raise RuntimeError(sheet_data.get("error", "Không thể tải dữ liệu Google Sheet"))
+
+                all_rows = sheet_data.get("rows", [])
+                # Lọc các dòng cần chạy:
+                # - Nếu only_failed=True: chỉ chạy dòng có Hậu kiểm là KHÔNG ĐẠT (Review 24H)
+                # - Nếu only_empty=True: chỉ chạy dòng có Hậu kiểm trống
+                target_rows = []
+                for r in all_rows:
+                    if selected_rows and r["row_num"] not in selected_rows and r["id"] not in selected_rows:
+                        continue
+                    if only_failed:
+                        if "không đạt" in str(r.get("hau_kiem", "")).lower():
+                            target_rows.append(r)
+                    elif only_empty:
+                        if r.get("is_empty"):
+                            target_rows.append(r)
+                    else:
+                        target_rows.append(r)
+
+                total = len(target_rows)
+                with self._lock:
+                    self._state["total"] = total
+                    self._state["logs"].append(
+                        f"[{datetime.now().strftime('%H:%M:%S')}] Tìm thấy {total} hợp đồng cần kiểm tra (Tổng số: {len(all_rows)} dòng)"
+                    )
+
+            if total == 0 or not target_rows:
                 with self._lock:
                     self._state["current_step"] = "Không có hợp đồng nào cần hậu kiểm!"
                     self._state["is_running"] = False
@@ -548,7 +598,8 @@ class BypassManager:
                 return
 
             # 2. Quét và chạy MYBAE từng hợp đồng
-            for idx, item in enumerate(target_rows, 1):
+            for local_idx, item in enumerate(target_rows, 1):
+                idx = done_offset + local_idx
                 if self._cancel_requested:
                     log.info("Tiến trình Hậu kiểm Bypass bị hủy bởi người dùng.")
                     with self._lock:
@@ -568,6 +619,7 @@ class BypassManager:
                     self._state["step_num"] = 1
                     self._state["percent"] = int((idx - 1) / total * 100)
                     self._state["current_step"] = f"[{idx}/{total}] Đang tra cứu HĐ: {shd}..."
+                task_coordinator.update_progress("hau_kiem", f"{idx}/{total} HĐ {shd}")
 
                 def _step_cb(msg, snum):
                     with self._lock:
@@ -638,10 +690,39 @@ class BypassManager:
                         f"[{datetime.now().strftime('%H:%M:%S')}] [{idx}/{total}] HĐ {shd}: {hau_kiem} ({suy_hao}) | Tập điểm: {tap_diem or '—'} | {sync_msg}"
                     )
 
+                # Điểm an toàn sau khi xử lý xong HĐ hiện tại: kiểm tra yêu cầu nhường P1
+                if task_coordinator.should_yield("hau_kiem"):
+                    remaining = target_rows[local_idx:]
+                    with self._lock:
+                        cp_data = {
+                            "remaining_rows": remaining,
+                            "total": total,
+                            "done_offset": idx,
+                            "sheet_id": sheet_id,
+                            "gid": gid,
+                            "webhook_url": webhook_url,
+                            "only_empty": only_empty,
+                            "only_failed": only_failed,
+                            "selected_rows": selected_rows,
+                            "dat_count": self._state["dat_count"],
+                            "khong_dat_count": self._state["khong_dat_count"],
+                            "mat_tin_hieu_count": self._state["mat_tin_hieu_count"],
+                            "ha_tang_doi_tac_count": self._state["ha_tang_doi_tac_count"],
+                            "synced_count": self._state["synced_count"],
+                        }
+                        self._state["yielded"] = True
+                        self._state["current_step"] = f"⏸️ Tạm nhường tại {idx}/{total} HĐ (chờ tác vụ ưu tiên cao hơn)"
+                        self._state["logs"].append(
+                            f"[{datetime.now().strftime('%H:%M:%S')}] ⏸️ Tạm nhường ở điểm an toàn tại {idx}/{total} HĐ."
+                        )
+                    task_coordinator.save_yield_checkpoint("hau_kiem", f"{idx}/{total}", cp_data)
+                    yielded = True
+                    break
+
                 time.sleep(1)
 
             # 3. Đồng bộ bù những ca chưa được ghi thành công (Batch Sync Fallback)
-            if webhook_url and not self._cancel_requested:
+            if webhook_url and not self._cancel_requested and not yielded:
                 failed_items = [
                     {
                         "row": r["row_num"],
@@ -666,12 +747,13 @@ class BypassManager:
                                 f"[{datetime.now().strftime('%H:%M:%S')}] 🔄 Đã đồng bộ bù thành công {len(failed_items)} ca lên Google Sheet."
                             )
 
-            with self._lock:
-                self._state["percent"] = 100
-                self._state["current_step"] = "✅ Hoàn tất toàn bộ danh sách Hậu kiểm Bypass!"
-                self._state["logs"].append(
-                    f"[{datetime.now().strftime('%H:%M:%S')}] 🎉 Hoàn tất: Đạt {self._state['dat_count']} | Không đạt {self._state['khong_dat_count']} (Hạ tầng đối tác: {self._state['ha_tang_doi_tac_count']}, Mất tín hiệu: {self._state['mat_tin_hieu_count']}) | Đồng bộ Sheet {self._state['synced_count']}/{self._state['completed']}"
-                )
+            if not yielded and not self._cancel_requested:
+                with self._lock:
+                    self._state["percent"] = 100
+                    self._state["current_step"] = "✅ Hoàn tất toàn bộ danh sách Hậu kiểm Bypass!"
+                    self._state["logs"].append(
+                        f"[{datetime.now().strftime('%H:%M:%S')}] 🎉 Hoàn tất: Đạt {self._state['dat_count']} | Không đạt {self._state['khong_dat_count']} (Hạ tầng đối tác: {self._state['ha_tang_doi_tac_count']}, Mất tín hiệu: {self._state['mat_tin_hieu_count']}) | Đồng bộ Sheet {self._state['synced_count']}/{self._state['completed']}"
+                    )
 
         except Exception as e:
             log.error(f"Lỗi ngoại lệ trong luồng Hậu kiểm Bypass: {e}", exc_info=True)
@@ -685,6 +767,8 @@ class BypassManager:
                 self._is_running = False
                 self._state["is_running"] = False
                 self._state["end_time"] = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+            if release_coordinator:
+                task_coordinator.release("hau_kiem", yielded=yielded)
             log.info("Luồng Hậu Kiểm Bypass đã kết thúc.")
 
 
@@ -797,8 +881,14 @@ class AutoBypassScheduler:
             if self._enabled:
                 self._next_run_ts = time.time() + (self._interval_minutes * 60)
                 self._next_run = datetime.fromtimestamp(self._next_run_ts).strftime("%H:%M:%S")
-        threading.Thread(target=self._execute_cycle, kwargs={"manual": True}, daemon=True).start()
-        return True, "🚀 Đã kích hoạt quét Sheet và Hậu kiểm Bypass ngay lập tức!"
+        coord_status, coord_msg = task_coordinator.request_run(
+            "hau_kiem",
+            runner_fn=lambda: self._execute_cycle_locked(manual=True),
+            progress_label="Hậu Kiểm (Thủ công)",
+        )
+        if coord_status in ("started", "queued", "preempting"):
+            return True, coord_msg
+        return False, coord_msg
 
     def trigger_review_failed_now(self):
         if self._manager.is_running():
@@ -807,8 +897,72 @@ class AutoBypassScheduler:
             if self._enabled:
                 self._next_review_24h_ts = time.time() + self._review_24h_interval_seconds
                 self._next_review_24h = datetime.fromtimestamp(self._next_review_24h_ts).strftime("%d/%m %H:%M:%S")
-        threading.Thread(target=self._execute_review_failed_cycle, kwargs={"manual": True}, daemon=True).start()
-        return True, "🔄 Đã kích hoạt Review toàn bộ HĐ KHÔNG ĐẠT ngay lập tức!"
+        coord_status, coord_msg = task_coordinator.request_run(
+            "hau_kiem",
+            runner_fn=lambda: self._execute_review_failed_cycle_locked(manual=True),
+            progress_label="Review 24H Không Đạt",
+        )
+        if coord_status in ("started", "queued", "preempting"):
+            return True, coord_msg
+        return False, coord_msg
+
+    def _execute_cycle_locked(self, manual=False, done_event=None):
+        yielded = False
+        try:
+            cp = task_coordinator.pop_yield_checkpoint("hau_kiem")
+            if cp:
+                self._log(f"▶️ Tiếp tục Hậu Kiểm từ checkpoint {cp.get('done_offset', 0)}/{cp.get('total', 0)}...")
+                ok, start_msg = self._manager.start_check(
+                    sheet_id=cp.get("sheet_id"),
+                    gid=cp.get("gid"),
+                    webhook_url=cp.get("webhook_url"),
+                    only_empty=cp.get("only_empty", True),
+                    selected_rows=cp.get("selected_rows"),
+                    only_failed=cp.get("only_failed", False),
+                    _use_coordinator=False,
+                    _resume_checkpoint=cp,
+                )
+                if ok:
+                    while self._manager.is_running():
+                        time.sleep(1)
+                    yielded = bool(self._manager.get_status().get("yielded"))
+                else:
+                    self._log(f"⚠️ Không thể tiếp tục Hậu Kiểm: {start_msg}")
+            else:
+                self._execute_cycle(manual=manual)
+                yielded = bool(self._manager.get_status().get("yielded"))
+        finally:
+            task_coordinator.release("hau_kiem", yielded=yielded)
+            if done_event is not None:
+                done_event.set()
+
+    def _execute_review_failed_cycle_locked(self, manual=False, done_event=None):
+        yielded = False
+        try:
+            cp = task_coordinator.pop_yield_checkpoint("hau_kiem")
+            if cp:
+                self._log(f"▶️ Tiếp tục Review 24H từ checkpoint {cp.get('done_offset', 0)}/{cp.get('total', 0)}...")
+                ok, start_msg = self._manager.start_check(
+                    sheet_id=cp.get("sheet_id"),
+                    gid=cp.get("gid"),
+                    webhook_url=cp.get("webhook_url"),
+                    only_empty=cp.get("only_empty", False),
+                    selected_rows=cp.get("selected_rows"),
+                    only_failed=cp.get("only_failed", True),
+                    _use_coordinator=False,
+                    _resume_checkpoint=cp,
+                )
+                if ok:
+                    while self._manager.is_running():
+                        time.sleep(1)
+                    yielded = bool(self._manager.get_status().get("yielded"))
+            else:
+                self._execute_review_failed_cycle(manual=manual)
+                yielded = bool(self._manager.get_status().get("yielded"))
+        finally:
+            task_coordinator.release("hau_kiem", yielded=yielded)
+            if done_event is not None:
+                done_event.set()
 
     def _execute_cycle(self, manual=False):
         tag = "[Thủ công]" if manual else "[Định kỳ 1h]"
@@ -859,7 +1013,8 @@ class AutoBypassScheduler:
                 gid=gid,
                 webhook_url=webhook_url,
                 only_empty=True,
-                only_failed=False
+                only_failed=False,
+                _use_coordinator=False,
             )
             if not ok:
                 self._log(f"⚠️ {start_msg}")
@@ -935,7 +1090,8 @@ class AutoBypassScheduler:
                 gid=gid,
                 webhook_url=webhook_url,
                 only_empty=False,
-                only_failed=True
+                only_failed=True,
+                _use_coordinator=False,
             )
             if not ok:
                 self._log(f"⚠️ {start_msg}")
@@ -969,15 +1125,8 @@ class AutoBypassScheduler:
                 should_review_24h = (self._enabled and self._next_review_24h_ts > 0 and now_ts >= self._next_review_24h_ts)
 
             if should_run or should_review_24h:
-                is_busy = False
-                if self._busy_hook:
-                    try:
-                        is_busy = bool(self._busy_hook())
-                    except Exception:
-                        pass
-
-                if is_busy or self._manager.is_running():
-                    self._log("Tiến trình đang bận hoặc hệ thống đang thực hiện tác vụ khác, dời lịch quét lại 2 phút...")
+                if self._manager.is_running():
+                    self._log("Tiến trình Hậu Kiểm đang chạy, dời lịch quét lại 2 phút...")
                     with self._lock:
                         if should_run:
                             self._next_run_ts = time.time() + 120
@@ -987,24 +1136,42 @@ class AutoBypassScheduler:
                             self._next_review_24h = datetime.fromtimestamp(self._next_review_24h_ts).strftime("%d/%m %H:%M:%S")
                 else:
                     if should_run:
-                        try:
-                            self._execute_cycle()
-                        finally:
-                            with self._lock:
-                                if self._enabled:
-                                    self._next_run_ts = time.time() + (self._interval_minutes * 60)
-                                    self._next_run = datetime.fromtimestamp(self._next_run_ts).strftime("%H:%M:%S")
-                                    self._log(f"⏰ Chu kỳ kế tiếp dự kiến lúc: {self._next_run} (sau {self._interval_minutes} phút)")
+                        done_ev = threading.Event()
+                        coord_status, coord_msg = task_coordinator.request_run(
+                            "hau_kiem",
+                            runner_fn=lambda: self._execute_cycle_locked(manual=False, done_event=done_ev),
+                            progress_label="Hậu Kiểm (Định kỳ 1h)",
+                        )
+                        if coord_status in ("started", "queued", "preempting"):
+                            if coord_status != "started":
+                                self._log(f"⏳ {coord_msg}")
+                            done_ev.wait()
+                        else:
+                            self._log(f"⚠️ {coord_msg}")
+                        with self._lock:
+                            if self._enabled:
+                                self._next_run_ts = time.time() + (self._interval_minutes * 60)
+                                self._next_run = datetime.fromtimestamp(self._next_run_ts).strftime("%H:%M:%S")
+                                self._log(f"⏰ Chu kỳ kế tiếp dự kiến lúc: {self._next_run} (sau {self._interval_minutes} phút)")
 
                     if should_review_24h:
-                        try:
-                            self._execute_review_failed_cycle()
-                        finally:
-                            with self._lock:
-                                if self._enabled:
-                                    self._next_review_24h_ts = time.time() + self._review_24h_interval_seconds
-                                    self._next_review_24h = datetime.fromtimestamp(self._next_review_24h_ts).strftime("%d/%m %H:%M:%S")
-                                    self._log(f"⏰ Kỳ Review 24H (HĐ Không Đạt) kế tiếp dự kiến lúc: {self._next_review_24h}")
+                        done_ev2 = threading.Event()
+                        coord_status, coord_msg = task_coordinator.request_run(
+                            "hau_kiem",
+                            runner_fn=lambda: self._execute_review_failed_cycle_locked(manual=False, done_event=done_ev2),
+                            progress_label="Review 24H Không Đạt",
+                        )
+                        if coord_status in ("started", "queued", "preempting"):
+                            if coord_status != "started":
+                                self._log(f"⏳ {coord_msg}")
+                            done_ev2.wait()
+                        else:
+                            self._log(f"⚠️ {coord_msg}")
+                        with self._lock:
+                            if self._enabled:
+                                self._next_review_24h_ts = time.time() + self._review_24h_interval_seconds
+                                self._next_review_24h = datetime.fromtimestamp(self._next_review_24h_ts).strftime("%d/%m %H:%M:%S")
+                                self._log(f"⏰ Kỳ Review 24H (HĐ Không Đạt) kế tiếp dự kiến lúc: {self._next_review_24h}")
 
             self._stop_event.wait(5)
 

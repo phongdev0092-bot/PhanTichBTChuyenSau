@@ -23,6 +23,7 @@ from modules import inside_import
 from modules import branch_manager
 from modules import captain_manager
 from modules import account_manager
+from modules.task_coordinator import task_coordinator
 import io
 import pandas as pd
 
@@ -1263,7 +1264,17 @@ def api_filter():
                     _job_progress = i + 1
                     _job_percent = int(((i + 1) / total_cnt) * 100)
 
-            if not _job_cancel_requested:
+                if triggered_by == "q360_auto":
+                    task_coordinator.update_progress("quality_360", f"{i + 1}/{total_cnt} HĐ {c.get('shd', '')}")
+                    if task_coordinator.should_yield("quality_360"):
+                        with _job_lock:
+                            _job_running = False
+                            _job_status = "yielded"
+                            _job_step_msg = f"⏸️ Tạm nhường tại {i + 1}/{total_cnt} HĐ (chờ tác vụ ưu tiên cao hơn)"
+                            _job_message = f"Tạm nhường tại {i + 1}/{total_cnt} HĐ"
+                        break
+
+            if not _job_cancel_requested and _job_status != "yielded":
                 with _job_lock:
                     _job_running = False
                     _job_status  = "done"
@@ -1948,7 +1959,14 @@ def api_schedules_run_now():
         else:
             return jsonify({"success": False, "error": "Chưa có lịch nào. Vui lòng bấm 'Thêm lịch' và 'Lưu lịch' trước."}), 404
     ok = scheduler.enqueue(sid)
-    return jsonify({"success": ok, "message": "Đã xếp lịch vào hàng thực thi" if ok else "Lịch đang trong hàng chờ hoặc đang chạy"})
+    cur = task_coordinator.get_status().get("current_task")
+    if ok and cur and cur.get("priority", 1) > 1:
+        msg = f"🔄 Đã kích hoạt Tồn Bảo Trì (P1) — đang yêu cầu {cur['name']} ({cur['code']}) tạm nhường ở điểm an toàn."
+    elif ok:
+        msg = "Đã xếp lịch Tồn Bảo Trì (P1) vào hàng thực thi"
+    else:
+        msg = "Lịch đang trong hàng chờ hoặc đang chạy"
+    return jsonify({"success": ok, "message": msg, "coordinator": task_coordinator.get_status()})
 
 
 # ============================================================
@@ -2312,7 +2330,12 @@ def api_q360_auto_config():
 @app.route("/api/q360/run_now", methods=["POST"])
 def api_q360_run_now():
     ok, msg = quality360_scheduler.trigger_now()
-    return jsonify({"success": ok, "message": msg}), (200 if ok else 400)
+    return jsonify({"success": ok, "message": msg, "coordinator": task_coordinator.get_status()}), (200 if ok else 400)
+
+
+@app.route("/api/coordinator/status", methods=["GET"])
+def api_coordinator_status():
+    return jsonify({"success": True, "coordinator": task_coordinator.get_status()})
 
 
 @app.route("/api/q360/cancel", methods=["POST"])

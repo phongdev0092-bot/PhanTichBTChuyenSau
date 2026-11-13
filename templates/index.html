@@ -216,6 +216,26 @@
       <!-- MAIN -->
       <main class="main">
 
+      <!-- COORDINATOR BAR (P1 > P2 > P3) -->
+      <div id="coordinatorBar" style="background:#ffffff;border:1px solid #e2e8f0;border-left:4px solid #6366f1;border-radius:10px;padding:8px 14px;margin-bottom:12px;box-shadow:0 1px 2px rgba(15,23,42,0.04);font-size:12px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span style="font-weight:700;color:#334155;display:inline-flex;align-items:center;gap:5px;" title="Mỗi thời điểm chỉ chạy 1 tác vụ: P1 Tồn Bảo Trì > P2 Hậu Kiểm > P3 360 Quality">
+              <i class="fa-solid fa-layer-group" style="color:#6366f1;"></i> Điều Phối (P1 &gt; P2 &gt; P3):
+            </span>
+            <span id="coordRunningBadge" style="display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;background:#f1f5f9;color:#475569;font-weight:600;">
+              ● Rảnh — Không có tác vụ chạy
+            </span>
+            <span id="coordYieldBadge" style="display:none;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fde68a;font-weight:600;"></span>
+            <span id="coordQueueWrap" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;"></span>
+          </div>
+          <button type="button" class="btn btn-sm" onclick="toggleCoordLogs()" style="background:#f8fafc;border:1px solid #cbd5e1;color:#475569;padding:3px 9px;font-size:11px;border-radius:6px;">
+            <i class="fa-solid fa-terminal"></i> Nhật ký điều phối <span id="coordLogCount">(0)</span>
+          </button>
+        </div>
+        <div id="coordLogDrawer" style="display:none;margin-top:8px;background:#0f172a;color:#e2e8f0;border-radius:8px;padding:8px 10px;max-height:150px;overflow-y:auto;font-family:monospace;font-size:11px;line-height:1.45;"></div>
+      </div>
+
 
     <!-- TAB 1: PHAN TICH -->
     <div id="analysis-tab" class="tab-panel active">
@@ -6934,10 +6954,12 @@ async function runQ360Now() {
   try {
     const res = await fetch('/api/q360/run_now', { method: 'POST' });
     const data = await res.json();
-    if (!data.success) alert(data.message || 'Không thể khởi chạy');
+    if (!data.success || (data.message && (data.message.includes('xếp hàng') || data.message.includes('Chờ')))) {
+      alert(data.message || 'Không thể khởi chạy');
+    }
     const lb = document.getElementById('q360LogBox');
     if (lb) lb.style.display = 'block';
-    setTimeout(pollQ360AutoState, 800);
+    setTimeout(() => { pollQ360AutoState(); pollCoordinatorStatus(); }, 600);
   } catch (err) {
     alert('Lỗi: ' + err.message);
   }
@@ -7225,11 +7247,91 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// ── Điều Phối Tác Vụ (P1 > P2 > P3) ─────────────────────────────────────────
+function toggleCoordLogs() {
+  const el = document.getElementById('coordLogDrawer');
+  if (el) el.style.display = (el.style.display === 'none' || !el.style.display) ? 'block' : 'none';
+}
+
+async function pollCoordinatorStatus() {
+  try {
+    const res = await fetch('/api/coordinator/status');
+    const data = await res.json();
+    if (!data.success || !data.coordinator) return;
+    const c = data.coordinator;
+    const cur = c.current_task;
+    const runEl = document.getElementById('coordRunningBadge');
+    const yieldEl = document.getElementById('coordYieldBadge');
+    const qEl = document.getElementById('coordQueueWrap');
+    const logBtnCnt = document.getElementById('coordLogCount');
+    const logDrawer = document.getElementById('coordLogDrawer');
+
+    if (runEl) {
+      if (cur) {
+        const bg = cur.priority === 1 ? '#fee2e2' : cur.priority === 2 ? '#fef3c7' : '#ede9fe';
+        const fg = cur.priority === 1 ? '#b91c1c' : cur.priority === 2 ? '#92400e' : '#6d28d9';
+        runEl.style.background = bg;
+        runEl.style.color = fg;
+        const progTxt = cur.progress ? ` — ${cur.progress}` : '';
+        const yTxt = cur.yield_requested ? ` ⏸️ Đang nhường cho ${cur.yield_by || 'ưu tiên cao'} (sau HĐ hiện tại)` : '';
+        runEl.textContent = `▶ [${cur.code}] ${cur.name}${progTxt}${yTxt}`;
+      } else {
+        runEl.style.background = '#f1f5f9';
+        runEl.style.color = '#475569';
+        runEl.textContent = '● Rảnh — Không có tác vụ chạy';
+      }
+    }
+
+    const yieldedMap = c.yielded || {};
+    const yieldedEntries = Object.entries(yieldedMap);
+    const metaMap = {
+      ton_bao_tri: { name: 'Tồn Bảo Trì', code: 'P1' },
+      hau_kiem: { name: 'Hậu Kiểm', code: 'P2' },
+      quality_360: { name: '360 Quality', code: 'P3' },
+    };
+    if (yieldEl) {
+      if (yieldedEntries.length > 0) {
+        yieldEl.style.display = 'inline-flex';
+        yieldEl.textContent = '⏸️ Tạm nhường: ' + yieldedEntries.map(([tid, y]) => {
+          const m = metaMap[tid] || { name: tid, code: '' };
+          return `${m.name}${m.code ? ' (' + m.code + ')' : ''} tại ${(y && y.progress) || '?'}`;
+        }).join(', ');
+      } else {
+        yieldEl.style.display = 'none';
+      }
+    }
+
+    const qList = c.queue || [];
+    if (qEl) {
+      if (qList.length > 0) {
+        qEl.style.display = 'inline-flex';
+        qEl.innerHTML = qList.map(q =>
+          `<span style="padding:2px 8px;border-radius:999px;background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;font-weight:600;">⏳ [${q.code}] ${q.name}${q.is_resumed ? ' (Tiếp tục)' : ''}: ${q.reason || 'Đang chờ'}</span>`
+        ).join('');
+      } else {
+        qEl.style.display = 'none';
+        qEl.innerHTML = '';
+      }
+    }
+
+    const logs = c.logs || [];
+    if (logBtnCnt) logBtnCnt.textContent = `(${logs.length})`;
+    if (logDrawer && logs.length > 0) {
+      logDrawer.innerHTML = logs.slice(0, 40).map(l => {
+        const col = l.level === 'error' ? '#f87171' : l.level === 'warning' ? '#fbbf24' : '#93c5fd';
+        return `<div><span style="color:#64748b;">[${l.time}]</span> <span style="color:${col};font-weight:700;">[${l.event}]</span> ${String(l.msg || l.detail || '').replace(/</g, '&lt;')}</div>`;
+      }).join('');
+    }
+  } catch (e) {}
+}
+
 // Chạy ngay lập tức 1 lần khi script nạp xong và lặp lại khi DOMContentLoaded
 initSidebarUI();
 document.addEventListener('DOMContentLoaded', () => {
   syncSidebarActiveState();
   syncSidebarFooter();
+  pollCoordinatorStatus();
+  setInterval(pollCoordinatorStatus, 2500);
 });
 
 </script>

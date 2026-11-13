@@ -16,6 +16,7 @@ import time
 import logging
 import threading
 from datetime import datetime, timedelta
+from modules.task_coordinator import task_coordinator
 
 log = logging.getLogger("quality360_auto")
 
@@ -186,7 +187,11 @@ class Quality360AutoScheduler:
                         and now.strftime("%H:%M") < self._grace_end()):
                     self._last_run_date = today
                     _save_state({**_load_state(), "last_run_date": today})
-                    self._run_cycle(manual=False)
+                    task_coordinator.request_run(
+                        "quality_360",
+                        runner_fn=lambda: self._run_cycle(manual=False),
+                        progress_label=f"360 Quality (Định kỳ {self._run_time})",
+                    )
             except Exception as e:
                 log.exception(f"Lỗi ticker 360 Auto: {e}")
             time.sleep(20)
@@ -200,8 +205,14 @@ class Quality360AutoScheduler:
     def trigger_now(self) -> tuple[bool, str]:
         if self._running:
             return False, "Toàn trình 360 Quality đang chạy, vui lòng chờ hoàn tất."
-        threading.Thread(target=self._run_cycle, kwargs={"manual": True}, daemon=True).start()
-        return True, "Đã kích hoạt Toàn trình 360 Quality."
+        coord_status, coord_msg = task_coordinator.request_run(
+            "quality_360",
+            runner_fn=lambda: self._run_cycle(manual=True),
+            progress_label="360 Quality (Thủ công)",
+        )
+        if coord_status in ("started", "queued", "preempting"):
+            return True, coord_msg
+        return False, coord_msg
 
     # ── Chu kỳ chính ─────────────────────────────────────────────────────────
     def _run_cycle(self, manual=False):
@@ -211,69 +222,94 @@ class Quality360AutoScheduler:
                 return
             self._running = True
             self._cancel_requested = False
-        self._logs = []
-        self._summary = {"eligible": 0, "with_bt": 0, "analyzed": 0, "errors": 0, "groups": []}
-        tag = "Thủ công" if manual else f"Định kỳ {self._run_time}"
-        self._log(f"▶ Bắt đầu Toàn trình 360 Quality ({tag})")
+        cp = task_coordinator.pop_yield_checkpoint("quality_360")
+        yielded = False
         result_msg = ""
         try:
-            # 1. HĐ đủ điều kiện từ lịch sử Toàn trình tự động
-            self._step = "Lấy danh sách HĐ có lịch sử Toàn trình tự động"
-            elig = h["eligible"]()
-            total_elig = sum(len(v["hds"]) for v in elig.values())
-            self._summary["eligible"] = total_elig
-            self._log(f"Có {total_elig} HĐ có lịch sử phân tích từ Toàn trình tự động ({len(elig)} đơn vị)")
-            if not total_elig:
-                result_msg = "Không có HĐ nào có lịch sử từ Toàn trình tự động"
-                return
+            if cp:
+                jobs = cp.get("jobs", [])
+                total_elig = int(cp.get("total_elig", 0))
+                with_bt = int(cp.get("with_bt", 0))
+                analyzed = int(cp.get("analyzed", 0))
+                errors = int(cp.get("errors", 0))
+                self._summary = cp.get("summary") or {
+                    "eligible": total_elig, "with_bt": with_bt, "analyzed": analyzed, "errors": errors, "groups": []
+                }
+                self._log(f"▶️ Tiếp tục Toàn trình 360 Quality từ checkpoint {analyzed + errors}/{with_bt} HĐ...")
+            else:
+                self._logs = []
+                self._summary = {"eligible": 0, "with_bt": 0, "analyzed": 0, "errors": 0, "groups": []}
+                tag = "Thủ công" if manual else f"Định kỳ {self._run_time}"
+                self._log(f"▶ Bắt đầu Toàn trình 360 Quality ({tag})")
+                # 1. HĐ đủ điều kiện từ lịch sử Toàn trình tự động
+                self._step = "Lấy danh sách HĐ có lịch sử Toàn trình tự động"
+                elig = h["eligible"]()
+                total_elig = sum(len(v["hds"]) for v in elig.values())
+                self._summary["eligible"] = total_elig
+                self._log(f"Có {total_elig} HĐ có lịch sử phân tích từ Toàn trình tự động ({len(elig)} đơn vị)")
+                if not total_elig:
+                    result_msg = "Không có HĐ nào có lịch sử từ Toàn trình tự động"
+                    return
 
-            # 2. Đối chiếu Data Bảo Trì hiện hữu
-            self._step = "Đối chiếu Data Bảo Trì hiện hữu"
-            d_from, d_to = self._date_from, self._date_to
-            if d_from and d_to and d_from > d_to:
-                d_from, d_to = d_to, d_from
-            if d_from or d_to:
-                self._log(f"📅 Lọc Data Bảo Trì theo TG Hoàn Tất (Cột F): {d_from or '...'} → {d_to or '...'}")
+                # 2. Đối chiếu Data Bảo Trì hiện hữu
+                self._step = "Đối chiếu Data Bảo Trì hiện hữu"
+                d_from, d_to = self._date_from, self._date_to
+                if d_from and d_to and d_from > d_to:
+                    d_from, d_to = d_to, d_from
+                if d_from or d_to:
+                    self._log(f"📅 Lọc Data Bảo Trì theo TG Hoàn Tất (Cột F): {d_from or '...'} → {d_to or '...'}")
 
-            jobs = []
-            for table_key, grp in elig.items():
-                branch, hds = grp["branch"], grp["hds"]
-                try:
-                    bt_rows = h["fetch_bt"](list(hds.keys()), branch)
-                except Exception as e:
-                    self._log(f"❌ Lỗi đọc Data Bảo Trì bảng {table_key}: {e}", "error")
-                    continue
-                selected, skipped_old, skipped_range = [], 0, 0
-                for r in bt_rows:
-                    before_ts = hds.get(r["so_hd"].strip().upper(), "")
-                    before_date = before_ts[:10]
-                    cdt = r.get("complete_dt")
-                    comp_date = cdt.strftime("%Y-%m-%d") if cdt else ""
-                    # Lọc theo khoảng TG Hoàn Tất (cột F trong Data Bảo Trì) nếu có cấu hình
-                    if d_from or d_to:
-                        if not comp_date or (d_from and comp_date < d_from) or (d_to and comp_date > d_to):
-                            skipped_range += 1
-                            continue
-                    # Chỉ lấy bảo trì hoàn tất KỂ TỪ ngày phân tích trước bảo trì gần nhất
-                    if comp_date and before_date and comp_date < before_date:
-                        skipped_old += 1
+                jobs = []
+                for table_key, grp in elig.items():
+                    branch, hds = grp["branch"], grp["hds"]
+                    try:
+                        bt_rows = h["fetch_bt"](list(hds.keys()), branch)
+                    except Exception as e:
+                        self._log(f"❌ Lỗi đọc Data Bảo Trì bảng {table_key}: {e}", "error")
                         continue
-                    selected.append({k: v for k, v in r.items() if k != "complete_dt"})
-                extra = []
-                if skipped_range:
-                    extra.append(f"bỏ {skipped_range} ngoài khoảng TG hoàn tất")
-                if skipped_old:
-                    extra.append(f"bỏ {skipped_old} bảo trì cũ hơn")
-                extra_txt = f" ({', '.join(extra)})" if extra else ""
-                self._log(f"[{branch or 'SG01'} – {table_key}] {len(bt_rows)}/{len(hds)} HĐ có Data Bảo Trì"
-                          f" → {len(selected)} HĐ đủ điều kiện{extra_txt}")
-                self._summary["groups"].append({"table": table_key, "branch": branch, "eligible": len(hds),
-                                                "with_bt": len(selected)})
-                if selected:
-                    jobs.append((branch, table_key, selected))
-            self._summary["with_bt"] = sum(len(j[2]) for j in jobs)
-            if not jobs:
-                result_msg = f"{total_elig} HĐ đủ điều kiện nhưng chưa có Data Bảo Trì mới → không cần chạy"
+                    selected, skipped_old, skipped_range = [], 0, 0
+                    for r in bt_rows:
+                        before_ts = hds.get(r["so_hd"].strip().upper(), "")
+                        before_date = before_ts[:10]
+                        cdt = r.get("complete_dt")
+                        comp_date = cdt.strftime("%Y-%m-%d") if cdt else ""
+                        # Lọc theo khoảng TG Hoàn Tất (cột F trong Data Bảo Trì) nếu có cấu hình
+                        if d_from or d_to:
+                            if not comp_date or (d_from and comp_date < d_from) or (d_to and comp_date > d_to):
+                                skipped_range += 1
+                                continue
+                        # Chỉ lấy bảo trì hoàn tất KỂ TỪ ngày phân tích trước bảo trì gần nhất
+                        if comp_date and before_date and comp_date < before_date:
+                            skipped_old += 1
+                            continue
+                        selected.append({k: v for k, v in r.items() if k != "complete_dt"})
+                    extra = []
+                    if skipped_range:
+                        extra.append(f"bỏ {skipped_range} ngoài khoảng TG hoàn tất")
+                    if skipped_old:
+                        extra.append(f"bỏ {skipped_old} bảo trì cũ hơn")
+                    extra_txt = f" ({', '.join(extra)})" if extra else ""
+                    self._log(f"[{branch or 'SG01'} – {table_key}] {len(bt_rows)}/{len(hds)} HĐ có Data Bảo Trì"
+                              f" → {len(selected)} HĐ đủ điều kiện{extra_txt}")
+                    self._summary["groups"].append({"table": table_key, "branch": branch, "eligible": len(hds),
+                                                    "with_bt": len(selected)})
+                    if selected:
+                        jobs.append((branch, table_key, selected))
+                with_bt = sum(len(j[2]) for j in jobs)
+                self._summary["with_bt"] = with_bt
+                analyzed = errors = 0
+                if not jobs:
+                    result_msg = f"{total_elig} HĐ đủ điều kiện nhưng chưa có Data Bảo Trì mới → không cần chạy"
+                    return
+
+            if task_coordinator.should_yield("quality_360"):
+                task_coordinator.save_yield_checkpoint("quality_360", f"{analyzed + errors}/{with_bt}", {
+                    "jobs": jobs, "total_elig": total_elig, "with_bt": with_bt,
+                    "analyzed": analyzed, "errors": errors, "summary": self._summary,
+                })
+                yielded = True
+                result_msg = f"⏸️ Tạm nhường tại {analyzed + errors}/{with_bt} HĐ (chờ tác vụ ưu tiên cao hơn)"
+                self._log(result_msg, "warning")
                 return
 
             # 3. Đăng nhập MYBAE (chờ tiến trình khác nếu đang bận)
@@ -292,9 +328,18 @@ class Quality360AutoScheduler:
             # 4. Phân tích Bảo Trì từng đơn vị
             mode = self._analysis_mode if self._analysis_mode in ("compact", "full") else "compact"
             mode_label = "Rút gọn" if mode == "compact" else "Đầy đủ"
-            analyzed = errors = 0
-            for branch, table_key, contracts in jobs:
+            for j_idx, (branch, table_key, contracts) in enumerate(jobs):
                 if self._cancel_requested:
+                    break
+                if task_coordinator.should_yield("quality_360"):
+                    rem_jobs = jobs[j_idx:]
+                    task_coordinator.save_yield_checkpoint("quality_360", f"{analyzed + errors}/{with_bt}", {
+                        "jobs": rem_jobs, "total_elig": total_elig, "with_bt": with_bt,
+                        "analyzed": analyzed, "errors": errors, "summary": self._summary,
+                    })
+                    yielded = True
+                    result_msg = f"⏸️ Tạm nhường tại {analyzed + errors}/{with_bt} HĐ (chờ tác vụ ưu tiên cao hơn)"
+                    self._log(result_msg, "warning")
                     break
                 self._wait_idle(f"trước khi phân tích {table_key}")
                 if self._cancel_requested:
@@ -341,14 +386,29 @@ class Quality360AutoScheduler:
                 analyzed += done - err
                 errors += err
                 self._log(f"✔ {branch or 'SG01'}: phân tích xong {done} HĐ (lỗi {err}) – trạng thái {job.get('status')}")
+                if job.get("status") == "yielded" or task_coordinator.should_yield("quality_360"):
+                    rem_contracts = contracts[done:]
+                    rem_jobs = ([(branch, table_key, rem_contracts)] if rem_contracts else []) + jobs[j_idx + 1:]
+                    if rem_jobs:
+                        total_done = analyzed + errors
+                        self._summary.update(analyzed=analyzed, errors=errors)
+                        task_coordinator.save_yield_checkpoint("quality_360", f"{total_done}/{with_bt}", {
+                            "jobs": rem_jobs, "total_elig": total_elig, "with_bt": with_bt,
+                            "analyzed": analyzed, "errors": errors, "summary": self._summary,
+                        })
+                        yielded = True
+                        result_msg = f"⏸️ Tạm nhường tại {total_done}/{with_bt} HĐ (chờ tác vụ ưu tiên cao hơn)"
+                        self._log(result_msg, "warning")
+                    break
 
             self._summary.update(analyzed=analyzed, errors=errors)
-            if self._cancel_requested:
-                result_msg = f"Đã dừng thủ công (đã cập nhật {analyzed} HĐ)"
-            else:
-                result_msg = (f"Hoàn tất: {total_elig} HĐ có lịch sử Toàn trình → "
-                              f"{self._summary['with_bt']} HĐ có Data Bảo Trì → đã cập nhật {analyzed} HĐ"
-                              + (f" (lỗi {errors})" if errors else ""))
+            if not yielded:
+                if self._cancel_requested:
+                    result_msg = f"Đã dừng thủ công (đã cập nhật {analyzed} HĐ)"
+                else:
+                    result_msg = (f"Hoàn tất: {total_elig} HĐ có lịch sử Toàn trình → "
+                                  f"{self._summary['with_bt']} HĐ có Data Bảo Trì → đã cập nhật {analyzed} HĐ"
+                                  + (f" (lỗi {errors})" if errors else ""))
         except Exception as e:
             log.exception("Lỗi Toàn trình 360 Quality")
             result_msg = f"Lỗi: {e}"
@@ -366,6 +426,7 @@ class Quality360AutoScheduler:
                 "last_result": self._last_result,
                 "summary": self._summary,
             })
+            task_coordinator.release("quality_360", yielded=yielded, note=result_msg[:80] if result_msg else "")
 
     def _wait_idle(self, reason: str):
         busy = self._hooks.get("busy")
