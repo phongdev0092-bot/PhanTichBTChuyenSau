@@ -1,18 +1,5 @@
 {
-  "current_task": {
-    "task_id": "quality_360",
-    "name": "360 Quality",
-    "priority": 3,
-    "code": "P3",
-    "started_at": "13/11/2026 17:09:23",
-    "started_ts": 1794564563.1261816,
-    "last_heartbeat_ts": 1794564563.1261816,
-    "progress": "78/437",
-    "yield_requested": false,
-    "yield_by": null,
-    "max_idle_seconds": 1200,
-    "max_duration_seconds": 21600
-  },
+  "current_task": null,
   "queue": [],
   "yielded": {},
   "logs": [
@@ -123,7 +110,25 @@
       "event": "TIẾP TỤC",
       "level": "info",
       "msg": "Cấp khóa cho 360 Quality (P3) — tiếp tục từ 78/437"
+    },
+    {
+      "time": "17:27:00",
+      "event": "RECOVERY",
+      "level": "warning",
+      "msg": "Phát hiện khóa cũ của [360 Quality (P3)] còn sót sau khi khởi động lại → tự động nhả khóa."
+    },
+    {
+      "time": "17:27:15",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "17:27:29",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
     }
   ],
-  "updated_at": "2026-11-13 17:09:23"
+  "updated_at": "2026-11-13 17:27:29"
 }
