@@ -14,8 +14,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-12 08:59",
-    "last_status": "OK: Hoàn tất: import → phân tích 21 HĐ → note 18 HĐ"
+    "last_run": "2026-11-16 08:53",
+    "last_status": "OK: Hoàn tất: import → phân tích 10 HĐ → note 8 HĐ"
   },
   {
     "id": "44185588",
@@ -32,8 +32,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-13 09:57",
-    "last_status": "OK: Hoàn tất: import → phân tích 32 HĐ → note 24 HĐ"
+    "last_run": "2026-11-16 09:43",
+    "last_status": "OK: Hoàn tất: import → phân tích 5 HĐ → note 5 HĐ"
   },
   {
     "id": "adcf12f4",
@@ -50,8 +50,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-13 10:34",
-    "last_status": "OK: Hoàn tất: import → phân tích 2 HĐ → note 2 HĐ"
+    "last_run": "2026-11-16 10:41",
+    "last_status": "OK: Hoàn tất: import → phân tích 5 HĐ → note 5 HĐ"
   },
   {
     "id": "d12dad51",
@@ -68,8 +68,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-13 14:00",
-    "last_status": "OK: Hoàn tất: import → phân tích 2 HĐ → note 2 HĐ"
+    "last_run": "2026-11-16 11:41",
+    "last_status": "OK: Hoàn tất: import → phân tích 4 HĐ → note 4 HĐ"
   },
   {
     "id": "ebacab20",
@@ -86,8 +86,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-13 13:00",
-    "last_status": "LỖI: Import thất bại: Message: invalid element state: Element is not currently interactable and may not be manipulated\n  (Session info: chrome=157.0.8103.51)\nStacktrace:\nSymbols not available. Dumping unresolved backtrace:\n\t(No symbol) [0xa8bce3]\n\t(No symbol) [0x9904c4]\n\t(No symbol) [0x78c670]\n\t(No symbol) [0x7934bd]\n\t(No symbol) [0x79551a]\n\t(No symbol) [0x7955a8]\n\t(No symbol) [0x7d0f4a]\n\t(No symbol) [0x7faa6c]\n\t(No symbol) [0x7ce0f4]\n\t(No symbol) [0x7fac34]\n\t(No symbol) [0x81fc23]\n\t(No symbol) [0x7fa806]\n\t(No symbol) [0x7ccb6a]\n\t(No symbol) [0x7cd9f4]\n\t(No symbol) [0xf63c34]\n\t(No symbol) [0xf7e78b]\n\t(No symbol) [0xbe9a42]\n\t(No symbol) [0xbf1fe3]\n\t(No symbol) [0x99f198]\n\t(No symbol) [0x999d08]\n\t(No symbol) [0x999eb5]\n\t(No symbol) [0x985b67]\n\t(No symbol) [0x76875d49]\n\t(No symbol) [0x77e9c75b]\n\t(No symbol) [0x77e9c6e1]\n"
+    "last_run": "2026-11-15 13:09",
+    "last_status": "OK: Hoàn tất: import → phân tích 3 HĐ → note 3 HĐ"
   },
   {
     "id": "7f4d9540",
@@ -104,8 +104,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-13 14:00",
-    "last_status": "Đang chờ chạy..."
+    "last_run": "2026-11-15 14:06",
+    "last_status": "OK: Hoàn tất: import → phân tích 2 HĐ → note 2 HĐ"
   },
   {
     "id": "24843fb9",
@@ -122,8 +122,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-13 15:00",
-    "last_status": "Đang chờ chạy..."
+    "last_run": "2026-11-15 15:12",
+    "last_status": "OK: Hoàn tất: import → phân tích 5 HĐ → note 5 HĐ"
   },
   {
     "id": "9d32ebbe",
@@ -140,8 +140,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-13 16:00",
-    "last_status": "Đang chờ chạy..."
+    "last_run": "2026-11-15 16:06",
+    "last_status": "OK: Hoàn tất: import → phân tích 2 HĐ → note 2 HĐ"
   },
   {
     "id": "c97e7c6a",
@@ -158,8 +158,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-13 17:02",
-    "last_status": "LỖI: Import thất bại: ❌ Đăng nhập Inside qua IAM/AM thất bại: Message: \n"
+    "last_run": "2026-11-15 17:02",
+    "last_status": "OK: Tất cả 42 HĐ Tồn Bảo Trì đã được phân tích hoặc note auto thành công trong 24H qua nên được bỏ qua không chạy lại."
   },
   {
     "id": "612b2e8d",
@@ -176,8 +176,8 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-08 22:01",
-    "last_status": "LỖI: Import thất bại: Không tìm thấy tab 'TỒN POP'"
+    "last_run": "2026-11-15 22:13",
+    "last_status": "OK: Hoàn tất: import → phân tích 6 HĐ → note 4 HĐ"
   },
   {
     "id": "25681a0c",
@@ -194,7 +194,7 @@
     "chi_nhanh": "SG01",
     "captain": "Nguyễn Hồng Phong",
     "enabled": true,
-    "last_run": "2026-11-13 12:00",
-    "last_status": "LỖI: Import thất bại: Message: invalid element state: Element is not currently interactable and may not be manipulated\n  (Session info: chrome=157.0.8103.51)\nStacktrace:\nSymbols not available. Dumping unresolved backtrace:\n\t(No symbol) [0xa8bce3]\n\t(No symbol) [0x9904c4]\n\t(No symbol) [0x78c670]\n\t(No symbol) [0x7934bd]\n\t(No symbol) [0x79551a]\n\t(No symbol) [0x7955a8]\n\t(No symbol) [0x7d0f4a]\n\t(No symbol) [0x7faa6c]\n\t(No symbol) [0x7ce0f4]\n\t(No symbol) [0x7fac34]\n\t(No symbol) [0x81fc23]\n\t(No symbol) [0x7fa806]\n\t(No symbol) [0x7ccb6a]\n\t(No symbol) [0x7cd9f4]\n\t(No symbol) [0xf63c34]\n\t(No symbol) [0xf7e78b]\n\t(No symbol) [0xbe9a42]\n\t(No symbol) [0xbf1fe3]\n\t(No symbol) [0x99f198]\n\t(No symbol) [0x999d08]\n\t(No symbol) [0x999eb5]\n\t(No symbol) [0x985b67]\n\t(No symbol) [0x76875d49]\n\t(No symbol) [0x77e9c75b]\n\t(No symbol) [0x77e9c6e1]\n"
+    "last_run": "2026-11-16 12:12",
+    "last_status": "OK: Hoàn tất: import → phân tích 5 HĐ → note 4 HĐ"
   }
 ]

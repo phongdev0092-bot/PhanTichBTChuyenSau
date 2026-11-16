@@ -4,131 +4,605 @@
   "yielded": {},
   "logs": [
     {
-      "time": "16:07:13",
-      "event": "CẤP KHÓA",
-      "level": "info",
-      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
-    },
-    {
-      "time": "16:07:44",
-      "event": "NHẢ KHÓA",
-      "level": "info",
-      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
-    },
-    {
-      "time": "16:08:46",
-      "event": "CẤP KHÓA",
-      "level": "info",
-      "msg": "Cấp khóa cho 360 Quality (P3)"
-    },
-    {
-      "time": "16:37:47",
-      "event": "YÊU CẦU NHƯỜNG",
-      "level": "warning",
-      "msg": "Hậu Kiểm (P2) yêu cầu 360 Quality (P3) tạm nhường sau khi xong HĐ hiện tại."
-    },
-    {
-      "time": "16:38:05",
-      "event": "TẠM NHƯỜNG",
-      "level": "warning",
-      "msg": "360 Quality (P3) dừng an toàn tại [36/437] để nhường cho Hậu Kiểm (P2)."
-    },
-    {
-      "time": "16:38:05",
-      "event": "CẤP KHÓA",
-      "level": "info",
-      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
-    },
-    {
-      "time": "16:38:45",
-      "event": "NHẢ KHÓA",
-      "level": "info",
-      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
-    },
-    {
-      "time": "16:38:45",
-      "event": "TIẾP TỤC",
-      "level": "info",
-      "msg": "Cấp khóa cho 360 Quality (P3) — tiếp tục từ 36/437"
-    },
-    {
-      "time": "17:00:18",
-      "event": "YÊU CẦU NHƯỜNG",
-      "level": "warning",
-      "msg": "Tồn Bảo Trì (P1) yêu cầu 360 Quality (P3) tạm nhường sau khi xong HĐ hiện tại."
-    },
-    {
-      "time": "17:00:49",
-      "event": "TẠM NHƯỜNG",
-      "level": "warning",
-      "msg": "360 Quality (P3) dừng an toàn tại [68/437] để nhường cho Tồn Bảo Trì (P1)."
-    },
-    {
-      "time": "17:00:49",
+      "time": "17:00:53",
       "event": "CẤP KHÓA",
       "level": "info",
       "msg": "Cấp khóa cho Tồn Bảo Trì (P1)"
     },
     {
-      "time": "17:02:05",
+      "time": "17:02:24",
       "event": "NHẢ KHÓA",
       "level": "info",
-      "msg": "Tồn Bảo Trì (P1) hoàn tất và nhả khóa (Import thất bại: ❌ Đăng nhập Inside qua IAM/AM thất bại: Message: \n)"
+      "msg": "Tồn Bảo Trì (P1) hoàn tất và nhả khóa (OK)"
     },
     {
-      "time": "17:02:05",
+      "time": "17:02:24",
       "event": "TIẾP TỤC",
       "level": "info",
-      "msg": "Cấp khóa cho 360 Quality (P3) — tiếp tục từ 68/437"
+      "msg": "Cấp khóa cho 360 Quality (P3) — tiếp tục từ 357/437"
     },
     {
-      "time": "17:08:48",
+      "time": "17:29:02",
       "event": "YÊU CẦU NHƯỜNG",
       "level": "warning",
       "msg": "Hậu Kiểm (P2) yêu cầu 360 Quality (P3) tạm nhường sau khi xong HĐ hiện tại."
     },
     {
-      "time": "17:09:19",
+      "time": "17:29:37",
       "event": "TẠM NHƯỜNG",
       "level": "warning",
-      "msg": "360 Quality (P3) dừng an toàn tại [78/437] để nhường cho Hậu Kiểm (P2)."
+      "msg": "360 Quality (P3) dừng an toàn tại [398/437] để nhường cho Hậu Kiểm (P2)."
     },
     {
-      "time": "17:09:19",
+      "time": "17:29:37",
       "event": "CẤP KHÓA",
       "level": "info",
       "msg": "Cấp khóa cho Hậu Kiểm (P2)"
     },
     {
-      "time": "17:09:23",
+      "time": "17:29:40",
       "event": "NHẢ KHÓA",
       "level": "info",
       "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
     },
     {
-      "time": "17:09:23",
+      "time": "17:29:40",
       "event": "TIẾP TỤC",
       "level": "info",
-      "msg": "Cấp khóa cho 360 Quality (P3) — tiếp tục từ 78/437"
+      "msg": "Cấp khóa cho 360 Quality (P3) — tiếp tục từ 398/437"
     },
     {
-      "time": "17:27:00",
-      "event": "RECOVERY",
-      "level": "warning",
-      "msg": "Phát hiện khóa cũ của [360 Quality (P3)] còn sót sau khi khởi động lại → tự động nhả khóa."
+      "time": "17:58:25",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "360 Quality (P3) hoàn tất và nhả khóa (Hoàn tất: 1547 HĐ có lịch sử Toàn trình → 437 HĐ có Data Bảo Trì → đã cập nhật 4)"
     },
     {
-      "time": "17:27:15",
+      "time": "17:59:43",
       "event": "CẤP KHÓA",
       "level": "info",
       "msg": "Cấp khóa cho Hậu Kiểm (P2)"
     },
     {
-      "time": "17:27:29",
+      "time": "17:59:47",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "18:29:50",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "18:29:51",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "18:59:54",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "18:59:55",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "19:29:58",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "19:29:59",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "20:00:02",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "20:00:03",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "20:30:06",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "20:30:07",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "21:00:10",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "21:00:12",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "21:30:15",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "21:30:16",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "22:00:15",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Tồn Bảo Trì (P1)"
+    },
+    {
+      "time": "22:00:19",
+      "event": "XẾP HÀNG",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) xếp vào hàng đợi — lý do: Chờ Tồn Bảo Trì (P1)."
+    },
+    {
+      "time": "22:13:34",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Tồn Bảo Trì (P1) hoàn tất và nhả khóa (OK)"
+    },
+    {
+      "time": "22:13:34",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "22:13:37",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "22:43:40",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "22:43:41",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "23:13:44",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "23:13:45",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "23:43:48",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "23:43:49",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "00:13:52",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "00:13:54",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "00:43:56",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "00:43:58",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "01:14:01",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "01:14:02",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "01:44:05",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "01:44:06",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "02:14:08",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "02:14:10",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "02:44:12",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "02:44:14",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "03:14:16",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "03:14:18",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "03:44:21",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "03:44:22",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "04:14:25",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "04:14:26",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "04:44:29",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "04:44:30",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "05:14:33",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "05:14:34",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "05:44:37",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "05:44:38",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "06:14:41",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "06:14:42",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "06:51:46",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "06:52:03",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "07:22:06",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "07:22:07",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "07:52:10",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "07:52:11",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "08:22:14",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "08:22:47",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "08:30:11",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Tồn Bảo Trì (P1)"
+    },
+    {
+      "time": "08:52:49",
+      "event": "XẾP HÀNG",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) xếp vào hàng đợi — lý do: Chờ Tồn Bảo Trì (P1)."
+    },
+    {
+      "time": "08:53:19",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Tồn Bảo Trì (P1) hoàn tất và nhả khóa (OK)"
+    },
+    {
+      "time": "08:53:19",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "08:53:23",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "09:23:24",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "09:23:25",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "09:30:12",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Tồn Bảo Trì (P1)"
+    },
+    {
+      "time": "09:43:08",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Tồn Bảo Trì (P1) hoàn tất và nhả khóa (OK)"
+    },
+    {
+      "time": "09:53:27",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "09:53:31",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "10:23:32",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "10:23:33",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "10:30:12",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Tồn Bảo Trì (P1)"
+    },
+    {
+      "time": "10:41:42",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Tồn Bảo Trì (P1) hoàn tất và nhả khóa (OK)"
+    },
+    {
+      "time": "10:53:35",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "10:54:15",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "11:24:17",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "11:24:20",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "11:30:12",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Tồn Bảo Trì (P1)"
+    },
+    {
+      "time": "11:41:55",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Tồn Bảo Trì (P1) hoàn tất và nhả khóa (OK)"
+    },
+    {
+      "time": "11:54:22",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "11:54:25",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
+    },
+    {
+      "time": "12:00:12",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho 360 Quality (P3)"
+    },
+    {
+      "time": "12:00:13",
+      "event": "YÊU CẦU NHƯỜNG",
+      "level": "warning",
+      "msg": "Tồn Bảo Trì (P1) yêu cầu 360 Quality (P3) tạm nhường sau khi xong HĐ hiện tại."
+    },
+    {
+      "time": "12:00:22",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "360 Quality (P3) hoàn tất và nhả khóa (1579 HĐ đủ điều kiện nhưng chưa có Data Bảo Trì mới → không cần chạy)"
+    },
+    {
+      "time": "12:00:22",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Tồn Bảo Trì (P1)"
+    },
+    {
+      "time": "12:12:12",
+      "event": "NHẢ KHÓA",
+      "level": "info",
+      "msg": "Tồn Bảo Trì (P1) hoàn tất và nhả khóa (OK)"
+    },
+    {
+      "time": "12:24:27",
+      "event": "CẤP KHÓA",
+      "level": "info",
+      "msg": "Cấp khóa cho Hậu Kiểm (P2)"
+    },
+    {
+      "time": "12:24:30",
       "event": "NHẢ KHÓA",
       "level": "info",
       "msg": "Hậu Kiểm (P2) hoàn tất và nhả khóa."
     }
   ],
-  "updated_at": "2026-11-13 17:27:29"
+  "updated_at": "2026-11-16 12:24:30"
 }

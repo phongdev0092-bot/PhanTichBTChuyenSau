@@ -290,11 +290,9 @@ def _wait_for(driver, by, value, timeout=15, condition="clickable"):
 #  ĐĂNG NHẬP FPT INSIDE
 # ─────────────────────────────────────────────────────────────────────────────
 _IAM_BTN_XPATH = (
-    "//*[self::button or self::a or self::div or self::span]"
-    "[(normalize-space(.)='ĐĂNG NHẬP VỚI IAM' or normalize-space(.)='Đăng nhập với IAM' "
-    "or contains(normalize-space(.), 'ĐĂNG NHẬP VỚI IAM') or contains(normalize-space(.), 'Đăng nhập với IAM')) "
-    "and not(contains(., 'Hướng dẫn')) and not(contains(@href, '.docx')) and not(.//button) and not(.//a)] | "
-    "//input[contains(@value, 'ĐĂNG NHẬP VỚI IAM') or contains(@value, 'IAM')]"
+    "//button[contains(normalize-space(.), 'ĐĂNG NHẬP VỚI IAM') or contains(normalize-space(.), 'Đăng nhập với IAM')] | "
+    "//a[(contains(normalize-space(.), 'ĐĂNG NHẬP VỚI IAM') or contains(normalize-space(.), 'Đăng nhập với IAM')) and not(contains(@href, '.docx'))] | "
+    "//input[(@type='button' or @type='submit') and (contains(@value, 'ĐĂNG NHẬP VỚI IAM') or contains(@value, 'IAM'))]"
 )
 
 
