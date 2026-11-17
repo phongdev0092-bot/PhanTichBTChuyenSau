@@ -14,7 +14,7 @@ import config
 
 log = logging.getLogger("branch_manager")
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = config.get_app_dir()
 BRANCHES_FILE = os.path.join(BASE_DIR, "branches.json")
 BRANCH_TABLES_FILE = os.path.join(BASE_DIR, "branch_tables.json")
 

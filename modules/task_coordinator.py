@@ -15,7 +15,8 @@ from datetime import datetime
 
 log = logging.getLogger("task_coordinator")
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+import config as _cfg
+BASE_DIR = _cfg.get_app_dir()
 STATE_FILE = os.path.join(BASE_DIR, "task_coordinator_state.json")
 
 TASKS_META = {

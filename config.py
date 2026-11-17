@@ -2,6 +2,14 @@
 #   CAU HINH MYBAE AUTO DASHBOARD
 # ============================================================
 import os
+import sys
+
+
+def get_app_dir() -> str:
+    """Thư mục chứa .exe (khi đóng gói PyInstaller) hoặc thư mục gốc dự án."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
 
 # === Tai khoan FPT ===
 EMAIL = 'phuongnam.phongnh5@fpt.net'

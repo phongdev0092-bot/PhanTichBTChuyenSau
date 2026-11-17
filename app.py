@@ -6,7 +6,7 @@ import threading
 import time
 import logging
 from datetime import datetime
-from flask import Flask, render_template, request, jsonify, Response, stream_with_context, send_file
+from flask import Flask, render_template, request, jsonify, Response, stream_with_context, send_file, send_from_directory
 
 import config
 from config import FLASK_PORT, SECRET_KEY
@@ -52,6 +52,9 @@ else:
 
 app.secret_key = SECRET_KEY
 
+from modules.auth_app import auth_bp
+app.register_blueprint(auth_bp)
+
 # Global job state
 _job_lock   = threading.Lock()
 _job_results   = []
@@ -75,12 +78,31 @@ _login_step    = ""
 # ─────────────────────────────────────────────
 
 
+_FRONTEND_DIST = os.path.join(
+    _base_dir if getattr(sys, 'frozen', False) else os.path.dirname(os.path.abspath(__file__)),
+    "frontend",
+    "dist",
+)
+
+
 @app.route("/")
 def index():
-    return render_template("index.html")
+    if os.path.exists(os.path.join(_FRONTEND_DIST, "index.html")):
+        return send_from_directory(_FRONTEND_DIST, "index.html")
+    return render_template("index.legacy.html")
 
 
-USER_CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_config.json")
+@app.route("/assets/<path:filename>")
+def frontend_assets(filename):
+    return send_from_directory(os.path.join(_FRONTEND_DIST, "assets"), filename)
+
+
+@app.route("/legacy")
+def legacy_index():
+    return render_template("index.legacy.html")
+
+
+USER_CONFIG_FILE = os.path.join(config.get_app_dir(), "user_config.json")
 
 def load_user_config():
     default_cfg = {
@@ -174,7 +196,7 @@ def api_save_account():
             account_manager.set_active_account(data.get("id"))
         cfg = load_user_config()
         save_user_config(cfg)
-    return jsonify({"success": ok, "message": msg, "accounts": account_manager.load_accounts()})
+    return jsonify({"success": ok, "message": msg, "saved_id": data.get("id"), "accounts": account_manager.load_accounts()})
 
 
 @app.route("/api/accounts/delete", methods=["POST"])
@@ -185,7 +207,7 @@ def api_delete_account():
     if ok:
         cfg = load_user_config()
         save_user_config(cfg)
-    return jsonify({"success": ok, "message": msg, "accounts": account_manager.load_accounts()})
+    return jsonify({"success": ok, "message": msg, "saved_id": data.get("id"), "accounts": account_manager.load_accounts()})
 
 
 @app.route("/api/user_config", methods=["GET", "POST"])
@@ -1005,7 +1027,7 @@ def api_cancel():
 
 import os
 
-HISTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "analysis_history.json")
+HISTORY_FILE = os.path.join(config.get_app_dir(), "analysis_history.json")
 
 from modules import zstore
 
@@ -1071,6 +1093,175 @@ def upsert_history_run(run_data):
         zstore.save_json(HISTORY_FILE, history)
     except Exception as e:
         log.error(f"Error upserting history: {e}")
+
+
+# ── Phân Tích Nhanh 1 Hợp Đồng (không cần trong data, chế độ Đầy Đủ) ────────
+SINGLE_LOG_FILE = os.path.join(config.get_app_dir(), "single_analysis_logs.json")
+_single_job_lock = threading.Lock()
+_single_job = {
+    "running": False,
+    "so_hd": "",
+    "step_msg": "",
+    "logs": [],
+    "last_result": None,
+    "error": "",
+}
+
+
+def load_single_logs() -> list:
+    return zstore.load_json(SINGLE_LOG_FILE, [])
+
+
+def save_single_logs(items: list):
+    zstore.save_json(SINGLE_LOG_FILE, items[:500])
+
+
+@app.route("/api/single_analyze", methods=["POST"])
+def api_single_analyze():
+    data = request.get_json() or {}
+    so_hd = str(data.get("so_hd") or "").strip().upper()
+    if not so_hd:
+        return jsonify({"success": False, "error": "Vui lòng nhập Số Hợp Đồng!"}), 400
+
+    with _single_job_lock:
+        if _single_job["running"]:
+            return jsonify({"success": False, "error": f"Đang phân tích HĐ {_single_job['so_hd']}, vui lòng chờ hoàn tất!"}), 400
+        _single_job.update({
+            "running": True,
+            "so_hd": so_hd,
+            "step_msg": f"Khởi tạo phân tích đầy đủ HĐ {so_hd}...",
+            "logs": [f"[{time.strftime('%H:%M:%S')}] ▶ Bắt đầu phân tích đầy đủ HĐ: {so_hd}"],
+            "last_result": None,
+            "error": "",
+        })
+
+    def _run_single():
+        def _step_cb(msg, *args):
+            with _single_job_lock:
+                _single_job["step_msg"] = msg
+                _single_job["logs"].append(f"[{time.strftime('%H:%M:%S')}] {msg}")
+                if len(_single_job["logs"]) > 100:
+                    _single_job["logs"] = _single_job["logs"][-100:]
+
+        try:
+            if not is_logged_in():
+                _step_cb("Chưa đăng nhập MYBAE → đang tự động đăng nhập...")
+                ok_login, msg_login = _sched_ensure_login(force_reset=False)
+                if not ok_login:
+                    ok_login, msg_login = _sched_ensure_login(force_reset=True)
+                if not ok_login:
+                    raise RuntimeError(f"Không thể đăng nhập MYBAE: {msg_login}")
+
+            _step_cb(f"Đang mở https://management.mypt.vn/ và chạy phân tích đầy đủ HĐ {so_hd}...")
+            res = analyze_contract(
+                so_hd,
+                tg_hoan_tat="",
+                step_callback=_step_cb,
+                data_source="manual_single",
+                analysis_mode="full",
+            )
+            run_at = time.strftime("%Y-%m-%d %H:%M:%S")
+            record = dict(res or {})
+            record["id"] = f"sg_{int(time.time()*1000)}"
+            record["run_at"] = run_at
+            record["so_hd"] = so_hd
+            record["analysis_mode"] = "full"
+
+            items = load_single_logs()
+            items.insert(0, record)
+            save_single_logs(items)
+
+            # Lưu đồng bộ vào Lịch Sử Chạy (analysis_history.json)
+            try:
+                save_history_run({
+                    "id": record["id"],
+                    "timestamp": run_at,
+                    "start_date": "",
+                    "end_date": "",
+                    "team_captain": "",
+                    "chi_nhanh": "",
+                    "data_source": "bao_tri",
+                    "triggered_by": "single_manual",
+                    "analysis_mode": "full",
+                    "employees": [],
+                    "total_contracts": 1,
+                    "auto_count": 1 if (record.get("xu_ly_loi_tu_dong") and record.get("xu_ly_loi_tu_dong") != "—") else 0,
+                    "need_count": 1 if (record.get("can_xu_ly") and record.get("can_xu_ly") != "—") else 0,
+                    "warn_count": 1 if (record.get("canh_bao") and record.get("canh_bao") != "—") else 0,
+                    "error_count": 1 if record.get("status") == "error" else 0,
+                    "results": [record],
+                })
+            except Exception as h_err:
+                log.warning(f"Lỗi lưu single vào Lịch Sử Chạy: {h_err}")
+
+            _step_cb(f"✅ Hoàn tất phân tích đầy đủ HĐ {so_hd} (trạng thái: {record.get('status', 'ok')})")
+            with _single_job_lock:
+                _single_job["last_result"] = record
+        except Exception as exc:
+            log.exception(f"Lỗi phân tích nhanh HĐ {so_hd}")
+            run_at = time.strftime("%Y-%m-%d %H:%M:%S")
+            err_rec = {
+                "id": f"sg_{int(time.time()*1000)}",
+                "run_at": run_at,
+                "so_hd": so_hd,
+                "analysis_mode": "full",
+                "status": "error",
+                "error": str(exc),
+                "xu_ly_loi_tu_dong": "—",
+                "can_xu_ly": "—",
+                "canh_bao": "—",
+            }
+            items = load_single_logs()
+            items.insert(0, err_rec)
+            save_single_logs(items)
+            with _single_job_lock:
+                _single_job["error"] = str(exc)
+                _single_job["step_msg"] = f"❌ Lỗi: {exc}"
+                _single_job["logs"].append(f"[{time.strftime('%H:%M:%S')}] ❌ Lỗi: {exc}")
+                _single_job["last_result"] = err_rec
+        finally:
+            with _single_job_lock:
+                _single_job["running"] = False
+
+    threading.Thread(target=_run_single, daemon=True).start()
+    return jsonify({"success": True, "so_hd": so_hd})
+
+
+@app.route("/api/single_analyze/status", methods=["GET"])
+def api_single_analyze_status():
+    with _single_job_lock:
+        return jsonify({"success": True, **_single_job, "logs": list(_single_job["logs"])})
+
+
+@app.route("/api/single_analyze/logs", methods=["GET"])
+def api_single_analyze_logs():
+    date_from = (request.args.get("date_from") or "").strip()
+    date_to = (request.args.get("date_to") or "").strip()
+    q = (request.args.get("q") or "").strip().upper()
+    items = load_single_logs()
+    filtered = []
+    for it in items:
+        d = str(it.get("run_at") or "")[:10]
+        if date_from and d and d < date_from:
+            continue
+        if date_to and d and d > date_to:
+            continue
+        if q and q not in str(it.get("so_hd") or "").upper():
+            continue
+        filtered.append(it)
+    return jsonify({"success": True, "items": filtered, "total": len(filtered), "all_total": len(items)})
+
+
+@app.route("/api/single_analyze/delete", methods=["POST"])
+def api_single_analyze_delete():
+    data = request.get_json() or {}
+    if data.get("clear_all"):
+        save_single_logs([])
+        return jsonify({"success": True})
+    lid = str(data.get("id") or "")
+    items = [it for it in load_single_logs() if str(it.get("id") or "") != lid]
+    save_single_logs(items)
+    return jsonify({"success": True})
 
 
 @app.route("/api/filter", methods=["POST"])
@@ -1389,6 +1580,8 @@ def api_clear_note_history():
 def api_analytics():
     import re
     branch_filter = request.args.get("branch", "").strip()
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
     history = load_history()
 
     # Thu thập danh sách chi nhánh có trong hệ thống và lịch sử
@@ -1401,6 +1594,11 @@ def api_analytics():
     filtered_results = []
     total_runs = 0
     for run in history:
+        run_date = str(run.get("timestamp") or "")[:10]
+        if date_from and run_date and run_date < date_from:
+            continue
+        if date_to and run_date and run_date > date_to:
+            continue
         run_branch = (run.get("chi_nhanh") or "").strip()
         run_res = run.get("results", [])
         
@@ -1651,6 +1849,70 @@ def api_analytics():
         "employee_assessment": assessment_list,
         "error_groups": error_groups,
         "employee_leaderboard": assessment_list,
+    })
+
+
+@app.route("/api/analytics/employee_contracts", methods=["GET"])
+def api_analytics_employee_contracts():
+    nhan_vien = request.args.get("nhan_vien", "").strip()
+    if not nhan_vien:
+        return jsonify({"success": False, "error": "Thiếu tên nhân viên"}), 400
+    branch_filter = request.args.get("branch", "").strip()
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
+
+    history = load_history() or []
+    contracts = []
+    nv_low = nhan_vien.lower()
+    for run in history:
+        run_ts = str(run.get("timestamp") or "")
+        run_date = run_ts[:10]
+        if date_from and run_date and run_date < date_from:
+            continue
+        if date_to and run_date and run_date > date_to:
+            continue
+        run_branch = (run.get("chi_nhanh") or "").strip()
+        for r in (run.get("results") or []):
+            item_branch = (r.get("chi_nhanh") or run_branch or "Sài Gòn 1").strip()
+            if branch_filter and item_branch.lower() != branch_filter.lower():
+                continue
+            item_nv = (r.get("nhan_vien") or "KXD").strip()
+            if item_nv.lower() != nv_low:
+                continue
+            c1, c2, c3, c4 = _ov_classify_criteria(r)
+            contracts.append({
+                "so_hd": r.get("so_hd") or "—",
+                "branch": item_branch,
+                "nhan_vien": item_nv,
+                "run_at": run_ts,
+                "tg_hoan_tat": r.get("tg_hoan_tat") or "",
+                "status": r.get("status") or "ok",
+                "error": r.get("error") or "",
+                "xu_ly_loi_tu_dong": r.get("xu_ly_loi_tu_dong") or "—",
+                "can_xu_ly": r.get("can_xu_ly") or "—",
+                "canh_bao": r.get("canh_bao") or "—",
+                "cong_suat_thu": r.get("cong_suat_thu"),
+                "cong_suat_phat": r.get("cong_suat_phat"),
+                "so_lan_rot": r.get("so_lan_rot"),
+                "loai_modem": r.get("loai_modem") or "—",
+                "mo_hinh_mang": r.get("mo_hinh_mang") or "—",
+                "phien_ban_pm": r.get("phien_ban_pm") or "—",
+                "dns_wan": r.get("dns_wan") or "—",
+                "doi_chieu_rot_mang": r.get("doi_chieu_rot_mang") or "—",
+                "doi_chieu_tap_diem": r.get("doi_chieu_tap_diem") or "—",
+                "phan_tich_client": r.get("phan_tich_client") or "—",
+                "c1_wifi": c1,
+                "c2_suy_hao": c2,
+                "c3_rot": c3,
+                "c4_uptime": c4,
+            })
+
+    return jsonify({
+        "success": True,
+        "nhan_vien": nhan_vien,
+        "branch": branch_filter,
+        "total": len(contracts),
+        "contracts": contracts,
     })
 
 
@@ -2441,6 +2703,758 @@ def start_scheduler():
     )
     quality360_scheduler.set_hooks(on_config_change=_q360_save_config)
     quality360_scheduler.start()
+
+
+# ============================================================
+#   TỔNG QUAN (READ-ONLY OVERVIEW ENDPOINT)
+# ============================================================
+try:
+    from zoneinfo import ZoneInfo as _OverviewZoneInfo
+    _OVERVIEW_TZ = _OverviewZoneInfo("Asia/Ho_Chi_Minh")
+except Exception:
+    from datetime import timezone as _ov_tz, timedelta as _ov_td
+    _OVERVIEW_TZ = _ov_tz(_ov_td(hours=7))
+
+_OVERVIEW_CACHE_MAX_KEYS = 50
+_OVERVIEW_HISTORY_TTL = 30.0
+_OVERVIEW_SUPA_TTL = 60.0
+_overview_cache_lock = threading.Lock()
+_overview_history_cache = {}
+_overview_supa_cache = {}
+
+
+def _ov_cache_set(store: dict, key, value):
+    if key not in store and len(store) >= _OVERVIEW_CACHE_MAX_KEYS:
+        oldest_key = next(iter(store))
+        store.pop(oldest_key, None)
+    store[key] = value
+
+
+def _ov_norm_branch(val: str) -> str:
+    import unicodedata
+    import re as _re
+    if not val:
+        return ""
+    s = str(val).strip().lower()
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    s = s.replace("đ", "d")
+    s = _re.sub(r"sai\s*gon", "sg", s)
+    s = _re.sub(r"\s+", "", s)
+    s = _re.sub(r"^sg0?1$", "sg01", s)
+    return s
+
+
+def _ov_parse_vn_dt(ts_str: str):
+    if not ts_str:
+        return None
+    s = str(ts_str).strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            dt = datetime.strptime(s[:19] if len(s) >= 19 and fmt.endswith("%S") else s, fmt)
+            return dt.replace(tzinfo=_OVERVIEW_TZ)
+        except Exception:
+            pass
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=_OVERVIEW_TZ)
+        return dt.astimezone(_OVERVIEW_TZ)
+    except Exception:
+        return None
+
+
+def _ov_extract_rx(pwr_str):
+    import re as _re
+    if pwr_str is None:
+        return None
+    m = _re.search(r"[-+]?\d+\.?\d*", str(pwr_str))
+    if not m:
+        return None
+    try:
+        return float(m.group(0))
+    except Exception:
+        return None
+
+
+def _ov_is_c2_suy_hao(r: dict) -> bool:
+    cb = str(r.get("canh_bao") or "")
+    cxl = str(r.get("can_xu_ly") or "")
+    rot_str = str(r.get("doi_chieu_rot_mang") or "")
+    client_str = str(r.get("phan_tich_client") or "")
+    all_text = f"{cb} | {cxl} | {rot_str} | {client_str}".lower()
+    if "suy hao không đạt chuẩn" in all_text or "vượt ngưỡng -23.5" in all_text or "suy hao cao" in all_text:
+        return True
+    v = _ov_extract_rx(r.get("cong_suat_thu"))
+    if v is not None:
+        vp = -abs(v) if abs(v) >= 0.001 else 0.0
+        if vp < -23.5:
+            return True
+    return False
+
+
+def _ov_classify_criteria(r: dict):
+    import re as _re
+    cb = str(r.get("canh_bao") or "")
+    cxl = str(r.get("can_xu_ly") or "")
+    rot_str = str(r.get("doi_chieu_rot_mang") or "")
+    client_str = str(r.get("phan_tich_client") or "")
+    so_rot = str(r.get("so_lan_rot") or "")
+    all_text = f"{cb} | {cxl} | {rot_str} | {client_str}".lower()
+
+    c1 = (
+        "sóng wifi yếu" in all_text or "thu phát kém" in all_text or
+        "thiết bị kém" in client_str.lower() or "tbi wf kém" in client_str.lower() or
+        "bắt kém" in client_str.lower() or "wifi kém" in all_text or "wifi yếu" in all_text
+    )
+    c2 = _ov_is_c2_suy_hao(r)
+    c3 = False
+    if (
+        "các lần kết nối không ổn định" in all_text or "rớt kết nối liên tục" in all_text or
+        "rớt liên tục" in all_text or "lịch sử kết nối rớt liên tục" in all_text
+    ):
+        c3 = True
+    else:
+        m_r = _re.search(r"\d+", so_rot)
+        if m_r and int(m_r.group(0)) >= 2:
+            c3 = True
+        elif "ra mạng" in rot_str.lower() and "ngày" in rot_str.lower():
+            c3 = True
+    c4 = (
+        "lâu ngày chưa tắt mở" in all_text or "chưa tắt mở" in all_text or
+        "thiết bị chính sử dụng lâu ngày" in all_text or
+        "tắt mở thiết bị thường xuyên" in all_text or "khởi động lại thiết bị" in all_text
+    )
+    return c1, c2, c3, c4
+
+
+def _ov_delta_pct(cur, prev):
+    if cur is None or prev is None or prev == 0:
+        return None
+    return round(((cur - prev) / prev) * 100.0, 1)
+
+
+def _ov_get_supabase_cached(norm_branch: str, raw_branch: str):
+    now_mono = time.monotonic()
+    with _overview_cache_lock:
+        entry = _overview_supa_cache.get(norm_branch)
+        if entry and (now_mono - entry["ts"]) < _OVERVIEW_SUPA_TTL:
+            return entry["data"]
+
+    from modules.supabase_db import fetch_all_records, extract_row_fields
+    branch_arg = raw_branch or None
+    if norm_branch:
+        known_branches = {_ov_norm_branch(b) for b in (branch_manager.load_branches() or [])}
+        known_branches.add("sg01")
+        if norm_branch not in known_branches:
+            payload = {
+                "ton_bt_count": 0,
+                "ton_bt_reason": None,
+                "ton_tg_tao_map": {},
+                "ton_so_hd_set": set(),
+            }
+            with _overview_cache_lock:
+                _ov_cache_set(_overview_supa_cache, norm_branch, {"ts": now_mono, "data": payload})
+            return payload
+
+    ton_bt_count = None
+    ton_bt_reason = None
+    ton_tg_tao_map = {}
+    ton_so_hd_set = set()
+
+    try:
+        ton_recs = fetch_all_records("ton_bao_tri", branch=branch_arg) or []
+        matched_ton = 0
+        for rec in ton_recs:
+            if norm_branch:
+                rec_b = _ov_norm_branch(rec.get("chi_nhanh") or (rec.get("data") or {}).get("chi_nhanh") or "")
+                if rec_b != norm_branch:
+                    continue
+            matched_ton += 1
+            so_hd, _, _, tg_tao = extract_row_fields(rec, table="ton_bao_tri")
+            shd_u = (so_hd or "").strip().upper()
+            if shd_u:
+                ton_so_hd_set.add(shd_u)
+                if tg_tao and shd_u not in ton_tg_tao_map:
+                    ton_tg_tao_map[shd_u] = tg_tao
+        ton_bt_count = matched_ton
+    except Exception as e:
+        ton_bt_reason = f"Không đọc được bảng ton_bao_tri: {e}"
+
+    payload = {
+        "ton_bt_count": ton_bt_count,
+        "ton_bt_reason": ton_bt_reason,
+        "ton_tg_tao_map": ton_tg_tao_map,
+        "ton_so_hd_set": ton_so_hd_set,
+    }
+    with _overview_cache_lock:
+        _ov_cache_set(_overview_supa_cache, norm_branch, {"ts": now_mono, "data": payload})
+    return payload
+
+
+def _ov_build_history_part(norm_branch: str, raw_branch: str, rng: str, date_from: str = "", date_to: str = ""):
+    from datetime import timedelta
+    now_vn = datetime.now(_OVERVIEW_TZ)
+    today_start = now_vn.replace(hour=0, minute=0, second=0, microsecond=0)
+    is_hourly = False
+
+    if rng == "custom" and date_from and date_to:
+        df_dt = _ov_parse_vn_dt(date_from)
+        dt_dt = _ov_parse_vn_dt(date_to)
+        if df_dt is not None and dt_dt is not None and df_dt <= dt_dt:
+            cur_start = df_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+            cur_end_day = dt_dt.replace(hour=23, minute=59, second=59, microsecond=999999)
+            cur_end = min(cur_end_day, now_vn) if dt_dt.date() == now_vn.date() else cur_end_day
+            n_days = max(1, (dt_dt.date() - df_dt.date()).days + 1)
+            prev_start = cur_start - timedelta(days=n_days)
+            prev_end = cur_start - timedelta(seconds=1)
+            if n_days == 1:
+                is_hourly = True
+                max_h = now_vn.hour if dt_dt.date() == now_vn.date() else 23
+                bucket_keys = [f"{h:02d}:00" for h in range(max_h + 1)]
+            else:
+                bucket_keys = [(cur_start + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(n_days)]
+        else:
+            rng = "7d"
+
+    if rng == "today":
+        is_hourly = True
+        cur_start = today_start
+        cur_end = now_vn
+        prev_start = today_start - timedelta(days=1)
+        prev_end = now_vn - timedelta(days=1)
+        bucket_keys = [f"{h:02d}:00" for h in range(now_vn.hour + 1)]
+    elif rng == "30d":
+        cur_start = today_start - timedelta(days=29)
+        cur_end = now_vn
+        prev_start = cur_start - timedelta(days=30)
+        prev_end = cur_end - timedelta(days=30)
+        bucket_keys = [(cur_start + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(30)]
+    elif rng != "custom":
+        rng = "7d"
+        cur_start = today_start - timedelta(days=6)
+        cur_end = now_vn
+        prev_start = cur_start - timedelta(days=7)
+        prev_end = cur_end - timedelta(days=7)
+        bucket_keys = [(cur_start + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+
+    supa_info = _ov_get_supabase_cached(norm_branch, raw_branch)
+    history = load_history() or []
+    note_history = inside_fpt.load_note_history() or []
+
+    excluded_runs = 0
+    branch_so_hd_set = set(supa_info["ton_so_hd_set"])
+
+    cur_items = []
+    prev_items = []
+    recent_analysis_runs = []
+
+    for run in history:
+        run_branch_raw = (run.get("chi_nhanh") or "").strip()
+        run_dt = _ov_parse_vn_dt(run.get("timestamp", ""))
+        if run_dt is None:
+            continue
+        in_cur = (cur_start <= run_dt <= cur_end)
+        in_prev = (prev_start <= run_dt <= prev_end)
+        if not in_cur and not in_prev:
+            continue
+
+        run_results = run.get("results") or []
+
+        matched_results = []
+        if norm_branch:
+            if run_branch_raw:
+                if _ov_norm_branch(run_branch_raw) != norm_branch:
+                    continue
+                matched_results = run_results
+            else:
+                # Kiểm tra từng result có trường chi_nhanh hay không; nếu thiếu chi_nhanh thì loại
+                has_any_branch_field = False
+                for r in run_results:
+                    rb = (r.get("chi_nhanh") or "").strip()
+                    if rb:
+                        has_any_branch_field = True
+                        if _ov_norm_branch(rb) == norm_branch:
+                            matched_results.append(r)
+                if not has_any_branch_field:
+                    if in_cur:
+                        excluded_runs += 1
+                    continue
+                if not matched_results:
+                    continue
+        else:
+            matched_results = run_results
+
+        for r in matched_results:
+            shd = (r.get("so_hd") or "").strip().upper()
+            if shd:
+                branch_so_hd_set.add(shd)
+
+        if in_cur:
+            recent_analysis_runs.append((run_dt, run, matched_results))
+            for r in matched_results:
+                cur_items.append((run_dt, run, r))
+        elif in_prev:
+            for r in matched_results:
+                prev_items.append((run_dt, run, r))
+
+    # Bucket counters
+    buckets = {
+        k: {"analyzed": 0, "need_action": 0, "analysis_errors": 0, "warnings": 0, "c2_suy_hao": 0}
+        for k in bucket_keys
+    }
+
+    def _bucket_key(dt):
+        return f"{dt.hour:02d}:00" if is_hourly else dt.strftime("%Y-%m-%d")
+
+    def _agg(items, fill_buckets=False):
+        analyzed = len(items)
+        need_action = 0
+        analysis_errors = 0
+        warnings = 0
+        c1_cnt = c2_cnt = c3_cnt = c4_cnt = 0
+        emp_map = {}
+
+        for dt, run, r in items:
+            is_err = (r.get("status") == "error")
+            cxl = str(r.get("can_xu_ly") or "").strip()
+            cb = str(r.get("canh_bao") or "").strip()
+            has_need = (not is_err) and bool(cxl) and cxl != "—"
+            has_warn = bool(cb) and cb != "—"
+
+            if is_err:
+                analysis_errors += 1
+            if has_need:
+                need_action += 1
+            if has_warn:
+                warnings += 1
+
+            c1, c2, c3, c4 = _ov_classify_criteria(r)
+            if c1: c1_cnt += 1
+            if c2: c2_cnt += 1
+            if c3: c3_cnt += 1
+            if c4: c4_cnt += 1
+
+            if fill_buckets:
+                bk = _bucket_key(dt)
+                if bk in buckets:
+                    buckets[bk]["analyzed"] += 1
+                    if is_err: buckets[bk]["analysis_errors"] += 1
+                    if has_need: buckets[bk]["need_action"] += 1
+                    if has_warn: buckets[bk]["warnings"] += 1
+                    if c2: buckets[bk]["c2_suy_hao"] += 1
+
+                nv = (r.get("nhan_vien") or "KXD").strip()
+                br_label = (r.get("chi_nhanh") or run.get("chi_nhanh") or raw_branch or "SG01").strip()
+                ek = (br_label, nv)
+                if ek not in emp_map:
+                    emp_map[ek] = {
+                        "branch": br_label,
+                        "nhan_vien": nv,
+                        "total_contracts": 0,
+                        "total_violations": 0,
+                        "contracts_with_warn": 0,
+                    }
+                em = emp_map[ek]
+                em["total_contracts"] += 1
+                v_sum = int(c1) + int(c2) + int(c3) + int(c4)
+                em["total_violations"] += v_sum
+                if v_sum > 0:
+                    em["contracts_with_warn"] += 1
+
+        rate = round((c2_cnt / analyzed) * 100.0, 1) if analyzed > 0 else 0.0
+        return {
+            "analyzed": analyzed,
+            "need_action": need_action,
+            "analysis_errors": analysis_errors,
+            "warnings": warnings,
+            "c1": c1_cnt, "c2": c2_cnt, "c3": c3_cnt, "c4": c4_cnt,
+            "suy_hao_rate": rate,
+            "emp_map": emp_map,
+        }
+
+    cur_agg = _agg(cur_items, fill_buckets=True)
+    prev_agg = _agg(prev_items, fill_buckets=False)
+
+    # Sparklines
+    sp_analyzed = [buckets[k]["analyzed"] for k in bucket_keys]
+    sp_need = [buckets[k]["need_action"] for k in bucket_keys]
+    sp_warn = [buckets[k]["warnings"] for k in bucket_keys]
+    sp_err = [buckets[k]["analysis_errors"] for k in bucket_keys]
+    sp_suy_hao = [
+        round((buckets[k]["c2_suy_hao"] / buckets[k]["analyzed"]) * 100.0, 1)
+        if buckets[k]["analyzed"] > 0 else None
+        for k in bucket_keys
+    ]
+
+    suy_hao_delta = (
+        round(cur_agg["suy_hao_rate"] - prev_agg["suy_hao_rate"], 1)
+        if prev_agg["analyzed"] > 0 and prev_agg["suy_hao_rate"] != 0
+        else None
+    )
+
+    error_trend = [
+        {
+            "label": k,
+            "need_action": buckets[k]["need_action"],
+            "warnings": buckets[k]["warnings"],
+            "analysis_errors": buckets[k]["analysis_errors"],
+            "total": buckets[k]["need_action"] + buckets[k]["warnings"] + buckets[k]["analysis_errors"],
+        }
+        for k in bucket_keys
+    ]
+
+    tot_cur = cur_agg["analyzed"]
+    error_groups = [
+        {
+            "key": "c1_wifi",
+            "label": "Sóng Wifi yếu (Thu phát kém)",
+            "count": cur_agg["c1"],
+            "pct": round((cur_agg["c1"] / tot_cur) * 100.0, 1) if tot_cur > 0 else 0.0,
+            "color": "#8b5cf6",
+        },
+        {
+            "key": "c2_suy_hao",
+            "label": "Suy hao không đạt chuẩn (< -23.5dBm)",
+            "count": cur_agg["c2"],
+            "pct": round((cur_agg["c2"] / tot_cur) * 100.0, 1) if tot_cur > 0 else 0.0,
+            "color": "#ef4444",
+        },
+        {
+            "key": "c3_rot",
+            "label": "Các lần kết nối không ổn định, Rớt kết nối",
+            "count": cur_agg["c3"],
+            "pct": round((cur_agg["c3"] / tot_cur) * 100.0, 1) if tot_cur > 0 else 0.0,
+            "color": "#f59e0b",
+        },
+        {
+            "key": "c4_uptime",
+            "label": "Thiết bị chính sử dụng lâu ngày chưa tắt mở",
+            "count": cur_agg["c4"],
+            "pct": round((cur_agg["c4"] / tot_cur) * 100.0, 1) if tot_cur > 0 else 0.0,
+            "color": "#0284c7",
+        },
+    ]
+
+    # Auto Note KPI & recent note runs
+    auto_note_scope = "matched_by_so_hd" if norm_branch else "all"
+    auto_note_reason = None
+    auto_note_buckets = {k: 0 for k in bucket_keys}
+    cur_note_cnt = 0
+    prev_note_cnt = 0
+    recent_note_runs = []
+
+    if norm_branch and not branch_so_hd_set:
+        auto_note_reason = "Chưa có danh sách SHĐ thuộc chi nhánh để đối chiếu"
+        auto_noted_kpi = {
+            "value": None,
+            "prev_value": None,
+            "delta_pct": None,
+            "sparkline": None,
+            "scope": auto_note_scope,
+            "unit": "luot",
+            "reason": auto_note_reason,
+        }
+    else:
+        for nrun in note_history:
+            ndt = _ov_parse_vn_dt(nrun.get("timestamp", ""))
+            if ndt is None:
+                continue
+            n_results = nrun.get("results") or []
+            matched_ok = 0
+            for nr in n_results:
+                if nr.get("status") != "success":
+                    continue
+                shd = (nr.get("so_hd") or "").strip().upper()
+                if norm_branch and shd not in branch_so_hd_set:
+                    continue
+                matched_ok += 1
+
+            if cur_start <= ndt <= cur_end:
+                cur_note_cnt += matched_ok
+                bk = _bucket_key(ndt)
+                if bk in auto_note_buckets:
+                    auto_note_buckets[bk] += matched_ok
+                if not norm_branch or matched_ok > 0:
+                    recent_note_runs.append((ndt, nrun, matched_ok))
+            elif prev_start <= ndt <= prev_end:
+                prev_note_cnt += matched_ok
+
+        auto_noted_kpi = {
+            "value": cur_note_cnt,
+            "prev_value": prev_note_cnt,
+            "delta_pct": _ov_delta_pct(cur_note_cnt, prev_note_cnt),
+            "sparkline": [auto_note_buckets[k] for k in bucket_keys],
+            "scope": auto_note_scope,
+            "unit": "luot",
+            "reason": None,
+        }
+
+    # Attention items (dedup by so_hd keeping latest, max 8)
+    latest_by_shd = {}
+    for dt, run, r in sorted(cur_items, key=lambda x: x[0], reverse=True):
+        shd = (r.get("so_hd") or "").strip().upper()
+        if not shd or shd in latest_by_shd:
+            continue
+        latest_by_shd[shd] = (dt, run, r)
+
+    attention_candidates = []
+    ton_tg_map = supa_info["ton_tg_tao_map"]
+    for shd, (dt, run, r) in latest_by_shd.items():
+        rx_val = _ov_extract_rx(r.get("cong_suat_thu"))
+        cxl = str(r.get("can_xu_ly") or "")
+        cb = str(r.get("canh_bao") or "")
+        td_str = str(r.get("doi_chieu_tap_diem") or "").strip()
+        rot_str = str(r.get("doi_chieu_rot_mang") or "")
+        is_ton_src = (run.get("data_source") == "ton_bao_tri")
+
+        priority = None
+        group_label = ""
+        is_los = (rx_val is not None and (rx_val == 0.0 or rx_val <= -1000.0)) or (
+            any(k in f"{cb} {cxl}".lower() for k in ("đứt cáp", "mất tín hiệu"))
+        )
+        # 1. Tồn > 24H chưa được xử lý (trạng thái Mất Tín Hiệu)
+        if is_los:
+            ref_dt = _ov_parse_vn_dt(ton_tg_map[shd]) if (is_ton_src and shd in ton_tg_map) else dt
+            if ref_dt is not None and (now_vn - ref_dt).total_seconds() > 24 * 3600:
+                priority = 1
+                group_label = "Tồn >24H (Mất Tín Hiệu)"
+        # 2. Tập điểm >= 50% Offline
+        if priority is None and td_str.startswith("Cảnh báo tập điểm"):
+            priority = 2
+            group_label = "Tập điểm >= 50% Offline"
+        # 3. Rớt kết nối >= 4 lần trong 24H
+        if priority is None:
+            import re as _re_rot
+            rot_num = None
+            for cand_rot in (r.get("so_lan_rot_ket_noi"), r.get("so_lan_rot")):
+                if cand_rot is not None:
+                    m_rot = _re_rot.search(r"\d+", str(cand_rot))
+                    if m_rot:
+                        rot_num = int(m_rot.group(0))
+                        break
+            if rot_num is not None and rot_num >= 4:
+                priority = 3
+                group_label = f"Rớt kết nối ({rot_num} lần/24H)"
+
+        if priority is not None:
+            attention_candidates.append({
+                "so_hd": shd,
+                "nhan_vien": r.get("nhan_vien") or "—",
+                "cong_suat_thu": rx_val,
+                "cong_suat_phat": r.get("cong_suat_phat"),
+                "xu_ly_loi_tu_dong": r.get("xu_ly_loi_tu_dong") or "—",
+                "can_xu_ly": cxl or "—",
+                "canh_bao": cb or "—",
+                "so_lan_rot": r.get("so_lan_rot"),
+                "loai_modem": r.get("loai_modem") or "—",
+                "mo_hinh_mang": r.get("mo_hinh_mang") or "—",
+                "phien_ban_pm": r.get("phien_ban_pm") or "—",
+                "dns_wan": r.get("dns_wan") or "—",
+                "doi_chieu_rot_mang": rot_str or "—",
+                "doi_chieu_tap_diem": td_str or "—",
+                "phan_tich_client": r.get("phan_tich_client") or "—",
+                "status": r.get("status") or "ok",
+                "error": r.get("error") or "",
+                "priority": priority,
+                "group_label": group_label,
+                "thoi_gian": dt.strftime("%Y-%m-%d %H:%M"),
+                "target_tab": "history",
+                "_epoch": dt.timestamp(),
+            })
+
+    attention_candidates.sort(key=lambda x: (x["priority"], -x["_epoch"]))
+    attention_items = [{k: v for k, v in it.items() if k != "_epoch"} for it in attention_candidates[:8]]
+
+    # Top 10 employees
+    top_employees = []
+    for em in cur_agg["emp_map"].values():
+        tot = em["total_contracts"]
+        rate = round((em["contracts_with_warn"] / tot) * 100.0, 1) if tot > 0 else 0.0
+        top_employees.append({
+            "branch": em["branch"],
+            "nhan_vien": em["nhan_vien"],
+            "total_contracts": tot,
+            "total_violations": em["total_violations"],
+            "violation_rate": rate,
+        })
+    top_employees.sort(key=lambda x: (x["total_violations"], x["violation_rate"], x["total_contracts"]), reverse=True)
+    top_employees = top_employees[:10]
+
+    # Recent activities (max 10)
+    act_list = []
+    for dt, run, matched_res in recent_analysis_runs:
+        act_list.append({
+            "type": "analysis",
+            "title": f"Phân tích {len(matched_res)} HĐ ({run.get('data_source') or 'bao_tri'})",
+            "detail": run.get("chi_nhanh") or "Tất cả chi nhánh",
+            "timestamp": dt.strftime("%Y-%m-%d %H:%M:%S"),
+            "status": "ok",
+            "_epoch": dt.timestamp(),
+        })
+    for dt, nrun, matched_ok in recent_note_runs:
+        act_list.append({
+            "type": "auto_note",
+            "title": f"Auto Note Inside ({matched_ok} HĐ thành công)",
+            "detail": nrun.get("status") or "done",
+            "timestamp": dt.strftime("%Y-%m-%d %H:%M:%S"),
+            "status": "error" if nrun.get("status") == "error" else "ok",
+            "_epoch": dt.timestamp(),
+        })
+    act_list.sort(key=lambda x: x["_epoch"], reverse=True)
+    recent_activities = [{k: v for k, v in a.items() if k != "_epoch"} for a in act_list[:10]]
+
+    # Chip FPT Inside (lần Note gần nhất)
+    fpt_inside_chip = None
+    if note_history:
+        latest_n = note_history[0]
+        fpt_inside_chip = {
+            "label": "Lần Note gần nhất",
+            "status": latest_n.get("status") or "done",
+            "success_count": latest_n.get("success_count", 0),
+            "fail_count": latest_n.get("fail_count", 0),
+            "timestamp": latest_n.get("timestamp") or "",
+        }
+
+    return {
+        "history_truncated": False,
+        "excluded_runs": excluded_runs,
+        "excluded_runs_note": f"Đã loại {excluded_runs} phiên cũ chưa gắn chi nhánh" if excluded_runs > 0 else None,
+        "current_period": {"start": cur_start.isoformat(), "end": cur_end.isoformat()},
+        "prev_period": {"start": prev_start.isoformat(), "end": prev_end.isoformat()},
+        "fpt_inside_chip": fpt_inside_chip,
+        "kpis": {
+            "ton_bt": {
+                "value": supa_info["ton_bt_count"],
+                "prev_value": None,
+                "delta_pct": None,
+                "sparkline": None,
+                "reason": supa_info["ton_bt_reason"] or "Chỉ có snapshot hiện tại, chưa có lịch sử theo ngày",
+            },
+            "analyzed": {
+                "value": cur_agg["analyzed"],
+                "prev_value": prev_agg["analyzed"],
+                "delta_pct": _ov_delta_pct(cur_agg["analyzed"], prev_agg["analyzed"]),
+                "sparkline": sp_analyzed,
+                "analysis_errors": {
+                    "value": cur_agg["analysis_errors"],
+                    "prev_value": prev_agg["analysis_errors"],
+                    "delta_pct": _ov_delta_pct(cur_agg["analysis_errors"], prev_agg["analysis_errors"]),
+                    "sparkline": sp_err,
+                },
+            },
+            "auto_noted": auto_noted_kpi,
+            "need_action": {
+                "value": cur_agg["need_action"],
+                "prev_value": prev_agg["need_action"],
+                "delta_pct": _ov_delta_pct(cur_agg["need_action"], prev_agg["need_action"]),
+                "sparkline": sp_need,
+            },
+            "warnings": {
+                "value": cur_agg["warnings"],
+                "prev_value": prev_agg["warnings"],
+                "delta_pct": _ov_delta_pct(cur_agg["warnings"], prev_agg["warnings"]),
+                "sparkline": sp_warn,
+            },
+            "suy_hao_fail_rate": {
+                "value": cur_agg["suy_hao_rate"],
+                "prev_value": prev_agg["suy_hao_rate"] if prev_agg["analyzed"] > 0 else None,
+                "delta_pct": suy_hao_delta,
+                "delta_unit": "pp",
+                "sparkline": sp_suy_hao,
+                "note": "Chưa gồm đứt cáp 0.0 dBm và Rx > -10",
+            },
+        },
+        "error_trend": error_trend,
+        "error_groups": error_groups,
+        "attention_items": attention_items,
+        "top_employees": top_employees,
+        "recent_activities": recent_activities,
+    }
+
+
+@app.route("/api/overview", methods=["GET"])
+def api_overview():
+    rng = (request.args.get("range") or "7d").strip().lower()
+    if rng not in ("today", "7d", "30d", "custom"):
+        rng = "7d"
+    date_from = (request.args.get("date_from") or "").strip()
+    date_to = (request.args.get("date_to") or "").strip()
+    raw_branch = (request.args.get("branch") or "").strip()
+    norm_branch = _ov_norm_branch(raw_branch)
+
+    cache_key = (norm_branch, rng, date_from, date_to)
+    now_mono = time.monotonic()
+    hist_part = None
+    with _overview_cache_lock:
+        cached = _overview_history_cache.get(cache_key)
+        if cached and (now_mono - cached["ts"]) < _OVERVIEW_HISTORY_TTL:
+            hist_part = cached["data"]
+
+    if hist_part is None:
+        hist_part = _ov_build_history_part(norm_branch, raw_branch, rng, date_from, date_to)
+        with _overview_cache_lock:
+            _ov_cache_set(_overview_history_cache, cache_key, {"ts": now_mono, "data": hist_part})
+
+    # Bypass: đọc thẳng bộ nhớ có lock, KHÔNG cache, KHÔNG tải Google Sheet
+    bp_state = bypass_manager.get_status()
+    bp_auto = auto_bypass_scheduler.get_status()
+    bp_rows = [
+        {
+            "so_hd": r.get("so_hd") or r.get("shd") or "—",
+            "ket_qua": r.get("ket_qua") or r.get("result") or r.get("status") or "—",
+            "suy_hao": r.get("suy_hao") if r.get("suy_hao") is not None else r.get("rx"),
+        }
+        for r in (bp_state.get("results") or [])[:10]
+    ]
+    bypass_summary = {
+        "is_running": bool(bp_state.get("is_running")),
+        "auto_enabled": bool(bp_auto.get("enabled")),
+        "last_run": bp_auto.get("last_run") or bp_state.get("end_time") or "",
+        "stats": {
+            "total": bp_state.get("total", 0),
+            "completed": bp_state.get("completed", 0),
+            "dat_count": bp_state.get("dat_count", 0),
+            "khong_dat_count": bp_state.get("khong_dat_count", 0),
+            "mat_tin_hieu_count": bp_state.get("mat_tin_hieu_count", 0),
+            "ha_tang_doi_tac_count": bp_state.get("ha_tang_doi_tac_count", 0),
+        },
+        "rows": bp_rows,
+        "reason": None if (bp_rows or bp_state.get("total", 0) > 0) else "Chưa có phiên hậu kiểm Bypass trong bộ nhớ",
+    }
+
+    # MyPT login status (read-only)
+    mypt_status = {
+        "status": _login_status,
+        "message": _login_message,
+    }
+
+    return jsonify({
+        "success": True,
+        "generated_at": datetime.now(_OVERVIEW_TZ).isoformat(),
+        "range": rng,
+        "branch": raw_branch or None,
+        "norm_branch": norm_branch or None,
+        "history_truncated": hist_part["history_truncated"],
+        "excluded_runs": hist_part["excluded_runs"],
+        "excluded_runs_note": hist_part["excluded_runs_note"],
+        "current_period": hist_part["current_period"],
+        "prev_period": hist_part["prev_period"],
+        "connections": {
+            "mypt": {
+                "status": mypt_status.get("status", "unknown"),
+                "message": mypt_status.get("message", ""),
+            },
+            "fpt_inside": hist_part["fpt_inside_chip"],
+        },
+        "kpis": hist_part["kpis"],
+        "error_trend": hist_part["error_trend"],
+        "error_groups": hist_part["error_groups"],
+        "attention_items": hist_part["attention_items"],
+        "top_employees": hist_part["top_employees"],
+        "recent_activities": hist_part["recent_activities"],
+        "bypass_summary": bypass_summary,
+    })
 
 
 if __name__ == "__main__":

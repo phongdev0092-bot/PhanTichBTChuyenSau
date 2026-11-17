@@ -377,6 +377,14 @@ def _login_inside_via_iam_am(d, am_email: str, am_pwd: str) -> None:
                 d.execute_script("arguments[0].click();", displayed_pickers[0])
             time.sleep(2.0)
         else:
+            other_tiles = [e for e in d.find_elements(By.XPATH, "//*[@id='otherTile' or @data-test-id='otherTile']") if e.is_displayed()]
+            if other_tiles:
+                _log("Chọn 'Use another account' để nhập tài khoản AM khác...")
+                try:
+                    other_tiles[0].click()
+                except Exception:
+                    d.execute_script("arguments[0].click();", other_tiles[0])
+                time.sleep(1.5)
             emails = [e for e in d.find_elements(By.XPATH, "//input[@type='email' or @name='loginfmt' or @id='i0116']") if e.is_displayed()]
             if emails:
                 _log(f"Điền email tài khoản AM: {am_email}")
@@ -453,13 +461,13 @@ def login_inside_fpt(account: str = None, password: str = None, use_otp: bool = 
 
     from modules import account_manager
     active = account_manager.get_active_account()
-    acc  = account or active.get("inside_account") or config.INSIDE_ACCOUNT
-    pwd  = password or active.get("inside_password") or config.INSIDE_PASSWORD
+    active_email = (active.get("email") or "").strip()
+    active_email_pwd = (active.get("email_password") or "").strip()
+
+    am_email = active_email or (account if account and "@" in account else "") or getattr(config, "EMAIL", "")
+    am_pwd = active_email_pwd or password or getattr(config, "EMAIL_PASSWORD", "")
     inside_url = getattr(config, "INSIDE_FPT_URL", "http://inside.fpt.net")
     login_url  = getattr(config, "INSIDE_FPT_LOGIN_URL", inside_url)
-    secret   = totp_secret or active.get("totp_secret") or getattr(config, "TOTP_SECRET", "") or ""
-    if use_otp is None:
-        use_otp = active.get("use_inside_otp", True)
 
     d = _get_inside_driver(headless=True)
 
@@ -467,11 +475,11 @@ def login_inside_fpt(account: str = None, password: str = None, use_otp: bool = 
     _log(f"Mở trang FPT Inside: {login_url}")
     try:
         d.get(login_url)
-        # Chờ redirect sang login.fpt.net hoặc vào thẳng default.asp nếu còn phiên
+        # Chờ redirect sang login.fpt.net / iam.fpt hoặc vào thẳng default.asp nếu còn phiên
         for _ in range(10):
             time.sleep(0.8)
             cur = (d.current_url or "").lower()
-            if "login.fpt.net" in cur or "default.asp" in cur:
+            if "login.fpt.net" in cur or "iam.fpt." in cur or "default.asp" in cur:
                 break
         if "default.asp" in (d.current_url or "").lower():
             _inside_logged_in = True
@@ -483,154 +491,32 @@ def login_inside_fpt(account: str = None, password: str = None, use_otp: bool = 
     except Exception as e:
         return False, f"❌ Không mở được trang đăng nhập: {e}"
 
-    # ── 1b. Nếu trang yêu cầu đăng nhập IAM / AM -> thực hiện luồng IAM + Azure AD ──
-    if _should_use_iam_login(d):
-        am_email = active.get("email") or getattr(config, "EMAIL", "") or acc
-        am_pwd = active.get("email_password") or getattr(config, "EMAIL_PASSWORD", "") or pwd
-        try:
-            _login_inside_via_iam_am(d, am_email, am_pwd)
-            current_url = d.current_url or ""
-            if "inside.fpt.net" in current_url.lower() and "default.asp" not in current_url.lower():
-                d.get(inside_url)
-                time.sleep(2)
-            _inside_logged_in = True
-            _log(f"✅ Đã đăng nhập FPT Inside qua IAM/AM thành công! (URL: {d.current_url})")
-            return True, f"✅ Đã đăng nhập FPT Inside qua IAM/AM thành công! (URL: {d.current_url})"
-        except Exception as e:
-            return False, f"❌ Đăng nhập Inside qua IAM/AM thất bại: {e}"
-
-    # ── 2. Xử lý checkbox 'Sử dụng OTP' (cbOTP) ──────────────────────────
+    # ── 2. Đăng nhập FPT Inside duy nhất bằng IAM / AM ────────────────────
     try:
-        cb_otp = WebDriverWait(d, 10).until(EC.presence_of_element_located((By.ID, "cbOTP")))
-        if use_otp:
-            if not cb_otp.is_selected():
-                _log("Tích vào checkbox 'Sử dụng OTP'...")
-                d.execute_script("arguments[0].click();", cb_otp)
-                time.sleep(0.8)
-        else:
-            if cb_otp.is_selected():
-                _log("Bỏ tích checkbox 'Sử dụng OTP' (Tài khoản không yêu cầu OTP)...")
-                d.execute_script("arguments[0].click();", cb_otp)
-                time.sleep(0.8)
-    except Exception as e:
-        _log(f"Lỗi thao tác checkbox OTP: {e}", "warning")
-
-    # ── 3. Nhập tài khoản ─────────────────────────────────────────────────
-    _log(f"Nhập tài khoản: {acc}")
-    try:
-        username_el = WebDriverWait(d, 15).until(EC.visibility_of_element_located((By.ID, "fUserName")))
-    except (TimeoutException, NoSuchElementException):
-        els = d.find_elements(By.XPATH, '//input[@type="text"]')
-        if not els:
-            try:
-                os.makedirs(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "debug_shots"), exist_ok=True)
-                d.save_screenshot(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "debug_shots", "inside_login_fail.png"))
-            except Exception:
-                pass
-            return False, (f"❌ Trang đăng nhập Inside không hiển thị ô Tên đăng nhập "
-                           f"(URL: {d.current_url}, title: {d.title!r}). Có thể Chrome chặn trang http hoặc Inside đang lỗi.")
-        username_el = els[0]
-    username_el.clear()
-    username_el.send_keys(acc)
-    time.sleep(0.3)
-
-    # ── 4. Nhập mật khẩu ──────────────────────────────────────────────────
-    _log("Nhập mật khẩu...")
-    try:
-        password_el = WebDriverWait(d, 10).until(EC.visibility_of_element_located((By.ID, "fPassword")))
-    except (TimeoutException, NoSuchElementException):
-        els = d.find_elements(By.XPATH, '//input[@type="password"]')
-        if not els:
-            return False, f"❌ Không tìm thấy ô Mật khẩu trên trang đăng nhập Inside (URL: {d.current_url})"
-        password_el = els[0]
-    password_el.clear()
-    password_el.send_keys(pwd)
-    time.sleep(0.3)
-
-    # ── 5. Nhập OTP (Chỉ khi use_otp=True và có secret OTP) ────────────────
-    if use_otp and secret:
-        otp_code = get_totp_code(secret)
-        if otp_code:
-            _log(f"Nhập mã OTP: {otp_code}")
-            try:
-                otp_el = WebDriverWait(d, 8).until(EC.visibility_of_element_located((By.ID, "fOTP")))
-                otp_el.clear()
-                otp_el.send_keys(otp_code)
-                time.sleep(0.3)
-            except Exception as e:
-                _log(f"Không tìm thấy ô OTP: {e}", "warning")
-
-    # ── 6. Bấm nút Đăng nhập #btnLogin (AJAX POST) ─────────────────────────
-    _log("Bấm nút Đăng nhập...")
-    btn_login = None
-    for xpath in [
-        '//*[@id="btnLogin"]',
-        '//*[@id="btnLogin"]//a',
-        '//div[contains(@class,"loginBtn")]',
-        '//button[contains(text(),"ĐĂNG NHẬP") and not(contains(.,"IAM"))]',
-    ]:
-        try:
-            btn = d.find_element(By.XPATH, xpath)
-            if btn.is_displayed():
-                btn_login = btn
-                break
-        except Exception:
-            pass
-
-    if btn_login:
-        d.execute_script("arguments[0].click();", btn_login)
-    else:
-        d.execute_script("$('#btnLogin').click();")
-
-    # ── 7. Đợi chuyển trang và bắt alert thông báo ────────────────────────
-    for _ in range(15):
-        time.sleep(1)
-        try:
-            alert = d.switch_to.alert
-            alert_text = alert.text
-            alert.accept()
-            _log(f"Thông báo từ hệ thống: {alert_text}", "warning")
-            return False, f"❌ Đăng nhập thất bại: {alert_text}"
-        except Exception:
-            pass
+        _login_inside_via_iam_am(d, am_email, am_pwd)
         current_url = d.current_url or ""
-        if "login.fpt.net" not in current_url.lower() and ("inside.fpt.net" in current_url.lower() or "default.asp" in current_url.lower()):
-            break
-
-    # ── 7b. Xử lý khi trang trung gian /functions/Login.asp bị lỗi VBScript ─
-    current_url = d.current_url or ""
-    if "inside.fpt.net" in current_url.lower() and "default.asp" not in current_url.lower():
-        _log(f"Đang ở trang trung gian ({current_url}) → điều hướng thẳng về {inside_url}...")
-        time.sleep(1.0)
-        try:
+        if "inside.fpt.net" in current_url.lower() and "default.asp" not in current_url.lower():
             d.get(inside_url)
-            for _ in range(10):
-                time.sleep(1.0)
-                if "default.asp" in (d.current_url or "").lower():
-                    break
-        except Exception as e:
-            _log(f"Cảnh báo khi chuyển về {inside_url}: {e}", "warning")
-
-    # ── 8. Kiểm tra đăng nhập thành công ─────────────────────────────────
-    current_url = d.current_url or ""
-    _log(f"URL sau đăng nhập: {current_url}")
-
-    is_valid_inside = (
-        "login.fpt.net" not in current_url.lower()
-        and "functions/login.asp" not in current_url.lower()
-        and ("default.asp" in current_url.lower() or "inside.fpt.net" in current_url.lower())
-    )
-    if is_valid_inside:
-        _inside_logged_in = True
-        _log(f"✅ Đã đăng nhập FPT Inside thành công! (URL: {current_url})")
-        return True, f"✅ Đã đăng nhập FPT Inside thành công! (URL: {current_url})"
-
-    try:
-        os.makedirs(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "debug_shots"), exist_ok=True)
-        d.save_screenshot(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "debug_shots", "inside_login_fail.png"))
-    except Exception:
-        pass
-    return False, f"❌ Đăng nhập thất bại. Vẫn ở trang: {d.title} (URL: {current_url})"
+            time.sleep(2)
+        current_url = d.current_url or ""
+        is_valid_inside = (
+            "login.fpt.net" not in current_url.lower()
+            and "iam.fpt." not in current_url.lower()
+            and "functions/login.asp" not in current_url.lower()
+            and ("default.asp" in current_url.lower() or "inside.fpt.net" in current_url.lower())
+        )
+        if is_valid_inside:
+            _inside_logged_in = True
+            _log(f"✅ Đã đăng nhập FPT Inside qua IAM/AM thành công! (URL: {current_url})")
+            return True, f"✅ Đã đăng nhập FPT Inside qua IAM/AM thành công! (URL: {current_url})"
+        try:
+            os.makedirs(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "debug_shots"), exist_ok=True)
+            d.save_screenshot(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "debug_shots", "inside_login_fail.png"))
+        except Exception:
+            pass
+        return False, f"❌ Đăng nhập IAM/AM thất bại. Vẫn ở trang: {d.title} (URL: {current_url})"
+    except Exception as e:
+        return False, f"❌ Đăng nhập Inside qua IAM/AM thất bại: {e}"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1442,7 +1328,8 @@ def cancel_auto_note():
     _log("⛔ Nhận lệnh dừng từ người dùng...")
 
 
-NOTE_HISTORY_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "note_history.json")
+import config as _cfg
+NOTE_HISTORY_FILE = os.path.join(_cfg.get_app_dir(), "note_history.json")
 
 
 def load_note_history() -> list[dict]:

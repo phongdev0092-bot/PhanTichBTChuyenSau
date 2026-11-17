@@ -5,10 +5,11 @@ Lưu trữ danh sách tài khoản định danh trong file accounts.json để t
 import os
 import json
 import logging
+import config
 
 log = logging.getLogger("account_manager")
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = config.get_app_dir()
 ACCOUNTS_FILE = os.path.join(BASE_DIR, "accounts.json")
 
 

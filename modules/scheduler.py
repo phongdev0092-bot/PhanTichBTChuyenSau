@@ -17,7 +17,8 @@ from modules.task_coordinator import task_coordinator
 
 log = logging.getLogger("scheduler")
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+import config as _cfg
+BASE_DIR = _cfg.get_app_dir()
 SCHEDULE_FILE = os.path.join(BASE_DIR, "schedules.json")
 
 COMPACT_THRESHOLD = 10  # > 10 HĐ → chạy rút gọn
@@ -123,6 +124,29 @@ def get_state() -> dict:
             "queued": len(_queued_ids)}
 
 
+def _drain_module_logs(fetch_logs_fn, seen_count: int, step_key: str = None) -> int:
+    """Chuyển tiếp log chi tiết từ module (inside_import / inside_fpt) lên Nhật ký flow."""
+    try:
+        logs = fetch_logs_fn() or []
+    except Exception:
+        return seen_count
+    if len(logs) < seen_count:
+        seen_count = 0
+    for entry in logs[seen_count:]:
+        msg = (entry.get("msg") or "").strip()
+        if not msg:
+            continue
+        lvl = entry.get("level", "info")
+        if lvl not in ("info", "warning", "error"):
+            lvl = "info"
+        ts = entry.get("time") or time.strftime("%H:%M:%S")
+        _state["logs"].append({"time": ts, "level": lvl, "msg": msg})
+        del _state["logs"][:-300]
+        if step_key:
+            _step(step_key, "running", msg[:80])
+    return len(logs)
+
+
 # ── Pipeline ─────────────────────────────────────────────────────────────────
 def run_pipeline(sched: dict) -> tuple[bool, str]:
     """Chạy tuần tự: import → đăng nhập → phân tích → note. Trả về (ok, message)."""
@@ -145,7 +169,24 @@ def run_pipeline(sched: dict) -> tuple[bool, str]:
         while h["busy"]():
             time.sleep(5)
         _step("import", "running", "Đang import từ Inside")
-    ok, msg = h["run_import"](chi_nhanh)
+    import_done = threading.Event()
+    import_res = [False, "Import chưa hoàn tất"]
+
+    def _run_imp():
+        try:
+            import_res[0], import_res[1] = h["run_import"](chi_nhanh)
+        except Exception as exc:
+            import_res[0], import_res[1] = False, f"Lỗi import: {exc}"
+        finally:
+            import_done.set()
+
+    seen_imp = len(inside_import.get_state().get("logs", []))
+    threading.Thread(target=_run_imp, daemon=True).start()
+    while not import_done.is_set():
+        seen_imp = _drain_module_logs(lambda: inside_import.get_state().get("logs", []), seen_imp, "import")
+        import_done.wait(1.0)
+    _drain_module_logs(lambda: inside_import.get_state().get("logs", []), seen_imp, "import")
+    ok, msg = import_res[0], import_res[1]
     _log(msg, "info" if ok else "error")
     if not ok:
         _step("import", "error", msg)
@@ -182,12 +223,22 @@ def run_pipeline(sched: dict) -> tuple[bool, str]:
     if not res.get("success"):
         _step("analyze", "error", str(res.get("error")))
         return False, f"Không chạy được phân tích: {res.get('error')}"
+    last_analyze_sig = None
     while True:
         job = h["job_state"]()
-        _step("analyze", "running", f"{job['progress']}/{job['total']} HĐ – chế độ {mode_txt}")
+        cur_hd = job.get("current_contract") or ""
+        step_msg = job.get("step_msg") or ""
+        detail = f"{job['progress']}/{job['total']} HĐ"
+        if cur_hd:
+            detail += f" • {cur_hd}"
+        _step("analyze", "running", detail)
+        sig = (job["progress"], cur_hd, step_msg)
+        if cur_hd and sig != last_analyze_sig:
+            last_analyze_sig = sig
+            _log(f"Phân tích [{job['progress']}/{job['total']}] {cur_hd}" + (f" – {step_msg}" if step_msg else ""))
         if not job["running"]:
             break
-        time.sleep(3)
+        time.sleep(2)
     if job["status"] != "done":
         _step("analyze", "error", f"Trạng thái: {job['status']}")
         return False, f"Phân tích kết thúc với trạng thái: {job['status']}"
@@ -196,6 +247,7 @@ def run_pipeline(sched: dict) -> tuple[bool, str]:
 
     # 4. Auto Note
     _step("note", "running", "Đang khởi động Auto Note")
+    seen_note = len(inside_fpt.get_auto_note_state().get("logs", []))
     note = h["note"]({"results": job["results"]})
     if not note.get("success"):
         # Không có HĐ đủ điều kiện note không phải là lỗi của flow
@@ -204,9 +256,11 @@ def run_pipeline(sched: dict) -> tuple[bool, str]:
         return True, f"Phân tích {len(job['results'])} HĐ, không có HĐ cần note"
     _log(note.get("message", "Đang note..."))
     _step("note", "running", f"Đang note {note.get('total', 0)} HĐ")
-    time.sleep(5)
+    time.sleep(1.0)
     while h["note_running"]():
-        time.sleep(5)
+        seen_note = _drain_module_logs(lambda: inside_fpt.get_auto_note_state().get("logs", []), seen_note, "note")
+        time.sleep(1.0)
+    _drain_module_logs(lambda: inside_fpt.get_auto_note_state().get("logs", []), seen_note, "note")
     _step("note", "done", f"{note.get('total', 0)} HĐ")
     return True, f"Hoàn tất: import → phân tích {len(job['results'])} HĐ → note {note.get('total', 0)} HĐ"
 

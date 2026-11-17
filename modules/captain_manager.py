@@ -8,9 +8,12 @@ import io
 import logging
 import pandas as pd
 
+import logging
+import config
+
 log = logging.getLogger("captain_manager")
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = config.get_app_dir()
 CAPTAINS_FILE = os.path.join(BASE_DIR, "team_captains.json")
 
 

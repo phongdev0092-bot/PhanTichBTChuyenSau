@@ -1,0 +1,1010 @@
+"""
+auth_app.py – Xác thực người dùng ứng dụng (MYBAE Auto & NextSu Caption)
+Đọc/ghi Google Sheet nhân sự qua Service Account, bcrypt (>=12), OTP email,
+migrate-on-login cho ô legacy, cookie httpOnly + JWT Bearer (want_token).
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import logging
+from logging.handlers import RotatingFileHandler
+import os
+import re
+import secrets
+import smtplib
+import sys
+import threading
+import time
+import unicodedata
+from email.message import EmailMessage
+from typing import Any
+from urllib.parse import urlparse
+
+import bcrypt
+import gspread
+import jwt
+import requests as http_requests
+from dotenv import load_dotenv
+from flask import Blueprint, jsonify, make_response, request
+from google.oauth2.service_account import Credentials
+
+load_dotenv()
+
+auth_bp = Blueprint("auth_app", __name__, url_prefix="/api/auth")
+
+# ── Cấu hình từ .env ─────────────────────────────────────────────────────────
+ALLOWED_DOMAINS = frozenset({"fpt.net", "fpt.com"})
+ALLOWED_ROLES = frozenset({"User", "Admin"})
+BCRYPT_PATTERN = re.compile(r"^\$2[aby]\$\d{2}\$")
+COOKIE_NAME = "mybae_session"
+CACHE_TTL_SEC = 60.0
+OTP_TTL_SEC = 300.0
+OTP_MAX_ATTEMPTS = 5
+OTP_PER_EMAIL_PER_HOUR = 3
+LOGIN_MAX_FAILS = 5
+LOGIN_LOCK_SEC = 300.0
+EMAIL_MAX_FAILS = 20
+EMAIL_LOCK_WINDOW_SEC = 3600.0
+EMAIL_LOCK_SEC = 1800.0
+IP_CHECK_LIMIT = 15
+IP_CHECK_WINDOW_SEC = 60.0
+MAX_PASSWORD_BYTES = 72
+AUTH_DELAY_SEC = 0.35
+
+# Dummy hash (cost 12) dùng để cân bằng thời gian phản hồi khi email không tồn tại
+_DUMMY_BCRYPT_HASH = bcrypt.hashpw(b"dummy_timing_balance_secret", bcrypt.gensalt(rounds=12))
+
+# ── Audit logger (file riêng, tuyệt đối không ghi password / OTP / cột H) ────
+def _get_base_dir() -> str:
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _setup_audit_logger() -> logging.Logger:
+    logger = logging.getLogger("auth_audit")
+    if logger.handlers:
+        return logger
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    log_dir = os.path.join(_get_base_dir(), "logs")
+    os.makedirs(log_dir, exist_ok=True)
+    handler = RotatingFileHandler(
+        os.path.join(log_dir, "auth_audit.log"),
+        maxBytes=2 * 1024 * 1024,
+        backupCount=5,
+        encoding="utf-8",
+    )
+    handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)s | %(message)s"))
+    logger.addHandler(handler)
+    return logger
+
+
+_audit_log = _setup_audit_logger()
+
+
+def _mask_email(email: str) -> str:
+    if not email or "@" not in email:
+        return "***"
+    local, dom = email.split("@", 1)
+    prefix = local[:2] if len(local) >= 2 else local[:1]
+    return f"{prefix}***@{dom}"
+
+
+def _audit(event: str, email: str, ip: str, detail: str = "") -> None:
+    safe_email = _mask_email(email)
+    _audit_log.info("event=%s email=%s ip=%s detail=%s", event, safe_email, ip, detail)
+
+
+# ── Helpers cấu hình & môi trường ────────────────────────────────────────────
+def _env(key: str, default: str = "") -> str:
+    return (os.getenv(key) or default).strip()
+
+
+def _get_secret_key() -> str:
+    secret = os.getenv("AUTH_SECRET_KEY") or ""
+    if len(secret.encode("utf-8")) < 32:
+        _audit_log.error("config_error=AUTH_SECRET_KEY_INVALID")
+        raise RuntimeError("AUTH_SECRET_KEY phải được cấu hình tối thiểu 32 byte trong .env")
+    return secret
+
+
+def _allow_legacy_login() -> bool:
+    return _env("AUTH_ALLOW_LEGACY_LOGIN", "false").lower() in ("1", "true", "yes")
+
+
+def _get_bcrypt_rounds() -> int:
+    try:
+        return max(12, int(_env("BCRYPT_ROUNDS", "12")))
+    except ValueError:
+        return 12
+
+
+def _get_cors_origins() -> set[str]:
+    raw = _env("AUTH_CORS_ORIGINS", "http://localhost:5173")
+    return {o.strip().rstrip("/") for o in raw.split(",") if o.strip() and o.strip() != "*"}
+
+
+def _get_client_ip() -> str:
+    remote = request.remote_addr or "0.0.0.0"
+    if remote in ("127.0.0.1", "::1"):
+        cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
+        if cf_ip:
+            return cf_ip
+        xff = (request.headers.get("X-Forwarded-For") or "").strip()
+        if xff:
+            return xff.split(",")[0].strip()
+    return remote
+
+
+def _is_https_request() -> bool:
+    if request.is_secure:
+        return True
+    remote = request.remote_addr or ""
+    if remote in ("127.0.0.1", "::1"):
+        proto = (request.headers.get("X-Forwarded-Proto") or "").strip().lower()
+        return proto == "https"
+    return False
+
+
+def _check_origin_csrf() -> bool:
+    origin = (request.headers.get("Origin") or "").strip().rstrip("/")
+    if not origin:
+        referer = (request.headers.get("Referer") or "").strip()
+        if not referer:
+            # Cho phép non-browser API client (curl / test_client / server-to-server)
+            return True
+        parsed = urlparse(referer)
+        origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+
+    expected_host = request.host_url.rstrip("/")
+    if origin == expected_host:
+        return True
+    return origin in _get_cors_origins()
+
+
+# ── Chuẩn hóa & Validate ─────────────────────────────────────────────────────
+def normalize_email(raw: Any) -> str:
+    return str(raw or "").strip().lower()
+
+
+def is_valid_company_email(email: str) -> bool:
+    if not email or email.count("@") != 1:
+        return False
+    local, domain = email.split("@", 1)
+    if not local or not domain:
+        return False
+    return domain in ALLOWED_DOMAINS
+
+
+def validate_password_rules(password: Any) -> tuple[bool, str]:
+    if not isinstance(password, str) or not password:
+        return False, "Vui lòng nhập mật khẩu"
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        return False, "Mật khẩu không được vượt quá 72 byte"
+    if len(password) < 8:
+        return False, "Mật khẩu phải có tối thiểu 8 ký tự"
+    if not re.search(r"[A-Za-z]", password) or not re.search(r"\d", password):
+        return False, "Mật khẩu phải bao gồm cả chữ cái và chữ số"
+    return True, ""
+
+
+def _map_branch(raw_region: str) -> str:
+    norm = unicodedata.normalize("NFC", (raw_region or "").strip())
+    if norm == "07.Hồ Chí Minh":
+        return "SG01"
+    return norm or "SG01"
+
+
+def _map_role(raw_role: str) -> str:
+    val = (raw_role or "").strip()
+    return val if val in ALLOWED_ROLES else "User"
+
+
+def _is_allowlisted(col_m: str, col_n: str) -> bool:
+    m = unicodedata.normalize("NFC", (col_m or "").strip()).lower()
+    n = unicodedata.normalize("NFC", (col_n or "").strip()).lower()
+    return m == "active" and n == "bình thường"
+
+
+def _classify_h_cell(val: str) -> str:
+    s = (val or "").strip()
+    if not s:
+        return "empty"
+    if BCRYPT_PATTERN.match(s):
+        return "hash"
+    return "legacy"
+
+
+def _pwd_version(password_hash: str) -> str:
+    return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()[:16]
+
+
+# ── Khóa theo email, Cache 60s, Rate Limit & OTP Store trong RAM ─────────────
+_cache_lock = threading.Lock()
+_directory_cache: dict[str, dict[str, Any]] = {}
+_cache_loaded_at: float = 0.0
+
+_email_locks_guard = threading.Lock()
+_email_locks: dict[str, threading.Lock] = {}
+
+_rate_lock = threading.Lock()
+_login_failures: dict[str, list[float]] = {}       # key: f"{ip}|{email}"
+_login_locked_until: dict[str, float] = {}
+_email_failures: dict[str, list[float]] = {}       # key: email
+_email_locked_until: dict[str, float] = {}
+_ip_hits: dict[str, list[float]] = {}              # key: f"{bucket}:{ip}"
+
+_otp_lock = threading.Lock()
+_otp_store: dict[str, dict[str, Any]] = {}         # key: email
+_otp_email_sends: dict[str, list[float]] = {}      # key: email -> timestamps
+_otp_global_sends: list[float] = []
+
+
+def _get_email_lock(email: str) -> threading.Lock:
+    with _email_locks_guard:
+        lk = _email_locks.get(email)
+        if lk is None:
+            lk = threading.Lock()
+            _email_locks[email] = lk
+        return lk
+
+
+def _check_rate_window(bucket: str, key: str, limit: int, window_sec: float) -> bool:
+    now = time.monotonic()
+    full_key = f"{bucket}:{key}"
+    with _rate_lock:
+        arr = [t for t in _ip_hits.get(full_key, []) if now - t < window_sec]
+        if len(arr) >= limit:
+            _ip_hits[full_key] = arr
+            return False
+        arr.append(now)
+        _ip_hits[full_key] = arr
+        return True
+
+
+def _is_login_locked(ip: str, email: str) -> bool:
+    now = time.monotonic()
+    key = f"{ip}|{email}"
+    with _rate_lock:
+        until = _login_locked_until.get(key, 0.0)
+        if until > now:
+            return True
+        if until:
+            _login_locked_until.pop(key, None)
+            _login_failures.pop(key, None)
+
+        if email:
+            e_until = _email_locked_until.get(email, 0.0)
+            if e_until > now:
+                return True
+            if e_until:
+                _email_locked_until.pop(email, None)
+                _email_failures.pop(email, None)
+        return False
+
+
+def _record_login_failure(ip: str, email: str) -> None:
+    now = time.monotonic()
+    key = f"{ip}|{email}"
+    with _rate_lock:
+        arr = [t for t in _login_failures.get(key, []) if now - t < LOGIN_LOCK_SEC]
+        arr.append(now)
+        _login_failures[key] = arr
+        if len(arr) >= LOGIN_MAX_FAILS:
+            _login_locked_until[key] = now + LOGIN_LOCK_SEC
+
+        if email:
+            e_arr = [t for t in _email_failures.get(email, []) if now - t < EMAIL_LOCK_WINDOW_SEC]
+            e_arr.append(now)
+            _email_failures[email] = e_arr
+            if len(e_arr) >= EMAIL_MAX_FAILS:
+                _email_locked_until[email] = now + EMAIL_LOCK_SEC
+
+
+def _clear_login_failures(ip: str, email: str) -> None:
+    key = f"{ip}|{email}"
+    with _rate_lock:
+        _login_failures.pop(key, None)
+        _login_locked_until.pop(key, None)
+        if email:
+            _email_failures.pop(email, None)
+            _email_locked_until.pop(email, None)
+
+
+# ── Tầng truy cập Google Sheet (có thể mock khi test) ────────────────────────
+class _GoogleSheetAdapter:
+    """Đọc chỉ các cột B, E, F, H, K, M, N, AD và đọc/ghi từng ô H{row}."""
+
+    SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
+
+    def _get_worksheet(self):
+        sheet_id = _env("SHEET_ID")
+        gid_str = _env("SHEET_GID", "32204814")
+        sa_file = _env("GOOGLE_SERVICE_ACCOUNT_FILE", "service_account.json")
+        if not sheet_id:
+            raise RuntimeError("Thiếu biến môi trường SHEET_ID")
+        if not os.path.isabs(sa_file):
+            sa_file = os.path.join(_get_base_dir(), sa_file)
+        if not os.path.exists(sa_file):
+            raise RuntimeError("Không tìm thấy file Service Account JSON")
+
+        creds = Credentials.from_service_account_file(sa_file, scopes=self.SCOPES)
+        client = gspread.authorize(creds)
+        spreadsheet = client.open_by_key(sheet_id)
+        gid = int(gid_str)
+        for ws in spreadsheet.worksheets():
+            if ws.id == gid:
+                return ws
+        raise RuntimeError(f"Không tìm thấy worksheet GID={gid}")
+
+    def fetch_columns(self) -> dict[str, list[str]]:
+        ws = self._get_worksheet()
+        ranges = ["B:B", "E:E", "F:F", "H:H", "K:K", "M:M", "N:N", "AD:AD"]
+        res = ws.batch_get(ranges, value_render_option="FORMATTED_VALUE")
+        keys = ["B", "E", "F", "H", "K", "M", "N", "AD"]
+        out: dict[str, list[str]] = {}
+        for idx, k in enumerate(keys):
+            col_vals = res[idx] if idx < len(res) else []
+            out[k] = [str(row[0]) if row and row[0] is not None else "" for row in col_vals]
+        return out
+
+    def read_h_cell(self, row_index: int) -> str:
+        ws = self._get_worksheet()
+        res = ws.get(f"H{row_index}", value_render_option="FORMATTED_VALUE")
+        val = res[0][0] if res and res[0] else ""
+        return str(val) if val is not None else ""
+
+    def write_h_cell(self, row_index: int, new_hash: str) -> None:
+        ws = self._get_worksheet()
+        ws.update(f"H{row_index}", [[new_hash]], value_input_option="RAW")
+
+
+class _AppsScriptAdapter:
+    """Đọc/ghi cột B,E,F,H,K,M,N,AD qua Google Apps Script Web App webhook."""
+
+    def _call(self, payload: dict[str, Any]) -> dict[str, Any]:
+        url = _env("SHEET_WEBHOOK_URL")
+        secret = os.getenv("SHEET_WEBHOOK_SECRET") or ""
+        if not url or not secret:
+            raise RuntimeError("Thiếu SHEET_WEBHOOK_URL hoặc SHEET_WEBHOOK_SECRET trong .env")
+        body = {
+            **payload,
+            "secret": secret,
+            "gid": int(_env("SHEET_GID", "32204814") or "32204814"),
+        }
+        r = http_requests.post(url, json=body, timeout=20)
+        if r.status_code != 200:
+            raise RuntimeError(f"Webhook HTTP {r.status_code}")
+        data = r.json()
+        if not data.get("success"):
+            raise RuntimeError(data.get("error") or "Webhook error")
+        return data
+
+    def fetch_columns(self) -> dict[str, list[str]]:
+        data = self._call({"action": "fetch_columns"})
+        cols = data.get("columns") or {}
+        return {
+            k: [str(v) if v is not None else "" for v in (cols.get(k) or [])]
+            for k in ("B", "E", "F", "H", "K", "M", "N", "AD")
+        }
+
+    def read_h_cell(self, row_index: int) -> str:
+        data = self._call({"action": "read_h", "row": row_index})
+        val = data.get("value")
+        return str(val) if val is not None else ""
+
+    def write_h_cell(self, row_index: int, new_hash: str) -> None:
+        self._call({"action": "write_h", "row": row_index, "value": new_hash})
+
+
+_sheet_adapter: Any = None
+
+
+def _active_sheet_adapter():
+    if _sheet_adapter is not None:
+        return _sheet_adapter
+    if _env("SHEET_WEBHOOK_URL"):
+        return _AppsScriptAdapter()
+    return _GoogleSheetAdapter()
+
+
+def _build_directory_from_columns(cols: dict[str, list[str]]) -> dict[str, dict[str, Any]]:
+    col_k = cols.get("K", [])
+    n_rows = len(col_k)
+
+    def _cell(name: str, i: int) -> str:
+        arr = cols.get(name, [])
+        return (arr[i] if i < len(arr) else "") or ""
+
+    directory: dict[str, dict[str, Any]] = {}
+    for i in range(1, n_rows):  # bỏ dòng tiêu đề (index 0)
+        email = normalize_email(_cell("K", i))
+        if not is_valid_company_email(email):
+            continue
+        if not _is_allowlisted(_cell("M", i), _cell("N", i)):
+            continue
+        h_raw = _cell("H", i)
+        h_kind = _classify_h_cell(h_raw)
+        directory[email] = {
+            "row_index": i + 1,  # 1-based row trên Google Sheet
+            "name": _cell("E", i).strip() or email.split("@", 1)[0],
+            "ma_nv": _cell("F", i).strip(),
+            "branch": _map_branch(_cell("B", i)),
+            "role": _map_role(_cell("AD", i)),
+            "h_kind": h_kind,
+            # TUYỆT ĐỐI không lưu giá trị legacy vào cache
+            "password_hash": h_raw.strip() if h_kind == "hash" else None,
+        }
+    return directory
+
+
+def get_directory(force_refresh: bool = False) -> dict[str, dict[str, Any]]:
+    global _directory_cache, _cache_loaded_at
+    now = time.monotonic()
+    with _cache_lock:
+        if not force_refresh and _directory_cache and (now - _cache_loaded_at < CACHE_TTL_SEC):
+            return _directory_cache
+    cols = _active_sheet_adapter().fetch_columns()
+    fresh = _build_directory_from_columns(cols)
+    with _cache_lock:
+        _directory_cache = fresh
+        _cache_loaded_at = time.monotonic()
+    return fresh
+
+
+def _update_cache_after_hash_write(email: str, new_hash: str) -> None:
+    with _cache_lock:
+        if email in _directory_cache:
+            _directory_cache[email]["h_kind"] = "hash"
+            _directory_cache[email]["password_hash"] = new_hash
+
+
+# ── OTP Email (gửi bất đồng bộ) ──────────────────────────────────────────────
+def _hash_otp(email: str, otp: str, salt: str) -> str:
+    return hashlib.sha256(f"{email}:{otp}:{salt}".encode("utf-8")).hexdigest()
+
+
+def _send_otp_smtp(to_email: str, otp_code: str) -> None:
+    host = _env("SMTP_HOST", "smtp.gmail.com")
+    port = int(_env("SMTP_PORT", "587"))
+    user = _env("SMTP_USER")
+    password = os.getenv("SMTP_PASS") or ""
+    sender = _env("SMTP_FROM") or user
+    if not host or not user or not password or not sender:
+        raise RuntimeError("Thiếu cấu hình SMTP trong .env")
+
+    msg = EmailMessage()
+    msg["Subject"] = "Mã xác nhận tạo mật khẩu - Hệ thống Phân Tích Bảo Trì"
+    msg["From"] = sender
+    msg["To"] = to_email
+    msg.set_content(
+        f"Mã xác nhận của bạn là: {otp_code}\n"
+        "Mã có hiệu lực trong 5 phút và chỉ dùng một lần.\n"
+        "Nếu bạn không yêu cầu thao tác này, vui lòng bỏ qua email."
+    )
+
+    with smtplib.SMTP(host, port, timeout=15) as server:
+        server.starttls()
+        server.login(user, password)
+        server.send_message(msg)
+
+
+def _send_otp_async(to_email: str, otp_code: str, ip: str) -> None:
+    def _worker():
+        try:
+            _send_otp_smtp(to_email, otp_code)
+            _audit("otp_sent", to_email, ip, "ok")
+        except Exception as exc:
+            _audit("otp_send_failed", to_email, ip, type(exc).__name__)
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def _issue_and_send_otp(email: str, ip: str) -> None:
+    now = time.monotonic()
+    try:
+        max_per_hour = max(1, int(_env("OTP_MAX_PER_HOUR", "30")))
+    except ValueError:
+        max_per_hour = 30
+
+    with _otp_lock:
+        # Dọn mốc quá 1 giờ
+        _otp_global_sends[:] = [t for t in _otp_global_sends if now - t < 3600.0]
+        if len(_otp_global_sends) >= max_per_hour:
+            _audit("otp_blocked_global_limit", email, ip)
+            return
+
+        email_sends = [t for t in _otp_email_sends.get(email, []) if now - t < 3600.0]
+        if len(email_sends) >= OTP_PER_EMAIL_PER_HOUR:
+            _otp_email_sends[email] = email_sends
+            _audit("otp_blocked_email_limit", email, ip)
+            return
+
+        if not _env("SMTP_USER") or not (os.getenv("SMTP_PASS") or ""):
+            _audit("otp_smtp_unconfigured", email, ip)
+            return
+
+        otp_code = f"{secrets.randbelow(1_000_000):06d}"
+        salt = secrets.token_hex(16)
+        _otp_store[email] = {
+            "hash": _hash_otp(email, otp_code, salt),
+            "salt": salt,
+            "expires_at": now + OTP_TTL_SEC,
+            "attempts": 0,
+        }
+        email_sends.append(now)
+        _otp_email_sends[email] = email_sends
+        _otp_global_sends.append(now)
+
+    _send_otp_async(email, otp_code, ip)
+
+
+def _verify_otp(email: str, otp_input: str) -> tuple[bool, str]:
+    otp_clean = str(otp_input or "").strip()
+    if not re.fullmatch(r"\d{6}", otp_clean):
+        return False, "Mã OTP phải gồm đúng 6 chữ số"
+
+    now = time.monotonic()
+    with _otp_lock:
+        rec = _otp_store.get(email)
+        if not rec or rec["expires_at"] < now:
+            _otp_store.pop(email, None)
+            return False, "Mã OTP không đúng hoặc đã hết hạn"
+
+        candidate_hash = _hash_otp(email, otp_clean, rec["salt"])
+        if hmac.compare_digest(candidate_hash, rec["hash"]):
+            _otp_store.pop(email, None)
+            return True, ""
+
+        rec["attempts"] += 1
+        if rec["attempts"] >= OTP_MAX_ATTEMPTS:
+            _otp_store.pop(email, None)
+            return False, "Nhập sai OTP quá 5 lần, mã đã bị hủy"
+        return False, "Mã OTP không đúng hoặc đã hết hạn"
+
+
+# ── JWT & Session Cookie ─────────────────────────────────────────────────────
+def _issue_session_token(user_rec: dict[str, Any], email: str, remember: bool) -> tuple[str, int]:
+    secret = _get_secret_key()
+    hours = int(_env("SESSION_HOURS", "8") or "8")
+    days = int(_env("REMEMBER_DAYS", "7") or "7")
+    ttl_sec = days * 86400 if remember else hours * 3600
+    now_ts = int(time.time())
+    pwd_hash = user_rec.get("password_hash") or ""
+    payload = {
+        "sub": email,
+        "name": user_rec["name"],
+        "branch": user_rec["branch"],
+        "role": user_rec["role"],
+        "pwd_version": _pwd_version(pwd_hash) if pwd_hash else "",
+        "iat": now_ts,
+        "exp": now_ts + ttl_sec,
+    }
+    token = jwt.encode(payload, secret, algorithm="HS256")
+    return token, ttl_sec
+
+
+def _public_user(user_rec: dict[str, Any], email: str) -> dict[str, str]:
+    return {
+        "email": email,
+        "name": user_rec["name"],
+        "branch": user_rec["branch"],
+        "role": user_rec["role"],
+    }
+
+
+def _attach_session_cookie(resp, token: str, ttl_sec: int) -> None:
+    resp.set_cookie(
+        COOKIE_NAME,
+        token,
+        max_age=ttl_sec,
+        httponly=True,
+        secure=_is_https_request(),
+        samesite="Lax",
+        path="/",
+    )
+
+
+def _extract_request_token() -> str:
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    return (request.cookies.get(COOKIE_NAME) or "").strip()
+
+
+def _verify_current_session() -> tuple[dict[str, str] | None, str]:
+    token = _extract_request_token()
+    if not token:
+        return None, ""
+    try:
+        secret = _get_secret_key()
+        claims = jwt.decode(token, secret, algorithms=["HS256"])
+    except Exception:
+        return None, ""
+
+    email = normalize_email(claims.get("sub"))
+    if not is_valid_company_email(email):
+        return None, ""
+    try:
+        directory = get_directory()
+    except Exception:
+        return None, ""
+
+    user_rec = directory.get(email)
+    if not user_rec:
+        return None, ""
+
+    current_pwd_hash = user_rec.get("password_hash") or ""
+    expected_ver = _pwd_version(current_pwd_hash) if current_pwd_hash else ""
+    if not hmac.compare_digest(str(claims.get("pwd_version") or ""), expected_ver):
+        return None, ""
+
+    return _public_user(user_rec, email), email
+
+
+# ── CORS riêng cho Blueprint xác thực ────────────────────────────────────────
+@auth_bp.after_request
+def _apply_auth_cors(response):
+    origin = (request.headers.get("Origin") or "").strip().rstrip("/")
+    if origin and origin in _get_cors_origins():
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Vary"] = "Origin"
+    return response
+
+
+# ── Routes ───────────────────────────────────────────────────────────────────
+@auth_bp.route("/check_email", methods=["POST", "OPTIONS"])
+def check_email():
+    if request.method == "OPTIONS":
+        return make_response("", 204)
+    if not _check_origin_csrf():
+        return jsonify({"success": False, "error": "Origin không hợp lệ"}), 403
+
+    ip = _get_client_ip()
+    if not _check_rate_window("check_email", ip, IP_CHECK_LIMIT, IP_CHECK_WINDOW_SEC):
+        return jsonify({"success": False, "error": "Thao tác quá nhanh, vui lòng thử lại sau"}), 429
+
+    time.sleep(AUTH_DELAY_SEC)
+    # Luôn trả cùng một status để không lộ email có tồn tại hay chưa có mật khẩu
+    return jsonify({"success": True, "status": "needs_password"}), 200
+
+
+@auth_bp.route("/request_otp", methods=["POST", "OPTIONS"])
+def request_otp():
+    if request.method == "OPTIONS":
+        return make_response("", 204)
+    if not _check_origin_csrf():
+        return jsonify({"success": False, "error": "Origin không hợp lệ"}), 403
+
+    ip = _get_client_ip()
+    if not _check_rate_window("request_otp", ip, IP_CHECK_LIMIT, IP_CHECK_WINDOW_SEC):
+        return jsonify({"success": False, "error": "Thao tác quá nhiều lần, vui lòng thử lại sau"}), 429
+
+    data = request.get_json(silent=True) or {}
+    email = normalize_email(data.get("email"))
+    if is_valid_company_email(email):
+        try:
+            directory = get_directory()
+            rec = directory.get(email)
+            if rec and rec["h_kind"] == "empty":
+                _issue_and_send_otp(email, ip)
+        except Exception as exc:
+            _audit("request_otp_error", email, ip, type(exc).__name__)
+
+    time.sleep(AUTH_DELAY_SEC)
+    return (
+        jsonify(
+            {
+                "success": True,
+                "message": "Nếu email hợp lệ và đủ điều kiện tạo mật khẩu lần đầu, mã OTP 6 số đã được gửi tới hộp thư của bạn.",
+            }
+        ),
+        200,
+    )
+
+
+@auth_bp.route("/setup_password", methods=["POST", "OPTIONS"])
+def setup_password():
+    if request.method == "OPTIONS":
+        return make_response("", 204)
+    if not _check_origin_csrf():
+        return jsonify({"success": False, "error": "Origin không hợp lệ"}), 403
+
+    ip = _get_client_ip()
+    try:
+        _get_secret_key()
+    except RuntimeError:
+        return jsonify({"success": False, "error": "Hệ thống xác thực chưa sẵn sàng"}), 503
+
+    if not _check_rate_window("setup_ip", ip, IP_CHECK_LIMIT, IP_CHECK_WINDOW_SEC):
+        return jsonify({"success": False, "error": "Thao tác quá nhiều lần, vui lòng thử lại sau"}), 429
+
+    data = request.get_json(silent=True) or {}
+    email = normalize_email(data.get("email"))
+    otp = data.get("otp")
+    password = data.get("password")
+    remember = bool(data.get("remember", False))
+    want_token = bool(data.get("want_token", False))
+
+    if not is_valid_company_email(email):
+        return jsonify({"success": False, "error": "Email hoặc mật khẩu không đúng"}), 401
+
+    ok_pw, pw_err = validate_password_rules(password)
+    if not ok_pw:
+        return jsonify({"success": False, "error": pw_err}), 400
+
+    ok_otp, otp_err = _verify_otp(email, otp)
+    if not ok_otp:
+        _audit("setup_otp_failed", email, ip)
+        return jsonify({"success": False, "error": otp_err}), 401
+
+    try:
+        directory = get_directory()
+    except Exception as exc:
+        _audit("sheet_error", email, ip, type(exc).__name__)
+        return jsonify({"success": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
+
+    rec = directory.get(email)
+    if not rec:
+        return jsonify({"success": False, "error": "Email hoặc mật khẩu không đúng"}), 401
+
+    lk = _get_email_lock(email)
+    with lk:
+        try:
+            current_h = _active_sheet_adapter().read_h_cell(rec["row_index"])
+        except Exception as exc:
+            _audit("sheet_error", email, ip, type(exc).__name__)
+            return jsonify({"success": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
+
+        if current_h.strip():
+            _audit("setup_conflict_non_empty", email, ip)
+            return jsonify({"success": False, "error": "Tài khoản đã được thiết lập mật khẩu trước đó"}), 409
+
+        new_hash = bcrypt.hashpw(
+            password.encode("utf-8"), bcrypt.gensalt(rounds=_get_bcrypt_rounds())
+        ).decode("utf-8")
+        try:
+            _active_sheet_adapter().write_h_cell(rec["row_index"], new_hash)
+        except Exception as exc:
+            _audit("sheet_error", email, ip, type(exc).__name__)
+            return jsonify({"success": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
+
+        _update_cache_after_hash_write(email, new_hash)
+        rec["password_hash"] = new_hash
+        rec["h_kind"] = "hash"
+
+    _audit("setup_password_ok", email, ip)
+    token, ttl_sec = _issue_session_token(rec, email, remember)
+    body: dict[str, Any] = {"success": True, "user": _public_user(rec, email)}
+    if want_token:
+        body["token"] = token
+    resp = make_response(jsonify(body), 200)
+    _attach_session_cookie(resp, token, ttl_sec)
+    return resp
+
+
+@auth_bp.route("/login", methods=["POST", "OPTIONS"])
+def login():
+    if request.method == "OPTIONS":
+        return make_response("", 204)
+    if not _check_origin_csrf():
+        return jsonify({"success": False, "error": "Origin không hợp lệ"}), 403
+
+    ip = _get_client_ip()
+    try:
+        _get_secret_key()
+    except RuntimeError:
+        return jsonify({"success": False, "error": "Hệ thống xác thực chưa sẵn sàng"}), 503
+
+    data = request.get_json(silent=True) or {}
+    email = normalize_email(data.get("email"))
+    password = data.get("password")
+    remember = bool(data.get("remember", False))
+    want_token = bool(data.get("want_token", False))
+
+    if not isinstance(password, str) or not password:
+        return jsonify({"success": False, "error": "Vui lòng nhập mật khẩu"}), 400
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        return jsonify({"success": False, "error": "Mật khẩu không được vượt quá 72 byte"}), 400
+
+    if _is_login_locked(ip, email):
+        _audit("login_locked", email, ip)
+        return jsonify({"success": False, "error": "Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau 5 phút"}), 429
+
+    pw_bytes = password.encode("utf-8")
+
+    if not is_valid_company_email(email):
+        bcrypt.checkpw(pw_bytes, _DUMMY_BCRYPT_HASH)
+        _record_login_failure(ip, email)
+        time.sleep(AUTH_DELAY_SEC)
+        _audit("login_invalid_domain", email, ip)
+        return jsonify({"success": False, "error": "Email hoặc mật khẩu không đúng"}), 401
+
+    try:
+        directory = get_directory()
+    except Exception as exc:
+        _audit("sheet_error", email, ip, type(exc).__name__)
+        return jsonify({"success": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
+
+    rec = directory.get(email)
+    if not rec or rec["h_kind"] == "empty":
+        bcrypt.checkpw(pw_bytes, _DUMMY_BCRYPT_HASH)
+        _record_login_failure(ip, email)
+        time.sleep(AUTH_DELAY_SEC)
+        _audit("login_failed_unknown_or_empty", email, ip)
+        return jsonify({"success": False, "error": "Email hoặc mật khẩu không đúng"}), 401
+
+    if rec["h_kind"] == "legacy" and not _allow_legacy_login():
+        bcrypt.checkpw(pw_bytes, _DUMMY_BCRYPT_HASH)
+        _record_login_failure(ip, email)
+        time.sleep(AUTH_DELAY_SEC)
+        _audit("login_legacy_disabled", email, ip)
+        return jsonify({"success": False, "error": "Email hoặc mật khẩu không đúng"}), 401
+
+    verified = False
+    if rec["h_kind"] == "hash":
+        stored_hash = (rec.get("password_hash") or "").encode("utf-8")
+        try:
+            verified = bcrypt.checkpw(pw_bytes, stored_hash)
+        except ValueError:
+            verified = False
+    elif rec["h_kind"] == "legacy":
+        lk = _get_email_lock(email)
+        with lk:
+            try:
+                live_val = _active_sheet_adapter().read_h_cell(rec["row_index"])
+            except Exception as exc:
+                _audit("sheet_error", email, ip, type(exc).__name__)
+                return jsonify({"success": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
+
+            live_kind = _classify_h_cell(live_val)
+            if live_kind == "hash":
+                verified = bcrypt.checkpw(pw_bytes, live_val.strip().encode("utf-8"))
+                if verified:
+                    _update_cache_after_hash_write(email, live_val.strip())
+                    rec["password_hash"] = live_val.strip()
+                    rec["h_kind"] = "hash"
+            elif live_kind == "legacy":
+                verified = hmac.compare_digest(live_val.encode("utf-8"), pw_bytes)
+                if verified:
+                    new_hash = bcrypt.hashpw(
+                        pw_bytes, bcrypt.gensalt(rounds=_get_bcrypt_rounds())
+                    ).decode("utf-8")
+                    # Đọc lại ngay trước khi ghi (chống race)
+                    try:
+                        recheck_val = _active_sheet_adapter().read_h_cell(rec["row_index"])
+                        if hmac.compare_digest(recheck_val.encode("utf-8"), live_val.encode("utf-8")):
+                            _active_sheet_adapter().write_h_cell(rec["row_index"], new_hash)
+                            _update_cache_after_hash_write(email, new_hash)
+                            rec["password_hash"] = new_hash
+                            rec["h_kind"] = "hash"
+                            _audit("legacy_migrated", email, ip)
+                    except Exception as exc:
+                        _audit("sheet_error", email, ip, type(exc).__name__)
+                        return jsonify({"success": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
+                del live_val
+
+    if not verified:
+        _record_login_failure(ip, email)
+        time.sleep(AUTH_DELAY_SEC)
+        _audit("login_failed", email, ip)
+        return jsonify({"success": False, "error": "Email hoặc mật khẩu không đúng"}), 401
+
+    _clear_login_failures(ip, email)
+    _audit("login_ok", email, ip)
+    token, ttl_sec = _issue_session_token(rec, email, remember)
+    body: dict[str, Any] = {"success": True, "user": _public_user(rec, email)}
+    if want_token:
+        body["token"] = token
+    resp = make_response(jsonify(body), 200)
+    _attach_session_cookie(resp, token, ttl_sec)
+    return resp
+
+
+@auth_bp.route("/change_password", methods=["POST", "OPTIONS"])
+def change_password():
+    if request.method == "OPTIONS":
+        return make_response("", 204)
+    if not _check_origin_csrf():
+        return jsonify({"success": False, "error": "Origin không hợp lệ"}), 403
+
+    ip = _get_client_ip()
+    user, email = _verify_current_session()
+    if not user or not email:
+        return jsonify({"success": False, "error": "Chưa đăng nhập"}), 401
+
+    data = request.get_json(silent=True) or {}
+    current_pw = data.get("current_password")
+    new_pw = data.get("new_password")
+
+    if not isinstance(current_pw, str) or not current_pw:
+        return jsonify({"success": False, "error": "Vui lòng nhập mật khẩu hiện tại"}), 400
+    if len(current_pw.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        return jsonify({"success": False, "error": "Mật khẩu hiện tại không đúng"}), 401
+
+    ok_new, new_err = validate_password_rules(new_pw)
+    if not ok_new:
+        return jsonify({"success": False, "error": new_err}), 400
+
+    try:
+        directory = get_directory()
+    except Exception as exc:
+        _audit("sheet_error", email, ip, type(exc).__name__)
+        return jsonify({"success": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
+
+    rec = directory.get(email)
+    if not rec:
+        return jsonify({"success": False, "error": "Chưa đăng nhập"}), 401
+
+    lk = _get_email_lock(email)
+    with lk:
+        try:
+            live_val = _active_sheet_adapter().read_h_cell(rec["row_index"])
+        except Exception as exc:
+            _audit("sheet_error", email, ip, type(exc).__name__)
+            return jsonify({"success": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
+
+        live_kind = _classify_h_cell(live_val)
+        cur_bytes = current_pw.encode("utf-8")
+        if live_kind == "hash":
+            ok_cur = bcrypt.checkpw(cur_bytes, live_val.strip().encode("utf-8"))
+        elif live_kind == "legacy":
+            ok_cur = hmac.compare_digest(live_val.encode("utf-8"), cur_bytes)
+        else:
+            ok_cur = False
+
+        if not ok_cur:
+            _audit("change_password_failed", email, ip)
+            return jsonify({"success": False, "error": "Mật khẩu hiện tại không đúng"}), 401
+
+        new_hash = bcrypt.hashpw(
+            new_pw.encode("utf-8"), bcrypt.gensalt(rounds=_get_bcrypt_rounds())
+        ).decode("utf-8")
+
+        recheck_val = _active_sheet_adapter().read_h_cell(rec["row_index"])
+        if not hmac.compare_digest(recheck_val.encode("utf-8"), live_val.encode("utf-8")):
+            return jsonify({"success": False, "error": "Dữ liệu tài khoản vừa thay đổi, vui lòng thử lại"}), 409
+
+        _active_sheet_adapter().write_h_cell(rec["row_index"], new_hash)
+        _update_cache_after_hash_write(email, new_hash)
+        rec["password_hash"] = new_hash
+        rec["h_kind"] = "hash"
+        del live_val
+
+    _audit("change_password_ok", email, ip)
+    token, ttl_sec = _issue_session_token(rec, email, False)
+    resp = make_response(jsonify({"success": True, "message": "Đổi mật khẩu thành công"}), 200)
+    _attach_session_cookie(resp, token, ttl_sec)
+    return resp
+
+
+@auth_bp.route("/logout", methods=["POST", "OPTIONS"])
+def logout():
+    if request.method == "OPTIONS":
+        return make_response("", 204)
+    if not _check_origin_csrf():
+        return jsonify({"success": False, "error": "Origin không hợp lệ"}), 403
+
+    ip = _get_client_ip()
+    _, email = _verify_current_session()
+    if email:
+        _audit("logout", email, ip)
+
+    resp = make_response(jsonify({"success": True}), 200)
+    resp.delete_cookie(COOKIE_NAME, path="/", samesite="Lax")
+    return resp
+
+
+@auth_bp.route("/me", methods=["GET", "OPTIONS"])
+def me():
+    if request.method == "OPTIONS":
+        return make_response("", 204)
+    user, _ = _verify_current_session()
+    if not user:
+        return jsonify({"authenticated": False, "user": None}), 401
+    return jsonify({"authenticated": True, "user": user}), 200

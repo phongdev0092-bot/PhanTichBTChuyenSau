@@ -237,273 +237,122 @@
       </div>
 
 
-    <!-- TAB 1: PHAN TICH -->
+    <!-- TAB 1: PHAN TICH HOP DONG (NHAP 1 HD CHAY DAY DU + LUU LOG TABLE) -->
     <div id="analysis-tab" class="tab-panel active">
 
-      <!-- CARD: BO LOC -->
-      <div class="card filter-card">
-        <div class="card-header">
-          <i class="fa-solid fa-filter"></i>
-          <h2>Lọc &amp; Phân Tích Hợp Đồng</h2>
-          <span class="chip">Tùy chỉnh khoảng thời gian</span>
+      <!-- CARD 1: NHAP SO HOP DONG CHAY PHAN TICH DAY DU -->
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <i class="fa-solid fa-microchip" style="color:var(--primary);"></i>
+            <h2 style="margin:0;">Phân Tích Nhanh 1 Hợp Đồng</h2>
+            <span class="chip" style="background:#ede9fe;color:#6d28d9;font-weight:700;">Chế độ Đầy đủ (Full)</span>
+          </div>
+          <span style="font-size:0.78rem;color:#64748b;">Không cần có sẵn trong Data — tự điền SHD vào <code>https://management.mypt.vn/</code></span>
         </div>
 
         <div class="card-body">
-
-          <!-- DATE PICKER SECTION -->
-          <div class="date-filter-section">
-            <div class="date-filter-title">
-              <i class="fa-regular fa-calendar-days"></i>
-              <span id="dateLabelText">Lọc theo <strong>TG Hoàn Tất</strong> (Bảo Trì):</span>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <div style="flex:1;min-width:240px;position:relative;">
+              <i class="fa-solid fa-file-contract" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:#64748b;"></i>
+              <input type="search" id="singleHdInput" name="single_hd_input_field" autocomplete="off" data-lpignore="true" readonly onfocus="this.removeAttribute('readonly')" class="date-input" placeholder="Nhập Số Hợp Đồng (VD: SGH992751, SGAAC5785...)"
+                     onkeydown="if(event.key==='Enter') runSingleAnalyze()"
+                     style="width:100%;height:42px;padding-left:36px;font-size:0.95rem;font-weight:700;text-transform:uppercase;background:#fff;"/>
             </div>
-            <div class="date-inputs-wrap">
-              <div class="date-input-group">
-                <span class="date-label">Từ ngày:</span>
-                <input type="date" id="startDate" class="date-input" onchange="onDateInputChange()"/>
-              </div>
-              <div class="date-input-group">
-                <span class="date-label">Đến ngày:</span>
-                <input type="date" id="endDate" class="date-input" onchange="onDateInputChange()"/>
-              </div>
-            </div>
-            <div class="date-presets">
-              <button class="preset-btn" onclick="setPresetDate('today')">Hôm nay</button>
-              <button class="preset-btn active" id="btnPreset3d" onclick="setPresetDate('3days')">3 ngày gần nhất</button>
-              <button class="preset-btn" onclick="setPresetDate('7days')">7 ngày</button>
-              <button class="preset-btn" onclick="setPresetDate('30days')">30 ngày</button>
-              <button class="preset-btn" onclick="setPresetDate('clear')">Xóa lọc</button>
-            </div>
-          </div>
-
-          <!-- NGUỒN DỮ LIỆU SELECTOR -->
-          <div style="margin-top:14px;margin-bottom:14px;background:linear-gradient(135deg,#eff6ff 0%,#f0fdf4 100%);padding:14px 16px;border-radius:10px;border:2px solid #bfdbfe;">
-            <div style="font-size:0.88rem;font-weight:800;color:var(--text-primary);display:flex;align-items:center;gap:8px;margin-bottom:10px;">
-              <i class="fa-solid fa-layer-group" style="color:var(--primary);"></i>
-              Chọn Nguồn Dữ Liệu Phân Tích:
-            </div>
-            <div style="display:flex;gap:12px;flex-wrap:wrap;">
-              <label id="srcBaoTriLabel" style="flex:1;min-width:180px;display:flex;align-items:center;gap:10px;padding:10px 16px;border-radius:8px;border:2px solid #3b82f6;background:#eff6ff;cursor:pointer;transition:all 0.2s;">
-                <input type="radio" name="dataSource" id="srcBaoTri" value="bao_tri" checked onchange="onDataSourceChange()" style="accent-color:#3b82f6;width:18px;height:18px;">
-                <div>
-                  <div style="font-weight:700;font-size:0.9rem;color:#1e40af;">
-                    <i class="fa-solid fa-wrench"></i> Bảo Trì
-                  </div>
-                  <div style="font-size:0.75rem;color:#60a5fa;">Hợp đồng bảo trì thông thường</div>
-                </div>
-              </label>
-              <label id="srcTonBaoTriLabel" style="flex:1;min-width:180px;display:flex;align-items:center;gap:10px;padding:10px 16px;border-radius:8px;border:2px solid #e2e8f0;background:#fff;cursor:pointer;transition:all 0.2s;">
-                <input type="radio" name="dataSource" id="srcTonBaoTri" value="ton_bao_tri" onchange="onDataSourceChange()" style="accent-color:#f97316;width:18px;height:18px;">
-                <div>
-                  <div style="font-weight:700;font-size:0.9rem;color:#9a3412;">
-                    <i class="fa-solid fa-clock-rotate-left"></i> Tồn Bảo Trì
-                  </div>
-                  <div style="font-size:0.75rem;color:#fb923c;">Hợp đồng tồn – kèm Auto Note vào Inside</div>
-                </div>
-              </label>
-            </div>
-            <!-- Banner khi chọn Tồn BT -->
-            <div id="tonBaoTriBanner" style="display:none;margin-top:10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:10px 14px;font-size:0.83rem;color:#9a3412;display:none;align-items:center;gap:10px;">
-              <i class="fa-solid fa-robot" style="font-size:1.2rem;color:#f97316;"></i>
-              <span>Chế độ <strong>Tồn Bảo Trì</strong>: Hệ thống tự động bỏ qua HĐ đã phân tích hoặc note auto thành công trong 24H qua. Sau khi phân tích xong sẽ hỗ trợ tự động ghi chú vào FPT Inside.</span>
-            </div>
-          </div>
-
-          <!-- BRANCH FILTER SECTION -->
-          <div class="branch-filter-section" style="margin-top:14px; margin-bottom: 14px; background: linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%); padding: 12px 16px; border-radius: 8px; border: 1.5px solid #a7f3d0;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <label for="filterBranchSelect" style="font-size: 0.88rem; font-weight: 700; color: #065f46; display: flex; align-items: center; gap: 8px;">
-                <i class="fa-solid fa-building" style="color: #059669;"></i> Bộ Lọc Chi Nhánh:
-              </label>
-              <span id="tab1BranchBadge" class="chip chip-success" style="font-size:0.75rem; padding: 2px 10px; font-weight: 700;">Đang chọn</span>
-            </div>
-            <select id="filterBranchSelect" class="date-input" style="width: 100%; font-weight: 600; height: 38px; border-radius: 6px; background:#fff; border: 1.5px solid #10b981;" onchange="onFilterBranchChange(this.value)">
-              <option value="">-- Tất cả Chi Nhánh --</option>
-            </select>
-          </div>
-
-          <!-- CAPTAIN FILTER SECTION -->
-          <div class="captain-filter-section" style="margin-top:14px; margin-bottom: 14px; background: #f8fafc; padding: 12px 16px; border-radius: 8px; border: 1px solid var(--border);">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <label for="captainSelect" style="font-size: 0.88rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px; margin: 0;">
-                <i class="fa-solid fa-user-tie" style="color: var(--primary);"></i> Bộ Lọc Đội Trưởng:
-              </label>
-              <button type="button" class="btn btn-secondary" onclick="openCaptainMappingModal()" style="font-size:0.75rem; padding: 3px 10px; height: 26px; border-radius: 6px; display: inline-flex; align-items:center; gap: 5px; background: #fff; border: 1px solid #cbd5e1; color: var(--primary); font-weight: 700; cursor: pointer; transition: all 0.2s;" title="Cấu hình danh sách Đội Trưởng và gán Nhân Viên">
-                <i class="fa-solid fa-users-gear"></i> MAP Đội Trưởng
-              </button>
-            </div>
-            <select id="captainSelect" class="date-input" style="width: 100%; font-weight: 500; height: 38px; border-radius: 6px; background:#fff;" onchange="onCaptainChange(this.value)">
-              <option value="">-- Tất cả Đội Trưởng (Hoặc chọn tùy chỉnh nhân viên) --</option>
-            </select>
-            <div id="capHintBar" style="margin-top: 6px; font-size: 0.76rem; color: #64748b; display: flex; align-items: center; justify-content: space-between;">
-              <span id="capCountText">Chưa có MAP Đội Trưởng</span>
-              <a href="javascript:void(0)" onclick="openCaptainMappingModal()" style="color: var(--primary); text-decoration: underline; font-weight: 600;">Cấu hình / Nạp Excel ngay</a>
-            </div>
-          </div>
-
-
-
-          <div class="search-wrap">
-            <i class="fa-solid fa-magnifying-glass"></i>
-            <input id="searchInput" type="text" placeholder="Tìm nhân viên..."
-                   oninput="filterEmployees()" autocomplete="off"/>
-            <span id="selectedCount" class="selected-count">0 đã chọn</span>
-          </div>
-
-          <div id="employeeList" class="employee-list">
-            <div class="loading-state">
-              <i class="fa-solid fa-spinner fa-spin"></i> Đang tải danh sách...
-            </div>
-          </div>
-
-          <div class="quick-actions">
-            <button class="btn btn-ghost btn-sm" onclick="selectAll()">
-              <i class="fa-solid fa-check-double"></i> Chọn tất cả
+            <button type="button" id="btnSingleAnalyze" class="btn btn-accent" onclick="runSingleAnalyze()" style="height:42px;padding:0 20px;font-size:0.9rem;font-weight:700;">
+              <i class="fa-solid fa-play"></i> Chạy Phân Tích Đầy Đủ
             </button>
-            <button class="btn btn-ghost btn-sm" onclick="clearAll()">
-              <i class="fa-solid fa-xmark"></i> Bỏ chọn
-            </button>
-            <button id="btnFilter" class="btn btn-accent" onclick="doFilter()" disabled>
-              <i class="fa-solid fa-play"></i> Chạy Phân Tích
-            </button>
+          </div>
+
+          <div id="singleProgressBox" style="display:none;margin-top:12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:10px 14px;">
+            <div style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:0.86rem;color:#1e293b;margin-bottom:6px;">
+              <i id="singleProgSpinner" class="fa-solid fa-spinner fa-spin" style="color:#2563eb;"></i>
+              <span id="singleProgText">Đang khởi tạo...</span>
+            </div>
+            <div id="singleProgLogs" style="background:#0f172a;color:#e2e8f0;border-radius:8px;padding:8px 10px;max-height:140px;overflow-y:auto;font-family:monospace;font-size:11.5px;line-height:1.45;"></div>
           </div>
         </div>
       </div>
 
-      <!-- PROGRESS BAR & REALTIME STEP TRACKER -->
-      <div id="progressWrap" class="progress-wrap hidden">
-        <div class="progress-header-row">
-          <div class="progress-header-left">
-            <div id="progressPercent" class="progress-percent-badge">0%</div>
-            <div class="progress-meta">
-              <div class="progress-title-line">
-                <i class="fa-solid fa-spinner fa-spin progress-spinner"></i>
-                <span id="progressText">Đang chẩn đoán...</span>
-              </div>
-              <div class="progress-sub-line">
-                <span id="progressContractBadge" class="progress-contract-pill" style="display:none;">HĐ: ---</span>
-                <span id="progressCount" class="progress-count-text">0 / 0 Hợp đồng</span>
-              </div>
+      <!-- CARD 2: BANG NHAT KY & KET QUA PHAN TICH -->
+      <div class="card">
+        <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <i class="fa-solid fa-table-list" style="color:var(--primary);"></i>
+            <h2 style="margin:0;">Nhật Ký &amp; Kết Quả Phân Tích</h2>
+            <span id="singleLogTotalBadge" class="chip" style="background:#eff6ff;color:#1d4ed8;font-weight:700;">0 kết quả</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="loadSingleLogs()"><i class="fa-solid fa-rotate"></i> Tải lại</button>
+          </div>
+        </div>
+
+        <div class="card-body">
+          <!-- BO LOC THOI GIAN CHAY & TIM KIEM THEO HD -->
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button type="button" class="preset-btn single-preset-btn" data-spreset="today" onclick="setSinglePreset('today')">Hôm nay</button>
+              <button type="button" class="preset-btn single-preset-btn" data-spreset="7days" onclick="setSinglePreset('7days')">7 ngày</button>
+              <button type="button" class="preset-btn single-preset-btn" data-spreset="30days" onclick="setSinglePreset('30days')">30 ngày</button>
+              <button type="button" class="preset-btn single-preset-btn active" data-spreset="all" onclick="setSinglePreset('all')">Tất cả</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span style="font-size:0.78rem;font-weight:700;color:#475569;">Từ:</span>
+              <input type="date" id="singleDateFrom" class="date-input" onchange="loadSingleLogs()" style="height:32px;font-size:0.8rem;"/>
+              <span style="font-size:0.78rem;font-weight:700;color:#475569;">Đến:</span>
+              <input type="date" id="singleDateTo" class="date-input" onchange="loadSingleLogs()" style="height:32px;font-size:0.8rem;"/>
+            </div>
+            <div style="flex:1;min-width:190px;display:flex;gap:6px;">
+              <input type="search" id="singleSearchHd" name="single_hd_search_filter" autocomplete="off" data-lpignore="true" readonly onfocus="this.removeAttribute('readonly')" class="date-input" placeholder="Tìm theo Số HĐ..."
+                     oninput="loadSingleLogs()" style="flex:1;height:32px;font-size:0.82rem;text-transform:uppercase;background:#fff;"/>
             </div>
           </div>
-          <button id="btnCancelJob" class="btn btn-sm btn-cancel-job" onclick="doCancelJob()">
-            <i class="fa-solid fa-hand"></i> Dừng Tiến Trình
+
+          <div class="table-scroll">
+            <table id="singleResultTable">
+              <thead>
+                <tr class="header-col-row">
+                  <th>#</th>
+                  <th>Thời gian chạy</th>
+                  <th>Số HĐ</th>
+                  <th>Trạng thái</th>
+                  <th>Xử lý tự động</th>
+                  <th>Cần xử lý</th>
+                  <th>Cảnh báo</th>
+                  <th>Công suất thu</th>
+                  <th>Rớt mạng</th>
+                  <th>Mô hình mạng</th>
+                  <th>Chi tiết</th>
+                </tr>
+              </thead>
+              <tbody id="singleLogBody">
+                <tr><td colspan="11" style="text-align:center;color:#94a3b8;padding:24px;">Chưa có dữ liệu phân tích nào.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- MODAL CHI TIẾT PHÂN TÍCH 1 HỢP ĐỒNG -->
+    <div id="singleDetailModal" onclick="if(event.target===this) closeSingleDetailModal()" style="display:none;position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,0.55);backdrop-filter:blur(3px);align-items:center;justify-content:center;padding:16px;">
+      <div style="background:#fff;border-radius:14px;width:100%;max-width:780px;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(15,23,42,0.28);overflow:hidden;">
+        <div style="padding:14px 20px;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;background:#f8fafc;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <i class="fa-solid fa-file-contract" style="color:#2563eb;font-size:1.1rem;"></i>
+            <span id="singleDetailTitle" style="font-size:1rem;font-weight:800;color:#0f172a;">Chi Tiết Hợp Đồng</span>
+            <span id="singleDetailBadge"></span>
+          </div>
+          <button type="button" onclick="closeSingleDetailModal()" style="border:none;background:none;font-size:1.25rem;color:#64748b;cursor:pointer;padding:4px 6px;">
+            <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
-
-        <div id="progressStepBar" class="progress-step-pill">
-          <i class="fa-solid fa-layer-group fa-spin"></i>
-          <span id="progressStepText">Đang khởi tạo dữ liệu chẩn đoán...</span>
-        </div>
-
-        <div class="progress-track">
-          <div id="progressBar" class="progress-bar" style="width:0%"></div>
+        <div id="singleDetailBody" style="padding:18px 20px;overflow-y:auto;font-size:13px;line-height:1.5;color:#1e293b;"></div>
+        <div style="padding:12px 20px;border-top:1px solid #e2e8f0;background:#f8fafc;display:flex;justify-content:flex-end;">
+          <button type="button" class="btn btn-primary" onclick="closeSingleDetailModal()">Đóng</button>
         </div>
       </div>
-
-      <!-- KET QUA CHAN DOAN - 3 STATS -->
-      <div id="statsRow" class="stats-section hidden">
-        <div class="stats-section-header">
-          <i class="fa-solid fa-stethoscope"></i>
-          <h3>Kết Quả Chẩn Đoán</h3>
-          <div class="total-badge">
-            <i class="fa-solid fa-file-contract"></i>
-            <span>Tổng: <strong id="statTotal">0</strong> hợp đồng</span>
-          </div>
-        </div>
-        <div class="stats-grid">
-
-          <!-- Xu ly tu dong -->
-          <div class="stat-card stat-auto" id="filterAuto" onclick="filterTable('auto')">
-            <div class="stat-card-glow glow-blue"></div>
-            <div class="stat-icon blue"><i class="fa-solid fa-robot"></i></div>
-            <div class="stat-content">
-              <div id="statAuto" class="stat-num">0</div>
-              <div class="stat-label">Xử lý tự động</div>
-              <div class="stat-desc">Lỗi được hệ thống tự xử lý</div>
-            </div>
-            <i class="fa-solid fa-chevron-right stat-arrow"></i>
-          </div>
-
-          <!-- Can xu ly -->
-          <div class="stat-card stat-need" id="filterNeed" onclick="filterTable('need')">
-            <div class="stat-card-glow glow-red"></div>
-            <div class="stat-icon red"><i class="fa-solid fa-wrench"></i></div>
-            <div class="stat-content">
-              <div id="statError" class="stat-num">0</div>
-              <div class="stat-label">Cần xử lý</div>
-              <div class="stat-desc">Cần nhân viên can thiệp</div>
-            </div>
-            <i class="fa-solid fa-chevron-right stat-arrow"></i>
-          </div>
-
-          <!-- Canh bao -->
-          <div class="stat-card stat-warn" id="filterWarn" onclick="filterTable('warn')">
-            <div class="stat-card-glow glow-yellow"></div>
-            <div class="stat-icon yellow"><i class="fa-solid fa-triangle-exclamation"></i></div>
-            <div class="stat-content">
-              <div id="statWarn" class="stat-num">0</div>
-              <div class="stat-label">Cảnh báo</div>
-              <div class="stat-desc">Cần theo dõi thêm</div>
-            </div>
-            <i class="fa-solid fa-chevron-right stat-arrow"></i>
-          </div>
-
-        </div>
-      </div>
-
-      <!-- KET QUA TABLE CHI TIET -->
-      <div id="resultCard" class="card result-card hidden">
-        <div class="card-header">
-          <i class="fa-solid fa-table-list"></i>
-          <h2>Chi Tiết Phân Tích</h2>
-          <div class="card-header-actions">
-            <span id="activeFilter" class="filter-chip hidden"></span>
-            <button class="btn btn-ghost btn-sm" onclick="clearFilter()">
-              <i class="fa-solid fa-filter-circle-xmark"></i> Tất cả
-            </button>
-            <button class="btn btn-ghost btn-sm" onclick="exportCSV()">
-              <i class="fa-solid fa-file-csv"></i> Xuất CSV
-            </button>
-          </div>
-        </div>
-
-        <div class="table-scroll">
-          <table id="resultTable">
-            <thead>
-              <tr class="header-group-row">
-                <th colspan="4" class="group-th group-base">THÔNG TIN CƠ BẢN</th>
-                <th colspan="3" class="group-th group-diag"><i class="fa-solid fa-stethoscope"></i> KẾT QUẢ CHẨN ĐOÁN</th>
-                <th colspan="2" class="group-th group-sys"><i class="fa-solid fa-server"></i> THÔNG SỐ HỆ THỐNG</th>
-                <th colspan="4" class="group-th group-modem"><i class="fa-solid fa-wifi"></i> THÔNG SỐ MODEM & MÔ HÌNH MẠNG</th>
-                <th colspan="3" class="group-th group-check"><i class="fa-solid fa-magnifying-glass-chart"></i> ĐỐI CHIẾU CHUYÊN SÂU</th>
-              </tr>
-              <tr class="header-col-row">
-                <th class="col-num">#</th>
-                <th class="col-hd" onclick="sortResultTable('so_hd')" style="cursor:pointer;" title="Bấm để sắp xếp theo Số HĐ">Số HĐ <i class="fa-solid fa-sort" id="sort-icon-so_hd" style="font-size:0.72rem;opacity:0.4;"></i></th>
-                <th class="col-nv" onclick="sortResultTable('nhan_vien')" style="cursor:pointer;" title="Bấm để sắp xếp theo Nhân Viên">Nhân Viên <i class="fa-solid fa-sort" id="sort-icon-nhan_vien" style="font-size:0.72rem;opacity:0.4;"></i></th>
-                <th class="col-date" id="thResultDateCol" onclick="sortResultTable('tg_hoan_tat')" style="cursor:pointer;" title="Bấm để sắp xếp theo Thời Gian">TG Hoàn Tất <i class="fa-solid fa-sort" id="sort-icon-tg_hoan_tat" style="font-size:0.72rem;opacity:0.4;"></i></th>
-                <th class="col-auto" onclick="sortResultTable('xu_ly_loi_tu_dong')" style="cursor:pointer;"><i class="fa-solid fa-robot th-icon icon-blue"></i> Xử lý tự động <i class="fa-solid fa-sort" id="sort-icon-xu_ly_loi_tu_dong" style="font-size:0.72rem;opacity:0.4;"></i></th>
-                <th class="col-need" onclick="sortResultTable('can_xu_ly')" style="cursor:pointer;"><i class="fa-solid fa-wrench th-icon icon-red"></i> Cần xử lý <i class="fa-solid fa-sort" id="sort-icon-can_xu_ly" style="font-size:0.72rem;opacity:0.4;"></i></th>
-                <th class="col-warn" onclick="sortResultTable('canh_bao')" style="cursor:pointer;"><i class="fa-solid fa-triangle-exclamation th-icon icon-yellow"></i> Cảnh báo <i class="fa-solid fa-sort" id="sort-icon-canh_bao" style="font-size:0.72rem;opacity:0.4;"></i></th>
-                <th class="col-pwr"><i class="fa-solid fa-signal th-icon icon-teal"></i> Công suất thu</th>
-                <th class="col-drop"><i class="fa-solid fa-plug-circle-xmark th-icon icon-teal"></i> Số lần rớt KN</th>
-                <th class="col-modem-type"><i class="fa-solid fa-microchip th-icon icon-purple"></i> Loại modem</th>
-                <th class="col-mo-hinh" onclick="sortResultTable('mo_hinh_mang')" style="cursor:pointer;" title="Bấm để sắp xếp theo Mô hình mạng"><i class="fa-solid fa-network-wired th-icon icon-teal"></i> Mô hình mạng <i class="fa-solid fa-sort" id="sort-icon-mo_hinh_mang" style="font-size:0.72rem;opacity:0.4;"></i></th>
-                <th class="col-modem-fw"><i class="fa-solid fa-code-branch th-icon icon-purple"></i> Phiên bản PM</th>
-                <th class="col-modem-dns"><i class="fa-solid fa-globe th-icon icon-purple"></i> DNS WAN</th>
-                <th class="col-check-rot"><i class="fa-solid fa-plug-circle-exclamation th-icon icon-yellow"></i> Đối chiếu Rớt KN</th>
-                <th class="col-check-tap"><i class="fa-solid fa-network-wired th-icon icon-purple"></i> Đối chiếu Tập điểm</th>
-                <th class="col-check-client"><i class="fa-solid fa-mobile-screen-button th-icon icon-blue"></i> Phân Tích Client</th>
-              </tr>
-            </thead>
-            <tbody id="resultBody"></tbody>
-          </table>
-        </div>
-
-        <!-- MUI TABLE PAGINATION FOR ANALYSIS RESULTS -->
-        <div id="resultPagination" class="mui-pagination-wrap hidden"></div>
-      </div>
-
     </div>
 
     <!-- TAB 2: LICH SU CHAY -->
@@ -2028,28 +1877,39 @@
         </button>
       </div>
       <div style="font-size:0.74rem;color:#64748b;margin-top:6px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">
-        <span>📁 Lưu tập trung tại file <code>accounts.json</code>. Chọn tài khoản và sửa mật khẩu trực tiếp bên dưới.</span>
+        <span>📁 Chọn tài khoản sẵn có hoặc bấm <b>Thêm Tài Khoản Mới</b> để khai báo.</span>
         <button type="button" class="btn btn-ghost" onclick="setActiveAccountCurrent()" style="font-size:0.74rem;color:#2563eb;padding:2px 6px;font-weight:700;text-decoration:underline;">
           ⭐ Đặt tài khoản này làm mặc định chạy tự động
         </button>
+      </div>
+      <!-- Tóm tắt vai trò tài khoản đang chọn -->
+      <div id="accountRoleSummary" style="margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:0.77rem;">
+        <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:7px 10px;color:#1e40af;">
+          <div style="font-weight:800;margin-bottom:2px;">🔵 Tài khoản chạy Phân Tích (MyPT)</div>
+          <div id="roleMyptText" style="font-weight:600;word-break:break-all;">—</div>
+        </div>
+        <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:7px 10px;color:#166534;">
+          <div style="font-weight:800;margin-bottom:2px;">🟢 Tài khoản đăng nhập Inside (IAM)</div>
+          <div id="roleInsideText" style="font-weight:600;word-break:break-all;">—</div>
+        </div>
       </div>
     </div>
 
     <!-- KHUNG ĐIỀN THÔNG TIN TÀI KHOẢN -->
     <div id="customConfigSection" style="background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:16px;margin-bottom:18px;">
-      <div style="display:grid;grid-template-columns:1fr 2fr;gap:12px;margin-bottom:14px;background:#f8fafc;padding:10px 12px;border-radius:8px;border:1px dashed #cbd5e1;">
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:14px;background:#f8fafc;padding:10px 12px;border-radius:8px;border:1px dashed #cbd5e1;">
         <div>
-          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Mã / Định danh (ID):</label>
-          <input type="text" id="cfgAccountId" placeholder="Ví dụ: giangvt" class="date-input" style="width:100%;height:34px;font-size:0.83rem;font-weight:800;background:#f1f5f9;color:#0f172a;" readonly/>
+          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Tên hiển thị (tùy chọn):</label>
+          <input type="text" id="cfgAccountName" placeholder="Ví dụ: Võ Trường Giang (tự lấy từ Email nếu bỏ trống)" class="date-input" style="width:100%;height:34px;font-size:0.83rem;"/>
         </div>
         <div>
-          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Tên hiển thị / Mô tả:</label>
-          <input type="text" id="cfgAccountName" placeholder="Ví dụ: Võ Trường Giang" class="date-input" style="width:100%;height:34px;font-size:0.83rem;"/>
+          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Mã định danh (Tự sinh):</label>
+          <input type="text" id="cfgAccountId" placeholder="Tự động tạo" class="date-input" style="width:100%;height:34px;font-size:0.8rem;font-weight:700;background:#f1f5f9;color:#64748b;" readonly/>
         </div>
       </div>
 
-      <div style="font-size:0.88rem;font-weight:800;color:#1e293b;margin-bottom:12px;display:flex;align-items:center;gap:6px;border-bottom:1px solid #f1f5f9;padding-bottom:8px;">
-        <i class="fa-solid fa-envelope" style="color:#0284c7;"></i> 1. Đăng nhập Management MyPT (https://management.mypt.vn/)
+      <div style="font-size:0.88rem;font-weight:800;color:#1e40af;margin-bottom:12px;display:flex;align-items:center;gap:6px;border-bottom:1px solid #f1f5f9;padding-bottom:8px;">
+        <i class="fa-solid fa-envelope" style="color:#2563eb;"></i> 1. Tài Khoản Chạy Phân Tích MyPT &amp; IAM (management.mypt.vn)
       </div>
 
       <!-- LỰA CHỌN PHƯƠNG THỨC OTP -->
@@ -2077,52 +1937,35 @@
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
         <div>
-          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Email FPT / MyPT:</label>
-          <input type="email" id="cfgEmail" placeholder="Ví dụ: phuongnam.giangvt@fpt.net" class="date-input" style="width:100%;height:36px;font-size:0.83rem;"/>
+          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Email FPT / Tài khoản IAM (Chạy phân tích MyPT):</label>
+          <input type="email" id="cfgEmail" oninput="updateAccountRoleSummary()" placeholder="Ví dụ: phuongnam.giangvt@fpt.net" class="date-input" style="width:100%;height:36px;font-size:0.83rem;"/>
         </div>
         <div id="wrapCfgEmailPassword">
-          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Mật khẩu Email (đọc OTP IMAP):</label>
-          <input type="password" id="cfgEmailPassword" placeholder="Mật khẩu mail.fpt.net" class="date-input" style="width:100%;height:36px;font-size:0.83rem;"/>
+          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Mật khẩu Email / IAM (MyPT &amp; đọc OTP):</label>
+          <input type="password" id="cfgEmailPassword" placeholder="Mật khẩu Email / Microsoft IAM" class="date-input" style="width:100%;height:36px;font-size:0.83rem;"/>
         </div>
       </div>
 
-      <div style="font-size:0.88rem;font-weight:800;color:#1e293b;margin-bottom:12px;display:flex;align-items:center;gap:6px;border-bottom:1px solid #f1f5f9;padding-bottom:8px;">
-        <i class="fa-solid fa-id-card" style="color:#16a34a;"></i> 2. Đăng nhập FPT Inside (http://inside.fpt.net)
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
-        <div>
-          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">User Inside:</label>
-          <input type="text" id="cfgInsideAccount" placeholder="Ví dụ: phuongnam.giangvt" class="date-input" style="width:100%;height:36px;font-size:0.83rem;"/>
-        </div>
-        <div>
-          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Mật khẩu Inside:</label>
-          <input type="password" id="cfgInsidePassword" placeholder="Mật khẩu FPT Inside" class="date-input" style="width:100%;height:36px;font-size:0.83rem;"/>
-        </div>
-      </div>
-
-      <!-- CHECKBOX OTP & TOTP SECRET -->
-      <div style="background:#f8fafc;padding:10px 12px;border-radius:8px;border:1px dashed #cbd5e1;margin-bottom:10px;">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.83rem;font-weight:700;color:#1e293b;">
-          <input type="checkbox" id="cfgUseInsideOtp" checked style="accent-color:#2563eb;width:16px;height:16px;"/>
-          <span>Yêu cầu OTP (Check 'Sử dụng OTP' khi đăng nhập Inside)</span>
+      <div style="font-size:0.88rem;font-weight:800;color:#166534;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid #f1f5f9;padding-bottom:8px;flex-wrap:wrap;">
+        <span><i class="fa-solid fa-id-card" style="color:#16a34a;"></i> 2. Tài Khoản Đăng Nhập FPT Inside (IAM / AM)</span>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.78rem;font-weight:700;color:#15803d;cursor:pointer;background:#f0fdf4;padding:3px 9px;border-radius:999px;border:1px solid #bbf7d0;">
+          <input type="checkbox" id="cfgSameAsMypt" checked onchange="toggleInsideSeparateFields()" style="accent-color:#16a34a;width:15px;height:15px;"/>
+          <span>Dùng chung tài khoản MyPT (IAM) ở trên</span>
         </label>
-        <div style="font-size:0.74rem;color:#64748b;margin-left:24px;margin-top:2px;">Bỏ tích nếu tài khoản Inside của bạn đăng nhập trực tiếp không cần Google Authenticator OTP.</div>
+      </div>
+      <div id="insideSeparateFields" style="display:none;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+        <div>
+          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">User / Email Inside riêng:</label>
+          <input type="text" id="cfgInsideAccount" oninput="updateAccountRoleSummary()" placeholder="Ví dụ: phuongnam.giangvt@fpt.net" class="date-input" style="width:100%;height:36px;font-size:0.83rem;"/>
+        </div>
+        <div>
+          <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Mật khẩu Inside riêng:</label>
+          <input type="password" id="cfgInsidePassword" placeholder="Mật khẩu IAM / Inside" class="date-input" style="width:100%;height:36px;font-size:0.83rem;"/>
+        </div>
       </div>
 
-      <div id="totpSection" style="margin-top:10px;">
-        <label style="font-size:0.78rem;font-weight:700;color:#475569;display:block;margin-bottom:4px;">
-          TOTP Secret Key (Chuỗi bí mật từ QR Code Authenticator):
-        </label>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <input type="text" id="cfgTotpSecret" placeholder="Dán chuỗi Secret Base32 hoặc tải ảnh QR lên..." class="date-input" style="flex:1;height:36px;font-size:0.83rem;"/>
-          <button type="button" class="btn btn-secondary" onclick="document.getElementById('qrFileInputModal').click()" style="white-space:nowrap;height:36px;font-size:0.8rem;padding:0 12px;">
-            <i class="fa-solid fa-qrcode"></i> Quét Ảnh QR
-          </button>
-          <input type="file" id="qrFileInputModal" accept="image/*" style="display:none;" onchange="uploadQrImageModal(this)"/>
-        </div>
-        <div style="font-size:0.74rem;color:#0284c7;margin-top:6px;background:#f0f9ff;padding:6px 10px;border-radius:6px;border:1px solid #bae6fd;">
-          💡 <strong>Giải thích:</strong> Mã 6 chữ số OTP nhảy 30s/lần được <em>tính toán tự động</em> từ chuỗi Secret Key cố định này. Khi có Secret Key, hệ thống sẽ <strong>tự sinh mã OTP mới nhất</strong> mỗi khi đăng nhập mà bạn không cần mở app điện thoại ra xem.
-        </div>
+      <div style="font-size:0.75rem;color:#15803d;background:#f0fdf4;padding:8px 10px;border-radius:8px;border:1px solid #bbf7d0;">
+        🔐 FPT Inside hiện <strong>100% đăng nhập qua IAM / Microsoft Azure AD</strong> — không cần hỏi OTP hay cấu hình TOTP riêng.
       </div>
     </div>
 
@@ -2350,6 +2193,9 @@ function switchTab(tabId) {
 }
 
 function setPresetDate(preset) {
+  const startInp = document.getElementById("startDate");
+  const endInp = document.getElementById("endDate");
+  if (!startInp || !endInp) return;
   document.querySelectorAll(".preset-btn").forEach(b => b.classList.remove("active"));
   const today = new Date();
 
@@ -2359,9 +2205,6 @@ function setPresetDate(preset) {
     const dd = String(d.getDate()).padStart(2, '0');
     return `${yyyy}-${mm}-${dd}`;
   }
-
-  const startInp = document.getElementById("startDate");
-  const endInp = document.getElementById("endDate");
 
   if (preset === 'today') {
     startInp.value = formatDate(today);
@@ -2396,6 +2239,8 @@ function onDateInputChange() {
 function createParticles() { }
 
 async function loadEmployees(source, branch) {
+  const empListEl = document.getElementById("employeeList");
+  if (!empListEl) return;
   source = source || currentDataSource || 'bao_tri';
   if (branch === undefined) branch = currentSelectedBranch || '';
   try {
@@ -2404,14 +2249,15 @@ async function loadEmployees(source, branch) {
     const r = await fetch(url);
     const d = await r.json();
     if (d.success) { allEmployees = d.employees; renderEmployees(allEmployees); }
-    else document.getElementById("employeeList").innerHTML = `<div class="error-state"><i class="fa-solid fa-circle-exclamation"></i> ${d.error}</div>`;
+    else empListEl.innerHTML = `<div class="error-state"><i class="fa-solid fa-circle-exclamation"></i> ${d.error}</div>`;
   } catch(e) {
-    document.getElementById("employeeList").innerHTML = `<div class="error-state"><i class="fa-solid fa-wifi"></i> Lỗi kết nối server</div>`;
+    empListEl.innerHTML = `<div class="error-state"><i class="fa-solid fa-wifi"></i> Lỗi kết nối server</div>`;
   }
 }
 
 function renderEmployees(list) {
   const el = document.getElementById("employeeList");
+  if (!el) return;
   if (!list.length) { el.innerHTML = `<div class="empty-state"><i class="fa-solid fa-users-slash"></i> Không có nhân viên nào</div>`; return; }
   el.innerHTML = list.map(name => `
     <label class="emp-item ${selectedEmployees.has(name)?"selected":""}" data-name="${name}">
@@ -2480,11 +2326,36 @@ function renderAccountSelector() {
     const opt = document.createElement("option");
     opt.value = acc.id;
     const isDef = acc.is_default ? " ⭐ [Đang Kích Hoạt]" : "";
-    opt.textContent = `👤 [${acc.id}] ${acc.name || acc.inside_account || acc.email}${isDef}`;
+    const mypt = acc.email || acc.id;
+    const inside = acc.inside_account || mypt;
+    opt.textContent = `👤 ${acc.name || acc.id} — MyPT: ${mypt} | Inside: ${inside}${isDef}`;
     if (acc.id === _activeAccountId) opt.selected = true;
     sel.appendChild(opt);
   });
   fillAccountForm(_activeAccountId);
+}
+
+function toggleInsideSeparateFields() {
+  const same = document.getElementById("cfgSameAsMypt")?.checked !== false;
+  const wrap = document.getElementById("insideSeparateFields");
+  if (wrap) wrap.style.display = same ? "none" : "grid";
+  updateAccountRoleSummary();
+}
+
+function updateAccountRoleSummary() {
+  const email = document.getElementById("cfgEmail")?.value.trim() || "";
+  const same = document.getElementById("cfgSameAsMypt")?.checked !== false;
+  const inside = document.getElementById("cfgInsideAccount")?.value.trim() || "";
+  const myptEl = document.getElementById("roleMyptText");
+  const insideEl = document.getElementById("roleInsideText");
+  if (myptEl) myptEl.textContent = email || "Chưa nhập Email FPT";
+  if (insideEl) {
+    if (same || !inside) {
+      insideEl.textContent = email ? `${email} (dùng chung IAM)` : "Dùng chung Email MyPT ở trên";
+    } else {
+      insideEl.textContent = inside;
+    }
+  }
 }
 
 function onAccountSelected() {
@@ -2500,31 +2371,70 @@ function fillAccountForm(accId) {
   if (inpId) inpId.value = acc.id || "";
   const inpName = document.getElementById("cfgAccountName");
   if (inpName) inpName.value = acc.name || "";
-  document.getElementById("cfgEmail").value = acc.email || "";
-  document.getElementById("cfgEmailPassword").value = acc.email_password || "";
-  document.getElementById("cfgInsideAccount").value = acc.inside_account || "";
-  document.getElementById("cfgInsidePassword").value = acc.inside_password || "";
-  document.getElementById("cfgUseInsideOtp").checked = acc.use_inside_otp !== false;
-  document.getElementById("cfgTotpSecret").value = acc.totp_secret || "";
+  const email = acc.email || "";
+  const emailPass = acc.email_password || "";
+  const insideAcc = acc.inside_account || "";
+  const insidePass = acc.inside_password || "";
+  document.getElementById("cfgEmail").value = email;
+  document.getElementById("cfgEmailPassword").value = emailPass;
+  document.getElementById("cfgInsideAccount").value = insideAcc;
+  document.getElementById("cfgInsidePassword").value = insidePass;
+
+  const emailUser = email.includes("@") ? email.split("@")[0].toLowerCase() : email.toLowerCase();
+  const isSeparate = Boolean(
+    insideAcc && insideAcc.toLowerCase() !== email.toLowerCase() && insideAcc.toLowerCase() !== emailUser
+  ) || Boolean(insidePass && insidePass !== emailPass);
+  const sameCb = document.getElementById("cfgSameAsMypt");
+  if (sameCb) sameCb.checked = !isSeparate;
 
   const btnDel = document.getElementById("btnDeleteAccount");
   if (btnDel) btnDel.disabled = _currentAccounts.length <= 1;
+  toggleInsideSeparateFields();
   toggleOtpMethod();
 }
 
+function _deriveAccountId(email, accName) {
+  let base = "";
+  if (email && email.includes("@")) {
+    const local = email.split("@")[0];
+    base = local.includes(".") ? local.split(".").pop() : local;
+  } else if (email) {
+    base = email;
+  } else if (accName) {
+    base = accName;
+  }
+  base = base.toLowerCase().replace(/[^a-z0-9_]/g, "") || ("acc" + Date.now().toString().slice(-4));
+  let candidate = base;
+  let n = 2;
+  while (_currentAccounts.some(a => a.id === candidate)) {
+    candidate = `${base}_${n++}`;
+  }
+  return candidate;
+}
+
 async function saveCurrentAccountCredentials() {
-  const accId = document.getElementById("cfgAccountId")?.value.trim() || _activeAccountId;
-  const accName = document.getElementById("cfgAccountName")?.value.trim() || accId;
   const email = document.getElementById("cfgEmail")?.value.trim();
   const emailPass = document.getElementById("cfgEmailPassword")?.value.trim();
-  const insideAcc = document.getElementById("cfgInsideAccount")?.value.trim();
-  const insidePass = document.getElementById("cfgInsidePassword")?.value.trim();
-  const useOtp = document.getElementById("cfgUseInsideOtp")?.checked;
-  const totpSecret = document.getElementById("cfgTotpSecret")?.value.trim();
-
+  if (!email) {
+    showToast("Vui lòng nhập Email FPT / Tài khoản IAM!", "error");
+    return false;
+  }
+  let accId = document.getElementById("cfgAccountId")?.value.trim() || "";
+  let accName = document.getElementById("cfgAccountName")?.value.trim() || "";
   if (!accId) {
-    showToast("Vui lòng nhập Định danh (ID) tài khoản!", "error");
-    return;
+    accId = _deriveAccountId(email, accName);
+  }
+  if (!accName) {
+    accName = email.split("@")[0];
+  }
+  const sameAsMypt = document.getElementById("cfgSameAsMypt")?.checked !== false;
+  let insideAcc = sameAsMypt ? "" : (document.getElementById("cfgInsideAccount")?.value.trim() || "");
+  let insidePass = sameAsMypt ? "" : (document.getElementById("cfgInsidePassword")?.value.trim() || "");
+  if (!insideAcc) {
+    insideAcc = email.includes("@") ? email.split("@")[0] : email;
+  }
+  if (!insidePass && emailPass) {
+    insidePass = emailPass;
   }
 
   const payload = {
@@ -2534,8 +2444,8 @@ async function saveCurrentAccountCredentials() {
     email_password: emailPass,
     inside_account: insideAcc,
     inside_password: insidePass,
-    use_inside_otp: useOtp,
-    totp_secret: totpSecret,
+    use_inside_otp: false,
+    totp_secret: "",
     is_default: true
   };
 
@@ -2549,13 +2459,16 @@ async function saveCurrentAccountCredentials() {
     if (d.success) {
       showToast(d.message || "Đã lưu tài khoản thành công!", "success");
       _currentAccounts = d.accounts || [];
-      _activeAccountId = accId;
+      _activeAccountId = d.saved_id || accId;
       renderAccountSelector();
+      return true;
     } else {
       showToast("Lỗi: " + (d.message || d.error), "error");
+      return false;
     }
   } catch(e) {
     showToast("Lỗi kết nối khi lưu tài khoản", "error");
+    return false;
   }
 }
 
@@ -2581,43 +2494,21 @@ async function setActiveAccountCurrent() {
   }
 }
 
-async function addNewAccountPrompt() {
-  const accId = prompt("Nhập Định danh (ID/Mã) cho tài khoản mới (ví dụ: giangvt, phongnh5, namlh):");
-  if (!accId || !accId.trim()) return;
-  const cleanId = accId.trim().toLowerCase();
-
-  const accName = prompt(`Nhập Tên hiển thị cho tài khoản [${cleanId}] (ví dụ: Võ Trường Giang):`, cleanId) || cleanId;
-
-  const newAcc = {
-    id: cleanId,
-    name: accName.trim(),
-    email: "",
-    email_password: "",
-    inside_account: "",
-    inside_password: "",
-    use_inside_otp: true,
-    totp_secret: "",
-    is_default: true
-  };
-
-  try {
-    const r = await fetch("/api/accounts/save", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newAcc)
-    });
-    const d = await r.json();
-    if (d.success) {
-      showToast(`Đã tạo tài khoản [${cleanId}]. Hãy điền mật khẩu bên dưới và bấm Lưu!`, "success");
-      _currentAccounts = d.accounts || [];
-      _activeAccountId = cleanId;
-      renderAccountSelector();
-    } else {
-      showToast("Lỗi tạo tài khoản: " + (d.message || d.error), "error");
-    }
-  } catch(e) {
-    showToast("Lỗi kết nối", "error");
-  }
+function addNewAccountPrompt() {
+  _activeAccountId = "";
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setVal("cfgAccountId", "");
+  setVal("cfgAccountName", "");
+  setVal("cfgEmail", "");
+  setVal("cfgEmailPassword", "");
+  setVal("cfgInsideAccount", "");
+  setVal("cfgInsidePassword", "");
+  const cbSame = document.getElementById("cfgSameAsMypt");
+  if (cbSame) cbSame.checked = true;
+  toggleInsideSeparateFields();
+  toggleOtpMethod();
+  document.getElementById("cfgEmail")?.focus();
+  showToast("Nhập Email FPT & Mật khẩu bên dưới rồi bấm Lưu hoặc Xác Nhận & Đăng Nhập (ID sẽ tự tạo).", "info");
 }
 
 async function deleteCurrentAccount() {
@@ -2721,24 +2612,32 @@ async function doResetLoginDriver() {
 }
 
 async function saveAndDoLogin() {
-  await saveCurrentAccountCredentials();
+  const savedOk = await saveCurrentAccountCredentials();
+  if (!savedOk) return;
 
   const otpMethod = document.querySelector('input[name="otpMethod"]:checked')?.value || "auto";
   const email = document.getElementById("cfgEmail")?.value.trim();
   const emailPass = document.getElementById("cfgEmailPassword")?.value.trim();
-  const insideAcc = document.getElementById("cfgInsideAccount")?.value.trim();
-  const insidePass = document.getElementById("cfgInsidePassword")?.value.trim();
+  const sameAsMypt = document.getElementById("cfgSameAsMypt")?.checked !== false;
+  let insideAcc = sameAsMypt ? "" : (document.getElementById("cfgInsideAccount")?.value.trim() || "");
+  let insidePass = sameAsMypt ? "" : (document.getElementById("cfgInsidePassword")?.value.trim() || "");
+  if (!insideAcc && email) {
+    insideAcc = email.includes("@") ? email.split("@")[0] : email;
+  }
+  if (!insidePass && emailPass) {
+    insidePass = emailPass;
+  }
 
   if (!email) {
-    showToast("Vui lòng điền Email FPT / MyPT!", "error");
+    showToast("Vui lòng điền Email FPT / Tài khoản IAM!", "error");
     return;
   }
   if (otpMethod === "auto" && !emailPass) {
-    showToast("Chế độ Tự động đọc OTP yêu cầu điền Mật khẩu Email!", "error");
+    showToast("Chế độ Tự động đọc OTP yêu cầu điền Mật khẩu Email / IAM!", "error");
     return;
   }
-  if (!insideAcc || !insidePass) {
-    showToast("Vui lòng điền đầy đủ User và Mật Khẩu Inside!", "error");
+  if (!emailPass && !insidePass) {
+    showToast("Vui lòng điền Mật khẩu Email / IAM để đăng nhập!", "error");
     return;
   }
 
@@ -2749,8 +2648,8 @@ async function saveAndDoLogin() {
     email_password: emailPass,
     inside_account: insideAcc,
     inside_password: insidePass,
-    use_inside_otp: document.getElementById("cfgUseInsideOtp")?.checked,
-    totp_secret: document.getElementById("cfgTotpSecret")?.value.trim(),
+    use_inside_otp: false,
+    totp_secret: "",
     force_relogin: true
   };
 
@@ -7325,6 +7224,192 @@ async function pollCoordinatorStatus() {
   } catch (e) {}
 }
 
+// ── Phân Tích Nhanh 1 Hợp Đồng ─────────────────────────────────────────────
+let _singlePollTimer = null;
+let _singleLogsCache = [];
+
+function _fmtDateISO(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function setSinglePreset(preset) {
+  document.querySelectorAll('.single-preset-btn').forEach(b => b.classList.toggle('active', b.dataset.spreset === preset));
+  const df = document.getElementById('singleDateFrom');
+  const dt = document.getElementById('singleDateTo');
+  const today = new Date();
+  if (preset === 'today') {
+    df.value = _fmtDateISO(today);
+    dt.value = _fmtDateISO(today);
+  } else if (preset === '7days') {
+    const d7 = new Date(today); d7.setDate(d7.getDate() - 6);
+    df.value = _fmtDateISO(d7);
+    dt.value = _fmtDateISO(today);
+  } else if (preset === '30days') {
+    const d30 = new Date(today); d30.setDate(d30.getDate() - 29);
+    df.value = _fmtDateISO(d30);
+    dt.value = _fmtDateISO(today);
+  } else {
+    df.value = '';
+    dt.value = '';
+  }
+  loadSingleLogs();
+}
+
+async function runSingleAnalyze() {
+  const inp = document.getElementById('singleHdInput');
+  const soHd = (inp?.value || '').trim().toUpperCase();
+  if (!soHd) {
+    showToast('Vui lòng nhập Số Hợp Đồng!', 'error');
+    inp?.focus();
+    return;
+  }
+  const btn = document.getElementById('btnSingleAnalyze');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/single_analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ so_hd: soHd })
+    });
+    const d = await res.json();
+    if (!d.success) {
+      showToast(d.error || 'Không thể chạy phân tích', 'error');
+      if (btn) btn.disabled = false;
+      return;
+    }
+    const box = document.getElementById('singleProgressBox');
+    if (box) box.style.display = 'block';
+    pollSingleAnalyzeStatus();
+  } catch (e) {
+    showToast('Lỗi kết nối: ' + e.message, 'error');
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function pollSingleAnalyzeStatus() {
+  if (_singlePollTimer) clearTimeout(_singlePollTimer);
+  try {
+    const res = await fetch('/api/single_analyze/status');
+    const st = await res.json();
+    if (!st.success) return;
+    const box = document.getElementById('singleProgressBox');
+    const txt = document.getElementById('singleProgText');
+    const sp = document.getElementById('singleProgSpinner');
+    const logsEl = document.getElementById('singleProgLogs');
+    const btn = document.getElementById('btnSingleAnalyze');
+    if (box && (st.running || (st.logs && st.logs.length))) box.style.display = 'block';
+    if (txt) txt.textContent = st.step_msg || (st.running ? `Đang phân tích HĐ ${st.so_hd}...` : 'Hoàn tất');
+    if (sp) sp.className = st.running ? 'fa-solid fa-spinner fa-spin' : (st.error ? 'fa-solid fa-circle-xmark' : 'fa-solid fa-circle-check');
+    if (logsEl && st.logs) {
+      logsEl.innerHTML = st.logs.map(l => `<div>${String(l).replace(/</g, '&lt;')}</div>`).join('');
+      logsEl.scrollTop = logsEl.scrollHeight;
+    }
+    if (st.running) {
+      if (btn) btn.disabled = true;
+      _singlePollTimer = setTimeout(pollSingleAnalyzeStatus, 1200);
+    } else {
+      if (btn) btn.disabled = false;
+      loadSingleLogs();
+    }
+  } catch (e) {}
+}
+
+async function loadSingleLogs() {
+  try {
+    const df = document.getElementById('singleDateFrom')?.value || '';
+    const dt = document.getElementById('singleDateTo')?.value || '';
+    const q = document.getElementById('singleSearchHd')?.value.trim() || '';
+    const params = new URLSearchParams();
+    if (df) params.set('date_from', df);
+    if (dt) params.set('date_to', dt);
+    if (q) params.set('q', q);
+    const res = await fetch('/api/single_analyze/logs?' + params.toString());
+    const d = await res.json();
+    if (!d.success) return;
+    _singleLogsCache = d.items || [];
+    const badge = document.getElementById('singleLogTotalBadge');
+    if (badge) badge.textContent = `${_singleLogsCache.length} kết quả`;
+    const body = document.getElementById('singleLogBody');
+    if (!body) return;
+    if (!_singleLogsCache.length) {
+      body.innerHTML = `<tr><td colspan="11" style="text-align:center;color:#94a3b8;padding:24px;">Không có dữ liệu phù hợp.</td></tr>`;
+      return;
+    }
+    const esc = s => String(s ?? '—').replace(/</g, '&lt;');
+    body.innerHTML = _singleLogsCache.map((it, idx) => {
+      const isErr = it.status === 'error';
+      const stBadge = isErr
+        ? `<span style="background:#fee2e2;color:#b91c1c;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;">Lỗi</span>`
+        : `<span style="background:#dcfce7;color:#15803d;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;">Hoàn tất</span>`;
+      const rx = it.cong_suat_thu ? `${esc(it.cong_suat_thu)} dBm` : '—';
+      const rot = it.so_lan_rot_ket_noi ?? it.so_lan_rot ?? it.doi_chieu_rot_mang ?? '—';
+      return `<tr>
+        <td>${idx + 1}</td>
+        <td style="white-space:nowrap;font-size:12px;">${esc(it.run_at)}</td>
+        <td style="font-weight:800;color:#1e40af;">${esc(it.so_hd)}</td>
+        <td>${stBadge}</td>
+        <td style="font-size:12px;">${esc(it.xu_ly_loi_tu_dong || '—')}</td>
+        <td style="font-size:12px;color:#b91c1c;">${esc(it.can_xu_ly || it.error || '—')}</td>
+        <td style="font-size:12px;color:#b45309;">${esc(it.canh_bao || '—')}</td>
+        <td style="white-space:nowrap;">${rx}</td>
+        <td style="font-size:12px;">${esc(rot)}</td>
+        <td style="font-size:12px;">${esc(it.mo_hinh_mang || '—')}</td>
+        <td><button type="button" class="btn btn-ghost btn-sm" onclick="showSingleDetail(${idx})"><i class="fa-solid fa-eye"></i></button></td>
+      </tr>`;
+    }).join('');
+  } catch (e) {}
+}
+
+function showSingleDetail(idx) {
+  const it = _singleLogsCache[idx];
+  if (!it) return;
+  const esc = s => String(s ?? '—').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const titleEl = document.getElementById('singleDetailTitle');
+  const badgeEl = document.getElementById('singleDetailBadge');
+  const bodyEl = document.getElementById('singleDetailBody');
+  const modal = document.getElementById('singleDetailModal');
+  if (titleEl) titleEl.textContent = `Chi Tiết HĐ: ${it.so_hd || '—'} (${it.run_at || ''})`;
+  if (badgeEl) {
+    badgeEl.innerHTML = it.status === 'error'
+      ? `<span style="background:#fee2e2;color:#b91c1c;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700;">Lỗi</span>`
+      : `<span style="background:#dcfce7;color:#15803d;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700;">Hoàn tất (Full)</span>`;
+  }
+  const section = (title, color, rows) => `
+    <div style="border:1px solid #e2e8f0;border-left:4px solid ${color};border-radius:10px;padding:12px 14px;margin-bottom:12px;background:#fff;">
+      <div style="font-weight:800;font-size:12.5px;color:${color};margin-bottom:8px;text-transform:uppercase;">${title}</div>
+      <div style="display:grid;grid-template-columns:180px 1fr;gap:6px 12px;">
+        ${rows.map(([k, v]) => `<div style="color:#64748b;font-weight:600;">${k}:</div><div style="color:#0f172a;word-break:break-word;">${esc(v || '—')}</div>`).join('')}
+      </div>
+    </div>`;
+  if (bodyEl) {
+    bodyEl.innerHTML =
+      section('Kết Quả Chẩn Đoán', '#2563eb', [
+        ['Xử lý tự động', it.xu_ly_loi_tu_dong],
+        ['Cần xử lý', it.can_xu_ly],
+        ['Cảnh báo', it.canh_bao],
+        ['Lỗi (nếu có)', it.error],
+      ]) +
+      section('Thông Số Hệ Thống & Modem', '#0d9488', [
+        ['Công suất thu / phát', `${it.cong_suat_thu || '—'} dBm / ${it.cong_suat_phat || '—'} dBm`],
+        ['Số lần rớt kết nối', it.so_lan_rot_ket_noi ?? it.so_lan_rot],
+        ['Loại modem / FW', `${it.loai_modem || '—'} / ${it.phien_ban_pm || '—'}`],
+        ['Mô hình mạng', it.mo_hinh_mang],
+        ['DNS WAN', it.dns_wan],
+      ]) +
+      section('Đối Chiếu Chuyên Sâu', '#7c3aed', [
+        ['Đối chiếu rớt KN', it.doi_chieu_rot_mang],
+        ['Đối chiếu tập điểm', it.doi_chieu_tap_diem],
+        ['Phân tích Client', it.phan_tich_client],
+      ]);
+  }
+  if (modal) modal.style.display = 'flex';
+}
+
+function closeSingleDetailModal() {
+  const modal = document.getElementById('singleDetailModal');
+  if (modal) modal.style.display = 'none';
+}
+
 // Chạy ngay lập tức 1 lần khi script nạp xong và lặp lại khi DOMContentLoaded
 initSidebarUI();
 document.addEventListener('DOMContentLoaded', () => {
@@ -7332,6 +7417,7 @@ document.addEventListener('DOMContentLoaded', () => {
   syncSidebarFooter();
   pollCoordinatorStatus();
   setInterval(pollCoordinatorStatus, 2500);
+  loadSingleLogs();
 });
 
 </script>

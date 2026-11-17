@@ -20,7 +20,8 @@ from modules.task_coordinator import task_coordinator
 
 log = logging.getLogger("quality360_auto")
 
-STATE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "q360_auto_state.json")
+import config as _cfg
+STATE_FILE = os.path.join(_cfg.get_app_dir(), "q360_auto_state.json")
 
 TRIGGER_AUTO_FLOW = "auto_flow"
 TRIGGER_Q360 = "q360_auto"
