@@ -3460,6 +3460,7 @@ def api_overview():
 
 
 if __name__ == "__main__":
+    config.validate_required_env()
     start_scheduler()
     log.info(f"🚀 MYBAE AUTO Dashboard khởi động tại http://localhost:{FLASK_PORT}")
     def open_browser():

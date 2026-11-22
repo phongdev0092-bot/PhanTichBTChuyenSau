@@ -49,7 +49,7 @@ BT_COLUMNS = [
 #  POSTGRESQL CONNECTION CHO BẢNG BẢO TRÌ ("bt" & "bt_[donvi]")
 # ─────────────────────────────────────────────────────────────────────────────
 def _parse_pg_url(db_url: str) -> dict:
-    """Phân tách chuỗi kết nối PostgreSQL an toàn (hỗ trợ mật khẩu chứa ký tự '@' như 'Benngo@@2027')."""
+    """Phân tách chuỗi kết nối PostgreSQL an toàn (hỗ trợ mật khẩu có chứa ký tự '@')."""
     raw = (db_url or "").strip()
     if "://" in raw:
         _, _, rest = raw.partition("://")
@@ -146,7 +146,7 @@ def ensure_bt_unit_table(branch: str) -> tuple[bool, str]:
 #  SUPABASE REST API (Dùng cho bảng ton_bao_tri)
 # ─────────────────────────────────────────────────────────────────────────────
 def get_supabase_key() -> str:
-    return getattr(config, "SUPABASE_KEY", "sb_publishable_Tgnpn53W9b0dxDSYCkNXOw_jug0G3ML")
+    return getattr(config, "SUPABASE_KEY", "")
 
 
 def update_supabase_key(new_key: str) -> tuple[bool, str]:

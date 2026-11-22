@@ -1,8 +1,12 @@
 # ============================================================
-#   CAU HINH MYBAE AUTO DASHBOARD
+#   CAU HINH MYBAE AUTO DASHBOARD / NextSu Ai HCM-DNI
+#   Toàn bộ bí mật đọc từ biến môi trường / file .env đặt cạnh app/exe.
+#   KHÔNG hardcode mật khẩu, token, hay chuỗi kết nối DB trong file này.
 # ============================================================
 import os
 import sys
+
+from dotenv import load_dotenv
 
 
 def get_app_dir() -> str:
@@ -11,75 +15,111 @@ def get_app_dir() -> str:
         return os.path.dirname(os.path.abspath(sys.executable))
     return os.path.dirname(os.path.abspath(__file__))
 
-# === Tai khoan FPT ===
-EMAIL = 'phuongnam.phongnh5@fpt.net'
-EMAIL_PASSWORD = 'Benngo@@20262027'
+
+def _load_dotenv_once() -> None:
+    env_path = os.path.join(get_app_dir(), ".env")
+    if os.path.isfile(env_path):
+        load_dotenv(dotenv_path=env_path, override=False)
+    load_dotenv(override=False)
+
+
+_load_dotenv_once()
+
+
+def _env(key: str, default: str = "") -> str:
+    return (os.getenv(key) or default).strip()
+
+
+# === Tài khoản FPT (đọc từ .env, không có mật khẩu mặc định) ===
+EMAIL = _env("FPT_EMAIL")
+EMAIL_PASSWORD = _env("FPT_EMAIL_PASSWORD")
 
 # === FPT Inside Account ===
-INSIDE_ACCOUNT  = 'phuongnam.phongnh5'
-INSIDE_PASSWORD = 'Benngo@@2026'
-INSIDE_FPT_LOGIN_URL = 'http://inside.fpt.net'
-INSIDE_FPT_URL       = 'http://inside.fpt.net'
+INSIDE_ACCOUNT = _env("INSIDE_ACCOUNT")
+INSIDE_PASSWORD = _env("INSIDE_PASSWORD")
+INSIDE_FPT_LOGIN_URL = _env("INSIDE_FPT_LOGIN_URL", "http://inside.fpt.net")
+INSIDE_FPT_URL = _env("INSIDE_FPT_URL", "http://inside.fpt.net")
 
-# === Google Authenticator TOTP (sẽ cập nhật sau khi scan QR) ===
-# Đặt secret key Base32 nhận được từ QR code vào đây
-TOTP_SECRET = 'J5MBXLD2IZJSJWADQU'  # FPT Inside TOTP - Phuongnam.phongnh5
+# === Google Authenticator TOTP ===
+TOTP_SECRET = _env("TOTP_SECRET")
 
-# === URL he thong ===
-MANAGEMENT_URL = 'https://management.mypt.vn'
+# === URL hệ thống ===
+MANAGEMENT_URL = _env("MANAGEMENT_URL", "https://management.mypt.vn")
 
-# === IMAP Mail FPT (doc OTP tu dong) ===
-IMAP_SERVER = 'mail.fpt.net'
-IMAP_PORT = 993
+# === IMAP Mail FPT (đọc OTP tự động) ===
+IMAP_SERVER = _env("IMAP_SERVER", "mail.fpt.net")
+IMAP_PORT = int(_env("IMAP_PORT", "993") or "993")
 
 # === Google Sheet (Nguồn cũ) ===
-SHEET_ID = '17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY'
-SHEET_GID = '1109348771'
+SHEET_ID = _env("LEGACY_SHEET_ID", "17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY")
+SHEET_GID = _env("LEGACY_SHEET_GID", "1109348771")
 
 # === Supabase Database ===
-SUPABASE_URL = 'https://zqkithrewcorqyckfdrr.supabase.co'
-SUPABASE_KEY = 'sb_publishable_Tgnpn53W9b0dxDSYCkNXOw_jug0G3ML'
+SUPABASE_URL = _env("SUPABASE_URL")
+SUPABASE_KEY = _env("SUPABASE_KEY")
 
 # === PostgreSQL Database cho Data Bảo Trì ===
-# SG01 (Mặc định): Bảng "bt"
-DEFAULT_DB_URL = "postgresql+psycopg2://postgres.pmhyostihrzwzwprdkbs:Benngo@@2027@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres"
-BT_DEFAULT_TABLE = "bt"
-
-# Các đơn vị khác: Tự tạo và gán bảng "bt_[donvi]"
-OTHER_UNIT_DB_URL = "postgresql://postgres:Benngo@@2026@db.cjpdsvgjwdreclfhclrd.supabase.co:5432/postgres"
-OTHER_UNIT_POOLER_URL = "postgresql+psycopg2://postgres.cjpdsvgjwdreclfhclrd:Benngo@@2026@aws-1-ap-northeast-1.pooler.supabase.com:6543/postgres"
+DEFAULT_DB_URL = _env("DEFAULT_DB_URL")
+BT_DEFAULT_TABLE = _env("BT_DEFAULT_TABLE", "bt")
+OTHER_UNIT_DB_URL = _env("OTHER_UNIT_DB_URL")
+OTHER_UNIT_POOLER_URL = _env("OTHER_UNIT_POOLER_URL")
 
 # === Flask ===
-FLASK_PORT = 5000
-SECRET_KEY = 'mybae_auto_2026'
+FLASK_PORT = int(_env("FLASK_PORT", "5000") or "5000")
+SECRET_KEY = _env("FLASK_SECRET_KEY") or _env("AUTH_SECRET_KEY")
 
 # === Cache ===
-SESSION_FILE = 'session.pkl'
+SESSION_FILE = "session.pkl"
 
 # === Google Sheet Bypass (Hậu Kiểm) ===
-BYPASS_SHEET_ID = '1Sw-qSbLzvVdcW4rj7ywEZBEzKI6w5M82EQeYJUpdx7M'
-BYPASS_SHEET_GID = '0'
-BYPASS_WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbwKy9963Q4QWjFjyz3l8A8XAu15He15dMU63J-GKu36VjkDaOE1wTaFxfCVEzF8PY09pw/exec'
+BYPASS_SHEET_ID = _env("BYPASS_SHEET_ID", "1Sw-qSbLzvVdcW4rj7ywEZBEzKI6w5M82EQeYJUpdx7M")
+BYPASS_SHEET_GID = _env("BYPASS_SHEET_GID", "0")
+BYPASS_WEBHOOK_URL = _env("BYPASS_WEBHOOK_URL")
 
 # === MobileAPP (Phân hệ Task — cấu hình backend, không đưa xuống bundle frontend) ===
-MOBILE_APP_GAS_URL = os.getenv(
-    'MOBILE_APP_GAS_URL',
-    'https://script.google.com/macros/s/AKfycbxwC2hCm1KfmPfFlsVQ7dO-x-6eE4lgFVu-JPOeGej12b_5Bxglxa_hVRxY2zcT3ZRk/exec',
-).strip()
-MOBILE_APP_EMPLOYEE_SHEET_ID = os.getenv(
-    'MOBILE_APP_EMPLOYEE_SHEET_ID',
-    '17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY',
-).strip()
-MOBILE_APP_EMPLOYEE_SHEET_GID = os.getenv('MOBILE_APP_EMPLOYEE_SHEET_GID', '32204814').strip()
-MOBILE_APP_SCHEDULE_SHEET_ID = os.getenv(
-    'MOBILE_APP_SCHEDULE_SHEET_ID',
-    '1qd8O1bqbtHmbPUO_HhZv07YS9c27bo1QMWh4yvmQr2U',
-).strip()
-MOBILE_APP_SCHEDULE_SHEET_GID = os.getenv('MOBILE_APP_SCHEDULE_SHEET_GID', '0').strip()
-MOBILE_APP_TAP_DIEM_SHEET_ID = os.getenv(
-    'MOBILE_APP_TAP_DIEM_SHEET_ID',
-    '17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY',
-).strip()
-MOBILE_APP_TAP_DIEM_SHEET_GID = os.getenv('MOBILE_APP_TAP_DIEM_SHEET_GID', '1396352881').strip()
-MOBILE_APP_DRY_RUN = os.getenv('MOBILE_APP_DRY_RUN', 'false').strip().lower() in ('1', 'true', 'yes')
-MOBILE_APP_MAX_IMAGE_CHARS = int(os.getenv('MOBILE_APP_MAX_IMAGE_CHARS', '2800000'))
+MOBILE_APP_GAS_URL = _env("MOBILE_APP_GAS_URL")
+MOBILE_APP_EMPLOYEE_SHEET_ID = _env(
+    "MOBILE_APP_EMPLOYEE_SHEET_ID",
+    "17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY",
+)
+MOBILE_APP_EMPLOYEE_SHEET_GID = _env("MOBILE_APP_EMPLOYEE_SHEET_GID", "32204814")
+MOBILE_APP_SCHEDULE_SHEET_ID = _env(
+    "MOBILE_APP_SCHEDULE_SHEET_ID",
+    "1qd8O1bqbtHmbPUO_HhZv07YS9c27bo1QMWh4yvmQr2U",
+)
+MOBILE_APP_SCHEDULE_SHEET_GID = _env("MOBILE_APP_SCHEDULE_SHEET_GID", "0")
+MOBILE_APP_TAP_DIEM_SHEET_ID = _env(
+    "MOBILE_APP_TAP_DIEM_SHEET_ID",
+    "17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY",
+)
+MOBILE_APP_TAP_DIEM_SHEET_GID = _env("MOBILE_APP_TAP_DIEM_SHEET_GID", "1396352881")
+MOBILE_APP_DRY_RUN = _env("MOBILE_APP_DRY_RUN", "false").lower() in ("1", "true", "yes")
+MOBILE_APP_MAX_IMAGE_CHARS = int(_env("MOBILE_APP_MAX_IMAGE_CHARS", "2800000") or "2800000")
+
+# Các biến môi trường bắt buộc khi khởi động server
+REQUIRED_STARTUP_ENV_VARS: tuple[str, ...] = (
+    "AUTH_SECRET_KEY",
+    "DEFAULT_DB_URL",
+    "SUPABASE_URL",
+    "SUPABASE_KEY",
+)
+
+
+def find_missing_required_env(required: tuple[str, ...] = REQUIRED_STARTUP_ENV_VARS) -> list[str]:
+    """Trả về danh sách TÊN các biến môi trường bắt buộc đang thiếu (không trả giá trị)."""
+    return [name for name in required if not (os.getenv(name) or "").strip()]
+
+
+def validate_required_env(required: tuple[str, ...] = REQUIRED_STARTUP_ENV_VARS) -> None:
+    """Kiểm tra biến môi trường bắt buộc khi khởi động; in rõ TÊN biến thiếu và dừng."""
+    missing = find_missing_required_env(required)
+    if missing:
+        env_path = os.path.join(get_app_dir(), ".env")
+        print("=" * 64, file=sys.stderr)
+        print("[LỖI CẤU HÌNH] Thiếu các biến môi trường bắt buộc:", file=sys.stderr)
+        for var_name in missing:
+            print(f"  - {var_name}", file=sys.stderr)
+        print(f"Vui lòng bổ sung vào file .env tại: {env_path}", file=sys.stderr)
+        print("(Xem danh sách đầy đủ trong file .env.example)", file=sys.stderr)
+        print("=" * 64, file=sys.stderr)
+        sys.exit(1)
