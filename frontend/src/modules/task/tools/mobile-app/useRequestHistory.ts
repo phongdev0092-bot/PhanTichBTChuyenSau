@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
+import { MOBILE_REQUESTS_STORAGE_PREFIX } from '@/lib/mobileHistoryStorage'
 import { mobileAppApi } from './api'
 import type { MobileTaskType, TrackedRequest } from './types'
 
 function storageKeyFor(email: string): string {
-  return `nextsu_mobile_requests_${email.trim().toLowerCase()}`
+  return `${MOBILE_REQUESTS_STORAGE_PREFIX}${email.trim().toLowerCase()}`
 }
 
 function readStoredHistory(email: string): TrackedRequest[] {

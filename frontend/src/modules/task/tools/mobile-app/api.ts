@@ -1,3 +1,4 @@
+import { clearMobileRequestHistories } from '@/lib/mobileHistoryStorage'
 import type {
   BlockScheduleData,
   FullEmployeeProfile,
@@ -24,6 +25,9 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     msg?: string
   }
   if (!res.ok) {
+    if (res.status === 401) {
+      clearMobileRequestHistories()
+    }
     throw new Error(data.msg || data.error || `HTTP ${res.status}`)
   }
   return data

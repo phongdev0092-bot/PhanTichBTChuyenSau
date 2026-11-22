@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { clearMobileRequestHistories } from '@/lib/mobileHistoryStorage'
 import type { AppUser, AuthMeResponse } from '@/types/auth'
 
 export function useAppAuth() {
@@ -16,8 +17,16 @@ export function useAppAuth() {
       if (r.ok) {
         const d: AuthMeResponse = await r.json()
         if (!mountedRef.current) return
-        setUser(d.authenticated && d.user ? d.user : null)
+        if (d.authenticated && d.user) {
+          setUser(d.user)
+        } else {
+          clearMobileRequestHistories()
+          setUser(null)
+        }
       } else {
+        if (r.status === 401) {
+          clearMobileRequestHistories()
+        }
         setUser(null)
       }
     } catch (err) {
@@ -45,6 +54,7 @@ export function useAppAuth() {
         credentials: 'include',
       })
     } finally {
+      clearMobileRequestHistories()
       if (mountedRef.current) {
         setUser(null)
       }
