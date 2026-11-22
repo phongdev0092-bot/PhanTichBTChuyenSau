@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import logging
 from logging.handlers import RotatingFileHandler
+import math
 import os
 import re
 import secrets
@@ -144,15 +145,50 @@ def _get_cors_origins() -> set[str]:
     return {o.strip().rstrip("/") for o in raw.split(",") if o.strip() and o.strip() != "*"}
 
 
+def _trust_proxy_headers() -> bool:
+    return _env("AUTH_TRUST_PROXY_HEADERS", "false").lower() in ("1", "true", "yes")
+
+
+def _get_login_ip_limit() -> int:
+    try:
+        return max(1, int(_env("AUTH_LOGIN_IP_LIMIT", "60") or "60"))
+    except ValueError:
+        return 60
+
+
+def _get_login_ip_window_sec() -> float:
+    try:
+        return max(1.0, float(_env("AUTH_LOGIN_IP_WINDOW_SEC", "60") or "60"))
+    except ValueError:
+        return 60.0
+
+
+def _get_otp_request_ip_limit() -> int:
+    try:
+        return max(1, int(_env("AUTH_OTP_REQUEST_IP_LIMIT", "10") or "10"))
+    except ValueError:
+        return 10
+
+
+def _get_force_refresh_cooldown_sec() -> float:
+    try:
+        return max(0.0, float(_env("AUTH_FORCE_REFRESH_COOLDOWN_SEC", "15") or "15"))
+    except ValueError:
+        return 15.0
+
+
 def _get_client_ip() -> str:
     remote = request.remote_addr or "0.0.0.0"
-    if remote in ("127.0.0.1", "::1"):
+    if _trust_proxy_headers() and remote in ("127.0.0.1", "::1"):
         cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
         if cf_ip:
             return cf_ip
         xff = (request.headers.get("X-Forwarded-For") or "").strip()
         if xff:
-            return xff.split(",")[0].strip()
+            # Lấy phần tử cuối do proxy tin cậy nối thêm, không lấy phần tử đầu do client tự gửi
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                return parts[-1]
     return remote
 
 
@@ -243,6 +279,7 @@ def _pwd_version(password_hash: str) -> str:
 _cache_lock = threading.Lock()
 _directory_cache: dict[str, dict[str, Any]] = {}
 _cache_loaded_at: float = 0.0
+_last_force_refresh_at: float = 0.0
 
 _email_locks_guard = threading.Lock()
 _email_locks: dict[str, threading.Lock] = {}
@@ -253,6 +290,8 @@ _login_locked_until: dict[str, float] = {}
 _email_failures: dict[str, list[float]] = {}       # key: email
 _email_locked_until: dict[str, float] = {}
 _ip_hits: dict[str, list[float]] = {}              # key: f"{bucket}:{ip}"
+_ip_hit_windows: dict[str, float] = {}             # key: f"{bucket}:{ip}" -> window_sec
+_last_rate_prune_at: float = 0.0
 
 _otp_lock = threading.Lock()
 _otp_store: dict[str, dict[str, Any]] = {}         # key: email
@@ -270,17 +309,54 @@ def _get_email_lock(email: str) -> threading.Lock:
         return lk
 
 
-def _check_rate_window(bucket: str, key: str, limit: int, window_sec: float) -> bool:
+def _prune_ip_hits_locked(now: float, force: bool = False) -> None:
+    """Dọn các mốc hết hạn trong _ip_hits để tránh phình bộ nhớ RAM."""
+    global _last_rate_prune_at
+    if not force and (now - _last_rate_prune_at < 60.0) and len(_ip_hits) < 256:
+        return
+    _last_rate_prune_at = now
+    expired_keys: list[str] = []
+    for fk, timestamps in _ip_hits.items():
+        win = _ip_hit_windows.get(fk, IP_CHECK_WINDOW_SEC)
+        kept = [t for t in timestamps if now - t < win]
+        if kept:
+            _ip_hits[fk] = kept
+        else:
+            expired_keys.append(fk)
+    for fk in expired_keys:
+        _ip_hits.pop(fk, None)
+        _ip_hit_windows.pop(fk, None)
+
+
+def _check_rate_window_ex(bucket: str, key: str, limit: int, window_sec: float) -> tuple[bool, int]:
     now = time.monotonic()
     full_key = f"{bucket}:{key}"
     with _rate_lock:
+        _prune_ip_hits_locked(now)
         arr = [t for t in _ip_hits.get(full_key, []) if now - t < window_sec]
         if len(arr) >= limit:
             _ip_hits[full_key] = arr
-            return False
+            _ip_hit_windows[full_key] = window_sec
+            retry_after = max(1, int(math.ceil(window_sec - (now - arr[0]))))
+            return False, retry_after
         arr.append(now)
         _ip_hits[full_key] = arr
-        return True
+        _ip_hit_windows[full_key] = window_sec
+        return True, 0
+
+
+def _check_rate_window(bucket: str, key: str, limit: int, window_sec: float) -> bool:
+    allowed, _ = _check_rate_window_ex(bucket, key, limit, window_sec)
+    return allowed
+
+
+def _rate_limited_response(retry_after: int):
+    resp = make_response(
+        jsonify({"success": False, "error": "Thao tác quá nhiều lần, vui lòng thử lại sau"}),
+        429,
+    )
+    resp.headers["Retry-After"] = str(max(1, int(retry_after)))
+    return resp
 
 
 def _is_login_locked(ip: str, email: str) -> bool:
@@ -519,6 +595,22 @@ def get_directory(force_refresh: bool = False) -> dict[str, dict[str, Any]]:
         _directory_cache = fresh
         _cache_loaded_at = time.monotonic()
     return fresh
+
+
+def _try_force_refresh_directory() -> tuple[dict[str, dict[str, Any]] | None, bool, int]:
+    """
+    Làm mới cache directory có cooldown toàn cục (AUTH_FORCE_REFRESH_COOLDOWN_SEC).
+    Trả về (directory_or_none, cooldown_blocked, retry_after_sec).
+    """
+    global _last_force_refresh_at
+    cooldown = _get_force_refresh_cooldown_sec()
+    now = time.monotonic()
+    with _cache_lock:
+        if cooldown > 0 and _last_force_refresh_at > 0 and (now - _last_force_refresh_at < cooldown):
+            retry_after = max(1, int(math.ceil(cooldown - (now - _last_force_refresh_at))))
+            return None, True, retry_after
+        _last_force_refresh_at = now
+    return get_directory(force_refresh=True), False, 0
 
 
 def _update_cache_after_hash_write(email: str, new_hash: str) -> None:
@@ -784,8 +876,12 @@ def request_otp():
         return jsonify({"success": False, "error": "Origin không hợp lệ"}), 403
 
     ip = _get_client_ip()
-    if not _check_rate_window("request_otp", ip, IP_CHECK_LIMIT, IP_CHECK_WINDOW_SEC):
-        return jsonify({"success": False, "error": "Thao tác quá nhiều lần, vui lòng thử lại sau"}), 429
+    ok_ip, retry_after = _check_rate_window_ex(
+        "request_otp_ip", ip, _get_otp_request_ip_limit(), 3600.0
+    )
+    if not ok_ip:
+        _audit("request_otp_ip_limited", "", ip)
+        return _rate_limited_response(retry_after)
 
     data = request.get_json(silent=True) or {}
     email = normalize_email(data.get("email"))
@@ -829,8 +925,9 @@ def setup_password():
     except RuntimeError:
         return jsonify({"success": False, "error": "Hệ thống xác thực chưa sẵn sàng"}), 503
 
-    if not _check_rate_window("setup_ip", ip, IP_CHECK_LIMIT, IP_CHECK_WINDOW_SEC):
-        return jsonify({"success": False, "error": "Thao tác quá nhiều lần, vui lòng thử lại sau"}), 429
+    ok_setup_ip, setup_retry = _check_rate_window_ex("setup_ip", ip, IP_CHECK_LIMIT, IP_CHECK_WINDOW_SEC)
+    if not ok_setup_ip:
+        return _rate_limited_response(setup_retry)
 
     data = request.get_json(silent=True) or {}
     email = normalize_email(data.get("email"))
@@ -894,6 +991,13 @@ def login():
         return jsonify({"success": False, "error": "Origin không hợp lệ"}), 403
 
     ip = _get_client_ip()
+    ok_login_ip, login_retry_after = _check_rate_window_ex(
+        "login_ip", ip, _get_login_ip_limit(), _get_login_ip_window_sec()
+    )
+    if not ok_login_ip:
+        _audit("login_ip_limited", "", ip)
+        return _rate_limited_response(login_retry_after)
+
     try:
         _get_secret_key()
     except RuntimeError:
@@ -932,8 +1036,23 @@ def login():
     rec = directory.get(email)
     if not rec or rec["h_kind"] == "empty":
         try:
-            directory = get_directory(force_refresh=True)
-            rec = directory.get(email)
+            refreshed_dir, cooldown_blocked, cooldown_retry = _try_force_refresh_directory()
+            if cooldown_blocked:
+                _audit("login_refresh_cooldown", email, ip)
+                resp = make_response(
+                    jsonify(
+                        {
+                            "success": False,
+                            "error": "Hệ thống đang cập nhật dữ liệu, vui lòng thử lại sau ít giây",
+                        }
+                    ),
+                    503,
+                )
+                resp.headers["Retry-After"] = str(cooldown_retry)
+                return resp
+            if refreshed_dir is not None:
+                directory = refreshed_dir
+                rec = directory.get(email)
         except Exception:
             pass
 
