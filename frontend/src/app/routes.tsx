@@ -1,0 +1,95 @@
+import React, { Suspense, lazy } from 'react'
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { Skeleton } from '@/components/ui/skeleton'
+import { AppShellLayout } from './AppShellLayout'
+import type { AppUser } from '@/types/auth'
+
+const TaskModule = lazy(() => import('@/modules/task'))
+const FlowActionModule = lazy(() => import('@/modules/flow-action'))
+const QaQsModule = lazy(() => import('@/modules/qa-qs'))
+const MailModule = lazy(() => import('@/modules/mail'))
+const DashboardModule = lazy(() => import('@/modules/dashboard'))
+
+function ModuleFallback() {
+  return (
+    <div className="space-y-3 p-2" role="status" aria-busy="true">
+      <Skeleton className="h-10 w-64 rounded-lg" />
+      <Skeleton className="h-48 w-full rounded-xl" />
+    </div>
+  )
+}
+
+interface AppRoutesProps {
+  appUser: AppUser
+  onAppLogout: () => void
+  onOpenChangePassword: () => void
+}
+
+export const AppRoutes: React.FC<AppRoutesProps> = ({
+  appUser,
+  onAppLogout,
+  onOpenChangePassword,
+}) => {
+  return (
+    <HashRouter>
+      <Routes>
+        <Route
+          element={
+            <AppShellLayout
+              appUser={appUser}
+              onAppLogout={onAppLogout}
+              onOpenChangePassword={onOpenChangePassword}
+            />
+          }
+        >
+          <Route index element={<Navigate to="/qa-qs/mybae-auto" replace />} />
+          <Route
+            path="task"
+            element={
+              <Suspense fallback={<ModuleFallback />}>
+                <TaskModule />
+              </Suspense>
+            }
+          />
+          <Route
+            path="flow-action"
+            element={
+              <Suspense fallback={<ModuleFallback />}>
+                <FlowActionModule />
+              </Suspense>
+            }
+          />
+          <Route
+            path="qa-qs"
+            element={<Navigate to="/qa-qs/mybae-auto" replace />}
+          />
+          <Route
+            path="qa-qs/:toolId"
+            element={
+              <Suspense fallback={<ModuleFallback />}>
+                <QaQsModule />
+              </Suspense>
+            }
+          />
+          <Route
+            path="mail"
+            element={
+              <Suspense fallback={<ModuleFallback />}>
+                <MailModule />
+              </Suspense>
+            }
+          />
+          <Route
+            path="dashboard"
+            element={
+              <Suspense fallback={<ModuleFallback />}>
+                <DashboardModule />
+              </Suspense>
+            }
+          />
+          <Route path="*" element={<Navigate to="/qa-qs/mybae-auto" replace />} />
+        </Route>
+      </Routes>
+    </HashRouter>
+  )
+}

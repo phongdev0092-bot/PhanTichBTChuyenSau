@@ -982,6 +982,24 @@ export const vi = {
     statusDone: 'Hoàn tất',
     viewDetailTitle: 'Xem chi tiết',
   },
+  platform: {
+    brandName: 'NextSu Ai HCM-DNI',
+    brandSub: 'Nền tảng vận hành nội bộ',
+    workspaceGroup: 'Phân hệ',
+    navTask: 'Task',
+    navFlowAction: 'Flow Action',
+    navQaQs: 'QA/QS',
+    navMail: 'Mail',
+    navDashboard: 'Dashboard',
+    inDevelopment: 'Đang phát triển',
+    loadingModule: 'Đang tải phân hệ...',
+    toggleSidebar: 'Thu gọn / mở rộng thanh điều hướng',
+    qaToolsLabel: 'Công cụ QA/QS',
+    mybaeGroupOverview: 'Tổng quan',
+    mybaeGroupAnalysis: 'Phân tích',
+    mybaeGroupOperations: 'Vận hành',
+    mybaeGroupAudit: 'Hậu kiểm',
+  },
 } as const
 
 export type TranslationDict = typeof vi
