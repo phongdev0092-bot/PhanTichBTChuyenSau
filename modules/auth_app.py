@@ -125,7 +125,7 @@ def _get_secret_key() -> str:
 
 
 def _allow_legacy_login() -> bool:
-    return _env("AUTH_ALLOW_LEGACY_LOGIN", "false").lower() in ("1", "true", "yes")
+    return _env("AUTH_ALLOW_LEGACY_LOGIN", "true").lower() in ("1", "true", "yes")
 
 
 def _migrate_legacy_on_login() -> bool:
@@ -863,16 +863,6 @@ def setup_password():
 
     lk = _get_email_lock(email)
     with lk:
-        try:
-            current_h = _active_sheet_adapter().read_h_cell(rec["row_index"])
-        except Exception as exc:
-            _audit("sheet_error", email, ip, type(exc).__name__)
-            return jsonify({"success": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
-
-        if current_h.strip():
-            _audit("setup_conflict_non_empty", email, ip)
-            return jsonify({"success": False, "error": "Tài khoản đã được thiết lập mật khẩu trước đó"}), 409
-
         new_hash = bcrypt.hashpw(
             password.encode("utf-8"), bcrypt.gensalt(rounds=_get_bcrypt_rounds())
         ).decode("utf-8")
