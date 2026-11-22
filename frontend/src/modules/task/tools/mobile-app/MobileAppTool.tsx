@@ -13,6 +13,8 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { mobileAppApi } from './api'
+import { RequestsView } from './RequestsView'
+import { useRequestHistory } from './useRequestHistory'
 import {
   DEFAULT_MOBILE_APP_SECTION,
   MOBILE_APP_SECTIONS,
@@ -28,6 +30,7 @@ const MobileAppTool: React.FC = () => {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [dryRun, setDryRun] = useState(true)
+  const requestHistory = useRequestHistory(meta?.user.email ?? '')
 
   const rawSection = searchParams.get('section')
   const activeSection: MobileAppSectionId =
@@ -178,6 +181,22 @@ const MobileAppTool: React.FC = () => {
             {t('common.refresh')}
           </Button>
         </div>
+      ) : activeSection === 'requests' && meta ? (
+        <RequestsView
+          userEmail={meta.user.email}
+          dryRun={dryRun}
+          items={requestHistory.items}
+          refreshingId={requestHistory.refreshingId}
+          refreshingAll={requestHistory.refreshingAll}
+          lastError={requestHistory.lastError}
+          onSetError={requestHistory.setLastError}
+          onAddRequest={requestHistory.addRequest}
+          onRefreshOne={requestHistory.refreshOne}
+          onRefreshAll={requestHistory.refreshAllPending}
+          onRemoveOne={requestHistory.removeRequest}
+          onClearAll={requestHistory.clearAll}
+          onLookupById={requestHistory.lookupExistingById}
+        />
       ) : (
         <div className="rounded-xl border border-border bg-card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
@@ -200,6 +219,16 @@ const MobileAppTool: React.FC = () => {
           <p className="text-xs leading-relaxed text-muted-foreground">
             {t('mobileApp.scaffoldReadyDesc')}
           </p>
+          <div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => navigateSection('requests')}
+            >
+              {t('mobileApp.goToRequests')}
+            </Button>
+          </div>
         </div>
       )}
     </div>
