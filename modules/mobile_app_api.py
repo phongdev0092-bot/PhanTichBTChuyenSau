@@ -209,9 +209,9 @@ def _enforce_platform_auth():
         )
 
     if request.method == "POST":
-        if not _check_origin_csrf():
+        if not _check_mobile_post_csrf():
             return (
-                jsonify({"ok": False, "error": "Yêu cầu bị từ chối do Origin không hợp lệ."}),
+                jsonify({"ok": False, "error": "Yêu cầu bị từ chối do thiếu hoặc sai Origin/Referer (CSRF)."}),
                 403,
             )
         if not request.is_json:
@@ -235,6 +235,22 @@ def _after_mobile_app_request(response):
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
+def _check_mobile_post_csrf() -> bool:
+    """
+    Siết CSRF riêng cho mobile_app_api.py (không sửa auth_app.py):
+    - POST xác thực bằng cookie (không có Authorization: Bearer) mà thiếu cả Origin lẫn Referer -> từ chối 403.
+    - Client dùng Authorization: Bearer vẫn được phép không cần Origin/Referer.
+    - Khi có Origin hoặc Referer -> đối chiếu _check_origin_csrf() (same host hoặc AUTH_CORS_ORIGINS).
+    """
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    using_bearer = auth_header.lower().startswith("bearer ")
+    origin = (request.headers.get("Origin") or "").strip()
+    referer = (request.headers.get("Referer") or "").strip()
+    if not using_bearer and not origin and not referer:
+        return False
+    return _check_origin_csrf()
+
+
 def _is_dry_run(body: dict[str, Any] | None = None) -> bool:
     # Nếu config bật MOBILE_APP_DRY_RUN=true, server ÉP dry-run, client không tắt được.
     if config.MOBILE_APP_DRY_RUN:

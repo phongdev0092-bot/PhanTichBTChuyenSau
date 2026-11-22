@@ -1,5 +1,5 @@
 """
-Unit tests bảo mật & phân quyền cho modules/mobile_app_api.py.
+Unit tests bảo mật, CSRF & phân quyền cho modules/mobile_app_api.py.
 Chạy: python -m unittest tests/test_mobile_app_api.py -v
 """
 from __future__ import annotations
@@ -19,6 +19,9 @@ def _build_test_app() -> Flask:
     app.secret_key = "test-secret"
     app.register_blueprint(mobile_app_bp)
     return app
+
+
+SAME_ORIGIN_HEADERS = {"Origin": "http://localhost"}
 
 
 class MobileAppApiSecurityTests(unittest.TestCase):
@@ -49,7 +52,7 @@ class MobileAppApiSecurityTests(unittest.TestCase):
                 if method == "GET":
                     resp = self.client.get(path)
                 else:
-                    resp = self.client.post(path, json={})
+                    resp = self.client.post(path, json={}, headers=SAME_ORIGIN_HEADERS)
                 self.assertEqual(
                     resp.status_code,
                     401,
@@ -63,6 +66,7 @@ class MobileAppApiSecurityTests(unittest.TestCase):
                 "/api/task/mobile-app/tasks/submit",
                 data="taskType=RESETMAC&shd=SGH123456",
                 content_type="application/x-www-form-urlencoded",
+                headers=SAME_ORIGIN_HEADERS,
             )
             self.assertEqual(resp.status_code, 415)
 
@@ -78,6 +82,7 @@ class MobileAppApiSecurityTests(unittest.TestCase):
                     "email": "victim@fpt.net",
                     "dry_run": True,
                 },
+                headers=SAME_ORIGIN_HEADERS,
             )
             self.assertEqual(resp.status_code, 200)
             data = resp.get_json()
@@ -92,10 +97,12 @@ class MobileAppApiSecurityTests(unittest.TestCase):
             r1 = self.client.post(
                 "/api/task/mobile-app/schedule/check-day",
                 json={"email": "other@fpt.net", "month": 11, "year": 2026, "day": 22},
+                headers=SAME_ORIGIN_HEADERS,
             )
             r2 = self.client.post(
                 "/api/task/mobile-app/schedule/register-off",
                 json={"email": "other@fpt.net", "month": 11, "year": 2026, "day": 22, "value": "OFF"},
+                headers=SAME_ORIGIN_HEADERS,
             )
             self.assertEqual(r1.status_code, 403)
             self.assertEqual(r2.status_code, 403)
@@ -109,6 +116,7 @@ class MobileAppApiSecurityTests(unittest.TestCase):
             r_user = self.client.post(
                 "/api/task/mobile-app/tasks/submit",
                 json={"taskType": "OSP", "shd": "SGH123456", "dry_run": True},
+                headers=SAME_ORIGIN_HEADERS,
             )
             self.assertEqual(r_user.status_code, 403)
 
@@ -116,6 +124,7 @@ class MobileAppApiSecurityTests(unittest.TestCase):
             r_admin = self.client.post(
                 "/api/task/mobile-app/tasks/submit",
                 json={"taskType": "OSP", "shd": "SGH123456", "dry_run": True},
+                headers=SAME_ORIGIN_HEADERS,
             )
             self.assertEqual(r_admin.status_code, 200)
             self.assertTrue(r_admin.get_json()["ok"])
@@ -124,20 +133,20 @@ class MobileAppApiSecurityTests(unittest.TestCase):
         session_user = {"email": "user@fpt.net", "name": "User", "branch": "SG01", "role": "User"}
         with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "user@fpt.net")), \
              patch("modules.mobile_app_api._post_gas") as mock_gas:
-            # Gửi chỉ role & password -> bị từ chối 400 vì không có trường whitelist nào
             r_only_forbidden = self.client.post(
                 "/api/task/mobile-app/profile",
                 json={"data": {"role": "Admin", "password": "hacked", "storedPass": "hacked"}, "dry_run": True},
+                headers=SAME_ORIGIN_HEADERS,
             )
             self.assertEqual(r_only_forbidden.status_code, 400)
 
-            # Gửi lẫn phone (hợp lệ) + role/password (bị bỏ qua)
             r_mixed = self.client.post(
                 "/api/task/mobile-app/profile",
                 json={
                     "data": {"phone": "0909123456", "role": "Admin", "password": "hacked"},
                     "dry_run": True,
                 },
+                headers=SAME_ORIGIN_HEADERS,
             )
             self.assertEqual(r_mixed.status_code, 200)
             preview_data = r_mixed.get_json()["preview"]["data"]
@@ -154,6 +163,7 @@ class MobileAppApiSecurityTests(unittest.TestCase):
             resp = self.client.post(
                 "/api/task/mobile-app/tasks/submit",
                 json={"taskType": "RESETMAC", "shd": "SGH123456", "dry_run": False},
+                headers=SAME_ORIGIN_HEADERS,
             )
             self.assertEqual(resp.status_code, 200)
             data = resp.get_json()
@@ -173,6 +183,7 @@ class MobileAppApiSecurityTests(unittest.TestCase):
                     "image": fake_b64,
                     "dry_run": True,
                 },
+                headers=SAME_ORIGIN_HEADERS,
             )
             self.assertEqual(resp.status_code, 200)
 
@@ -185,6 +196,54 @@ class MobileAppApiSecurityTests(unittest.TestCase):
         self.assertIn("mode=dry_run", tail)
         self.assertNotIn("data:image/png;base64", tail)
         self.assertNotIn("A" * 50, tail)
+
+    def test_09_csrf_cookie_post_without_origin_and_referer_blocked_403(self) -> None:
+        session_user = {"email": "user@fpt.net", "name": "User", "branch": "SG01", "role": "User"}
+        with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "user@fpt.net")):
+            # Cookie session, không có Origin và Referer -> 403
+            r_cookie = self.client.post(
+                "/api/task/mobile-app/tasks/submit",
+                json={"taskType": "RESETMAC", "shd": "SGH123456", "dry_run": True},
+                headers={"Cookie": "mybae_session=fake_jwt"},
+            )
+            self.assertEqual(r_cookie.status_code, 403)
+
+            # Cross-site Origin giả mạo -> 403
+            r_evil = self.client.post(
+                "/api/task/mobile-app/tasks/submit",
+                json={"taskType": "RESETMAC", "shd": "SGH123456", "dry_run": True},
+                headers={"Cookie": "mybae_session=fake_jwt", "Origin": "https://evil.example"},
+            )
+            self.assertEqual(r_evil.status_code, 403)
+
+    def test_10_csrf_bearer_post_without_origin_allowed_and_dev_prod_origins_work(self) -> None:
+        session_user = {"email": "user@fpt.net", "name": "User", "branch": "SG01", "role": "User"}
+        with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "user@fpt.net")):
+            # 1) Client dùng Authorization: Bearer không cần Origin/Referer -> 200
+            r_bearer = self.client.post(
+                "/api/task/mobile-app/tasks/submit",
+                json={"taskType": "RESETMAC", "shd": "SGH123456", "dry_run": True},
+                headers={"Authorization": "Bearer fake_jwt_token"},
+            )
+            self.assertEqual(r_bearer.status_code, 200)
+
+            # 2) Chế độ Dev (Vite proxy localhost:5173 -> Flask 127.0.0.1:5000) -> 200
+            r_dev = self.client.post(
+                "/api/task/mobile-app/tasks/submit",
+                base_url="http://127.0.0.1:5000",
+                json={"taskType": "RESETMAC", "shd": "SGH123456", "dry_run": True},
+                headers={"Cookie": "mybae_session=fake_jwt", "Origin": "http://localhost:5173"},
+            )
+            self.assertEqual(r_dev.status_code, 200)
+
+            # 3) Chế độ Production build do Flask phục vụ (http://localhost:5000) -> 200
+            r_prod = self.client.post(
+                "/api/task/mobile-app/tasks/submit",
+                base_url="http://localhost:5000",
+                json={"taskType": "RESETMAC", "shd": "SGH123456", "dry_run": True},
+                headers={"Cookie": "mybae_session=fake_jwt", "Origin": "http://localhost:5000"},
+            )
+            self.assertEqual(r_prod.status_code, 200)
 
 
 if __name__ == "__main__":
