@@ -28,7 +28,6 @@ export const PLATFORM_NAV_ITEMS: PlatformNavItem[] = [
     path: '/task',
     labelKey: 'platform.navTask',
     icon: CheckSquare,
-    badge: 'soon',
   },
   {
     id: 'flow-action',
