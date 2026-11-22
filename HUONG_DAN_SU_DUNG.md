@@ -261,23 +261,25 @@ Giao diện Web của hệ thống được tổ chức thành 5 tab điều hư
 - Môi trường: Python 3.10 trở lên.
 - Kết nối mạng ổn định (truy cập được `management.mypt.vn` và `inside.fpt.net`).
 
-### 5.2. Cấu hình thông tin ban đầu (`config.py`)
-Mở file [config.py](file:///d:/Tool%20MYBAE%20AUTO/config.py) và cấu hình các thông số:
-```python
+### 5.2. Cấu hình thông tin ban đầu (`.env`)
+Copy file `.env.example` thành `.env` (đặt cùng thư mục `app.py` hoặc `MYBAE_AUTO.exe`) và điền các thông số:
+```env
 # Tài khoản đăng nhập MyPT (Mail FPT)
-EMAIL = 'phuongnam.phongnh5@fpt.net'
-EMAIL_PASSWORD = 'Benngo@@20262027'
+FPT_EMAIL=<điền vào .env>
+FPT_EMAIL_PASSWORD=<điền vào .env>
 
 # Tài khoản đăng nhập FPT Inside
-INSIDE_ACCOUNT  = 'phuongnam.phongnh5'
-INSIDE_PASSWORD = 'Benngo@@20262027'
+INSIDE_ACCOUNT=<điền vào .env>
+INSIDE_PASSWORD=<điền vào .env>
 
 # Khóa bí mật Google Authenticator TOTP (Base32)
-TOTP_SECRET = 'J5MBXLD2IZJSJWADQU'
+TOTP_SECRET=<điền vào .env>
 
-# Khóa cơ sở dữ liệu Supabase
-SUPABASE_URL = 'https://zqkithrewcorqyckfdrr.supabase.co'
-SUPABASE_KEY = 'sb_publishable_...'
+# Khóa cơ sở dữ liệu Supabase & PostgreSQL
+SUPABASE_URL=<điền vào .env>
+SUPABASE_KEY=<điền vào .env>
+DEFAULT_DB_URL=<điền vào .env>
+AUTH_SECRET_KEY=<điền vào .env>
 ```
 
 ### 5.3. Khởi chạy ứng dụng
