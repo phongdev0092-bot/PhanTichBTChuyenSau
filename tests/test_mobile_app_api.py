@@ -245,6 +245,54 @@ class MobileAppApiSecurityTests(unittest.TestCase):
             )
             self.assertEqual(r_prod.status_code, 200)
 
+    def test_11_task_status_enforces_session_ownership(self) -> None:
+        session_user = {"email": "owner@fpt.net", "name": "Owner", "branch": "SG01", "role": "User"}
+        with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "owner@fpt.net")):
+            # 1) Client gửi email khác trong body -> 403, không gọi GAS
+            with patch("modules.mobile_app_api._post_gas") as mock_gas:
+                r_override = self.client.post(
+                    "/api/task/mobile-app/tasks/status",
+                    json={"taskType": "BYPASS", "id": "101", "email": "other@fpt.net"},
+                    headers=SAME_ORIGIN_HEADERS,
+                )
+                self.assertEqual(r_override.status_code, 403)
+                mock_gas.assert_not_called()
+
+            # 2) Mã thuộc email khác -> GAS trả notFound -> Flask trả 404
+            with patch(
+                "modules.mobile_app_api._post_gas",
+                return_value={"ok": False, "notFound": True, "msg": "Không tìm thấy yêu cầu #101."},
+            ) as mock_gas:
+                r_not_found = self.client.post(
+                    "/api/task/mobile-app/tasks/status",
+                    json={"taskType": "BYPASS", "id": "101"},
+                    headers=SAME_ORIGIN_HEADERS,
+                )
+                self.assertEqual(r_not_found.status_code, 404)
+                self.assertEqual(mock_gas.call_args[0][0]["email"], "owner@fpt.net")
+
+            # 3) Phòng thủ lớp 2: nếu GAS trả kèm email khác -> Flask chặn 404
+            with patch(
+                "modules.mobile_app_api._post_gas",
+                return_value={"ok": True, "status": "Hoàn tất", "pending": False, "email": "other@fpt.net"},
+            ):
+                r_mismatch = self.client.post(
+                    "/api/task/mobile-app/tasks/status",
+                    json={"taskType": "BYPASS", "id": "102"},
+                    headers=SAME_ORIGIN_HEADERS,
+                )
+                self.assertEqual(r_mismatch.status_code, 404)
+
+            # 4) Bản ghi DRY-* tuyệt đối không gọi GAS
+            with patch("modules.mobile_app_api._post_gas") as mock_gas:
+                r_dry = self.client.post(
+                    "/api/task/mobile-app/tasks/status",
+                    json={"taskType": "RESETMAC", "id": "DRY-12345"},
+                    headers=SAME_ORIGIN_HEADERS,
+                )
+                self.assertEqual(r_dry.status_code, 200)
+                mock_gas.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

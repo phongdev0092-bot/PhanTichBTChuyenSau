@@ -850,21 +850,69 @@ def submit_task():
 def check_task_status():
     email = g.mobile_app_user["email"]
     body = request.get_json(silent=True) or {}
+    if _has_other_email_override(body, email):
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "msg": "Chỉ được tra cứu trạng thái yêu cầu thuộc tài khoản đang đăng nhập.",
+                }
+            ),
+            403,
+        )
+
     task_type = str(body.get("taskType") or "").strip().upper()
     req_id = str(body.get("id") or "").strip()
 
     if not req_id:
         return jsonify({"ok": False, "msg": "Thiếu mã yêu cầu (id)."}), 400
     if req_id.startswith("DRY-"):
-        return jsonify({"ok": True, "status": "Chế độ thử (chưa ghi Sheet)", "pending": False})
+        return jsonify(
+            {
+                "ok": True,
+                "dry_run": True,
+                "status": "Chế độ thử (chưa ghi Sheet)",
+                "pending": False,
+            }
+        )
 
     action = TASK_STATUS_ACTIONS.get(task_type)
     if not action:
         return jsonify({"ok": False, "msg": "Loại tác vụ không hỗ trợ tra cứu trạng thái."}), 400
 
+    # GAS lọc theo email phiên; Flask tiếp tục hậu kiểm phòng trường hợp GAS trả email khác
     gas_res = _post_gas({"action": action, "token": "", "id": req_id, "email": email})
-    if not gas_res or gas_res.get("ok") is False:
-        return jsonify({"ok": False, "msg": (gas_res or {}).get("msg") or "Không tra cứu được trạng thái."}), 502
+    if not gas_res:
+        return jsonify({"ok": False, "msg": "Không tra cứu được trạng thái."}), 502
+    if gas_res.get("notFound") is True:
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "notFound": True,
+                    "msg": f"Không tìm thấy yêu cầu #{req_id} thuộc tài khoản của bạn.",
+                }
+            ),
+            404,
+        )
+    if gas_res.get("ok") is False:
+        return jsonify({"ok": False, "msg": gas_res.get("msg") or "Không tra cứu được trạng thái."}), 502
+
+    returned_owner = str(
+        gas_res.get("email") or gas_res.get("ownerEmail") or gas_res.get("mail") or ""
+    ).strip().lower()
+    if returned_owner and returned_owner != email.strip().lower():
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "notFound": True,
+                    "msg": f"Không tìm thấy yêu cầu #{req_id} thuộc tài khoản của bạn.",
+                }
+            ),
+            404,
+        )
+
     return jsonify(
         {
             "ok": True,
