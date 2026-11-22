@@ -20,18 +20,18 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/20 py-10 px-4 text-center animate__animated animate__fadeIn',
+        'flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/20 py-8 px-4 text-center',
         className
       )}
     >
-      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary animate-soft-float">
-        <Icon className="h-6 w-6" />
+      <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground">
+        <Icon className="h-5 w-5" />
       </div>
-      <p className="mt-3 text-sm font-bold text-foreground">{title}</p>
+      <p className="mt-2.5 text-sm font-semibold text-foreground">{title}</p>
       {description && (
-        <p className="mt-1 text-xs text-muted-foreground max-w-md">{description}</p>
+        <p className="mt-1 max-w-md text-xs text-muted-foreground">{description}</p>
       )}
-      {action && <div className="mt-4">{action}</div>}
+      {action && <div className="mt-3.5">{action}</div>}
     </div>
   )
 }

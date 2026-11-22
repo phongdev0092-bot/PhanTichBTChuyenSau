@@ -24,8 +24,8 @@ export const DataTable: React.FC<DataTableProps> = ({
         className
       )}
     >
-      <table className={cn('w-full border-collapse text-xs', tableClassName)}>
-        <thead className="sticky top-0 z-10 bg-muted/90 backdrop-blur-xs border-b border-border text-left text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+      <table className={cn('w-full border-collapse text-xs tabular-nums', tableClassName)}>
+        <thead className="sticky top-0 z-10 border-b border-border bg-muted/90 backdrop-blur-xs text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           {headers}
         </thead>
         <tbody className="divide-y divide-border/70">{children}</tbody>

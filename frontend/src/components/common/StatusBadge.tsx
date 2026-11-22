@@ -10,22 +10,16 @@ export type StatusBadgeVariant =
   | 'neutral'
 
 const VARIANT_CLASSES: Record<StatusBadgeVariant, string> = {
-  // ĐẠT / Thành công / OK: #dcfce7 / #15803d
   success:
-    'bg-[#dcfce7] text-[#15803d] border-[#bbf7d0] dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
-  // KHÔNG ĐẠT / Lỗi / Thất bại: #fee2e2 / #b91c1c
+    'bg-emerald-500/12 text-emerald-700 border-emerald-500/25 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
   danger:
-    'bg-[#fee2e2] text-[#b91c1c] border-[#fecaca] dark:bg-red-950/60 dark:text-red-300 dark:border-red-800',
-  // Cảnh báo vàng
+    'bg-red-500/12 text-red-700 border-red-500/25 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/30',
   warning:
-    'bg-[#fef3c7] text-[#b45309] border-[#fde68a] dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
-  // Tồn Bảo Trì / Mất Tín Hiệu: #ffedd5 / #c2410c
+    'bg-amber-500/12 text-amber-700 border-amber-500/25 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
   orange:
-    'bg-[#ffedd5] text-[#c2410c] border-[#fed7aa] dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800',
-  // Bảo Trì / Info: #eff6ff / #1d4ed8
+    'bg-orange-500/12 text-orange-700 border-orange-500/25 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/30',
   info:
-    'bg-[#eff6ff] text-[#1d4ed8] border-[#bfdbfe] dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800',
-  // Trung tính
+    'bg-primary/10 text-primary border-primary/25 dark:bg-primary/15 dark:text-primary dark:border-primary/30',
   neutral:
     'bg-muted text-muted-foreground border-border',
 }

@@ -82,12 +82,12 @@ export const AnalyticsPage: React.FC = () => {
   }
 
   return (
-    <div id="analytics-tab" className="space-y-5">
+    <div id="analytics-tab" className="space-y-4">
       {/* HEADER & ACTIONS */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
         <div>
-          <h2 className="flex items-center gap-2.5 text-xl font-extrabold text-foreground">
-            <LineChart className="h-5 w-5 text-primary" />
+          <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-foreground">
+            <LineChart className="h-4 w-4 text-primary" />
             {t('analytics.title')}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">

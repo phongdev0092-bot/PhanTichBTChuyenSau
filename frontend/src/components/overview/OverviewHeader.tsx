@@ -83,18 +83,12 @@ export const OverviewHeader: React.FC<OverviewHeaderProps> = ({
   const queueLen = coordinator?.queue?.length ?? 0
 
   return (
-    <section
-      className={cn(
-        'rounded-[16px] border border-sky-200/80 dark:border-sky-900/60 p-5 shadow-sm',
-        'bg-gradient-to-br from-sky-50 via-blue-50/70 to-emerald-50/50',
-        'dark:from-slate-900 dark:via-sky-950/40 dark:to-slate-900'
-      )}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl font-extrabold tracking-tight text-foreground">
-              {t(getGreetingKey())} 👋
+    <section className="rounded-xl border border-border bg-card p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg font-bold tracking-tight text-foreground">
+              {t(getGreetingKey())}
             </h1>
             <StatusBadge variant="info">
               <Building2 className="h-3 w-3" />

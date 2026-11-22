@@ -48,6 +48,13 @@
   --ring: 217 91% 60%;
 }
 
+@layer base {
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
 @layer utilities {
   .tabular-nums {
     font-variant-numeric: tabular-nums;
@@ -56,9 +63,15 @@
 
 /* Tôn trọng người dùng bật giảm chuyển động */
 @media (prefers-reduced-motion: reduce) {
-  .animate__animated {
-    animation: none !important;
-    transition: none !important;
+  *,
+  *::before,
+  *::after,
+  .animate__animated,
+  .animate-soft-float {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
