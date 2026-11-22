@@ -49,10 +49,7 @@ function renderHauKiemBadge(hauKiem: string | undefined, t: (k: string) => strin
   }
   if (hauKiem.includes('ĐẠT') && !hauKiem.includes('KHÔNG')) {
     return (
-      <span
-        style={{ backgroundColor: '#dcfce7', color: '#15803d', borderColor: '#86efac' }}
-        className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap"
-      >
+      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 whitespace-nowrap">
         <CheckCircle2 className="h-3 w-3" />
         {t('bypass.datBadge')}
       </span>
@@ -60,19 +57,13 @@ function renderHauKiemBadge(hauKiem: string | undefined, t: (k: string) => strin
   }
   if (hauKiem.includes('KHÔNG')) {
     return (
-      <span
-        style={{ backgroundColor: '#fee2e2', color: '#b91c1c', borderColor: '#fca5a5' }}
-        className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap"
-      >
+      <span className="inline-flex items-center gap-1 rounded-full border border-red-500/25 bg-red-500/12 px-2.5 py-0.5 text-[11px] font-bold text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 whitespace-nowrap">
         {t('bypass.khongDatBadge')}
       </span>
     )
   }
   return (
-    <span
-      style={{ backgroundColor: '#fef2f2', color: '#dc2626', borderColor: '#fecaca' }}
-      className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap"
-    >
+    <span className="inline-flex items-center gap-1 rounded-full border border-red-500/25 bg-red-500/10 px-2.5 py-0.5 text-[11px] font-bold text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 whitespace-nowrap">
       <AlertTriangle className="h-3 w-3" />
       {hauKiem}
     </span>
@@ -84,10 +75,7 @@ function renderSuyHaoBadge(suyHao: string | undefined, t: (k: string) => string)
   const lower = suyHao.toLowerCase()
   if (lower.includes('hạ tầng đối tác')) {
     return (
-      <span
-        style={{ backgroundColor: '#ede9fe', color: '#6d28d9', borderColor: '#c4b5fd' }}
-        className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap"
-      >
+      <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/12 px-2.5 py-0.5 text-[11px] font-bold text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300 whitespace-nowrap">
         <Building2 className="h-3 w-3" />
         {t('bypass.partnerInfra')}
       </span>
@@ -95,17 +83,14 @@ function renderSuyHaoBadge(suyHao: string | undefined, t: (k: string) => string)
   }
   if (lower.includes('mất tín hiệu')) {
     return (
-      <span
-        style={{ backgroundColor: '#ffedd5', color: '#c2410c', borderColor: '#fed7aa' }}
-        className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap"
-      >
+      <span className="inline-flex items-center gap-1 rounded-full border border-orange-500/25 bg-orange-500/12 px-2.5 py-0.5 text-[11px] font-bold text-orange-700 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-300 whitespace-nowrap">
         <AlertTriangle className="h-3 w-3" />
         {t('bypass.signalLost')}
       </span>
     )
   }
   return (
-    <span className="inline-block rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-800 whitespace-nowrap">
+    <span className="inline-block rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-700 dark:border-emerald-500/30 dark:text-emerald-300 whitespace-nowrap">
       {suyHao}
     </span>
   )
@@ -118,8 +103,7 @@ function renderTapDiemBadge(tapDiem: string | undefined, t: (k: string) => strin
     return (
       <span
         title={t('bypass.hbTooltip')}
-        style={{ backgroundColor: '#f5f3ff', color: '#6d28d9', borderColor: '#ddd6fe' }}
-        className="inline-block rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold whitespace-nowrap"
+        className="inline-block rounded-md border border-violet-500/25 bg-violet-500/10 px-2 py-0.5 font-mono text-[11px] font-bold text-violet-700 dark:border-violet-500/30 dark:text-violet-300 whitespace-nowrap"
       >
         {tapDiem}
       </span>
@@ -169,8 +153,8 @@ export const BypassPage: React.FC = () => {
   return (
     <div id="bypass-tab" className="space-y-4">
       {/* CARD 1: HEADER, KPI, AUTO & CONTROLS */}
-      <section className="overflow-hidden rounded-2xl border-2 border-blue-500/80 bg-card shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-gradient-to-r from-blue-50 to-sky-100/70 dark:from-slate-900 dark:to-sky-950/40 px-5 py-3.5">
+      <section className="overflow-hidden rounded-xl border border-border bg-card">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <ShieldCheck className="h-5 w-5 text-blue-600" />
             <h2 className="text-base font-extrabold text-blue-900 dark:text-blue-200">
@@ -353,7 +337,7 @@ export const BypassPage: React.FC = () => {
           </div>
 
           {/* AUTO BYPASS & REVIEW 24H CARD */}
-          <div className="rounded-xl border-2 border-emerald-500/80 bg-gradient-to-br from-emerald-50/80 to-teal-50/40 dark:from-emerald-950/30 dark:to-slate-900 p-4 space-y-2.5">
+          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/5 p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">
@@ -599,7 +583,7 @@ export const BypassPage: React.FC = () => {
       )}
 
       {/* DATA TABLE */}
-      <section className="rounded-2xl border border-border bg-card p-4 shadow-sm space-y-3">
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ListChecks className="h-4 w-4 text-blue-600" />
