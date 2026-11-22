@@ -60,3 +60,26 @@ SESSION_FILE = 'session.pkl'
 BYPASS_SHEET_ID = '1Sw-qSbLzvVdcW4rj7ywEZBEzKI6w5M82EQeYJUpdx7M'
 BYPASS_SHEET_GID = '0'
 BYPASS_WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbwKy9963Q4QWjFjyz3l8A8XAu15He15dMU63J-GKu36VjkDaOE1wTaFxfCVEzF8PY09pw/exec'
+
+# === MobileAPP (Phân hệ Task — cấu hình backend, không đưa xuống bundle frontend) ===
+MOBILE_APP_GAS_URL = os.getenv(
+    'MOBILE_APP_GAS_URL',
+    'https://script.google.com/macros/s/AKfycbxwC2hCm1KfmPfFlsVQ7dO-x-6eE4lgFVu-JPOeGej12b_5Bxglxa_hVRxY2zcT3ZRk/exec',
+).strip()
+MOBILE_APP_EMPLOYEE_SHEET_ID = os.getenv(
+    'MOBILE_APP_EMPLOYEE_SHEET_ID',
+    '17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY',
+).strip()
+MOBILE_APP_EMPLOYEE_SHEET_GID = os.getenv('MOBILE_APP_EMPLOYEE_SHEET_GID', '32204814').strip()
+MOBILE_APP_SCHEDULE_SHEET_ID = os.getenv(
+    'MOBILE_APP_SCHEDULE_SHEET_ID',
+    '1qd8O1bqbtHmbPUO_HhZv07YS9c27bo1QMWh4yvmQr2U',
+).strip()
+MOBILE_APP_SCHEDULE_SHEET_GID = os.getenv('MOBILE_APP_SCHEDULE_SHEET_GID', '0').strip()
+MOBILE_APP_TAP_DIEM_SHEET_ID = os.getenv(
+    'MOBILE_APP_TAP_DIEM_SHEET_ID',
+    '17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY',
+).strip()
+MOBILE_APP_TAP_DIEM_SHEET_GID = os.getenv('MOBILE_APP_TAP_DIEM_SHEET_GID', '1396352881').strip()
+MOBILE_APP_DRY_RUN = os.getenv('MOBILE_APP_DRY_RUN', 'false').strip().lower() in ('1', 'true', 'yes')
+MOBILE_APP_MAX_IMAGE_CHARS = int(os.getenv('MOBILE_APP_MAX_IMAGE_CHARS', '2800000'))

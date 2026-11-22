@@ -45,6 +45,10 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
           <Route index element={<Navigate to="/qa-qs/mybae-auto" replace />} />
           <Route
             path="task"
+            element={<Navigate to="/task/mobile-app" replace />}
+          />
+          <Route
+            path="task/:toolId"
             element={
               <Suspense fallback={<ModuleFallback />}>
                 <TaskModule />

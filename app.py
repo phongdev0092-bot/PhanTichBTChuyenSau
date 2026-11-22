@@ -53,7 +53,9 @@ else:
 app.secret_key = SECRET_KEY
 
 from modules.auth_app import auth_bp
+from modules.mobile_app_api import mobile_app_bp
 app.register_blueprint(auth_bp)
+app.register_blueprint(mobile_app_bp)
 
 # Global job state
 _job_lock   = threading.Lock()
