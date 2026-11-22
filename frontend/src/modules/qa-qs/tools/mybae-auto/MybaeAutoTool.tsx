@@ -167,13 +167,16 @@ const MybaeAutoTool: React.FC = () => {
 
   return (
     <div className="space-y-3">
-      {/* Sub-navigation 2 tầng gọn nhẹ, mật độ cao (4 nhóm -> 13 tab) */}
+      {/* Sub-navigation 2 tầng gọn nhẹ, mật độ cao */}
       <div className="overflow-hidden rounded-xl border border-border bg-card">
-        {/* Tầng 1: 4 nhóm chức năng */}
+        {/* Tầng 1: Các nhóm chức năng đồng cấp */}
         <div
           role="tablist"
           aria-label="MYBAE AUTO groups"
-          className="flex flex-wrap items-center gap-1 border-b border-border/80 px-2 py-1"
+          className={cn(
+            'flex flex-wrap items-center gap-1 px-2 py-1',
+            activeGroup.items.length > 1 && 'border-b border-border/80'
+          )}
         >
           {MYBAE_TAB_GROUPS.map((group) => {
             const GroupIcon = group.icon
@@ -199,50 +202,52 @@ const MybaeAutoTool: React.FC = () => {
           })}
         </div>
 
-        {/* Tầng 2: Các tab con trong nhóm đang chọn */}
-        <div
-          role="tablist"
-          aria-label={t(activeGroup.labelKey)}
-          className="flex flex-wrap items-center gap-1 bg-muted/35 px-2 py-1"
-        >
-          {activeGroup.items.map((item) => {
-            const ItemIcon = item.icon
-            const isActive = item.id === activeTab
-            const isDisabled = Boolean(item.disabled)
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                aria-disabled={isDisabled}
-                disabled={isDisabled}
-                onClick={() => {
-                  if (!isDisabled) navigateTab(item.id)
-                }}
-                className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  isDisabled
-                    ? 'cursor-not-allowed text-muted-foreground/60 opacity-70'
-                    : isActive
-                      ? 'bg-card font-semibold text-primary shadow-xs ring-1 ring-border'
-                      : 'text-muted-foreground hover:bg-card/70 hover:text-foreground'
-                )}
-              >
-                <ItemIcon className="h-3.5 w-3.5 shrink-0" />
-                <span>{t(item.labelKey)}</span>
-                {item.comingSoon && (
-                  <Badge
-                    variant="secondary"
-                    className="h-4 px-1.5 text-[9.5px] font-semibold leading-none"
-                  >
-                    {t('nav.comingSoon')}
-                  </Badge>
-                )}
-              </button>
-            )
-          })}
-        </div>
+        {/* Tầng 2: Các tab con trong nhóm đang chọn (chỉ hiện khi nhóm có > 1 tab) */}
+        {activeGroup.items.length > 1 && (
+          <div
+            role="tablist"
+            aria-label={t(activeGroup.labelKey)}
+            className="flex flex-wrap items-center gap-1 bg-muted/35 px-2 py-1"
+          >
+            {activeGroup.items.map((item) => {
+              const ItemIcon = item.icon
+              const isActive = item.id === activeTab
+              const isDisabled = Boolean(item.disabled)
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-disabled={isDisabled}
+                  disabled={isDisabled}
+                  onClick={() => {
+                    if (!isDisabled) navigateTab(item.id)
+                  }}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    isDisabled
+                      ? 'cursor-not-allowed text-muted-foreground/60 opacity-70'
+                      : isActive
+                        ? 'bg-card font-semibold text-primary shadow-xs ring-1 ring-border'
+                        : 'text-muted-foreground hover:bg-card/70 hover:text-foreground'
+                  )}
+                >
+                  <ItemIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t(item.labelKey)}</span>
+                  {item.comingSoon && (
+                    <Badge
+                      variant="secondary"
+                      className="h-4 px-1.5 text-[9.5px] font-semibold leading-none"
+                    >
+                      {t('nav.comingSoon')}
+                    </Badge>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        )}
       </div>
 
       {/* Nội dung màn hình nghiệp vụ — giữ nguyên 100% logic/hook/API */}

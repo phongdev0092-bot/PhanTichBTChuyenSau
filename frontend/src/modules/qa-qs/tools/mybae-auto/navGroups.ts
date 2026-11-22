@@ -30,7 +30,13 @@ export type MybaeTabId =
   | 'audit_maint'
   | 'audit_cll'
 
-export type MybaeGroupId = 'overview' | 'analysis' | 'operations' | 'audit'
+export type MybaeGroupId =
+  | 'overview'
+  | 'analysis'
+  | 'operations'
+  | 'q360'
+  | 'audit'
+  | 'history_data'
 
 export interface MybaeTabItem {
   id: MybaeTabId
@@ -65,8 +71,6 @@ export const MYBAE_TAB_GROUPS: MybaeTabGroup[] = [
     icon: Cpu,
     items: [
       { id: 'analysis', labelKey: 'nav.analysis', icon: Cpu },
-      { id: 'history', labelKey: 'nav.history', icon: History },
-      { id: 'behavior', labelKey: 'nav.behavior', icon: Crosshair },
     ],
   },
   {
@@ -76,7 +80,14 @@ export const MYBAE_TAB_GROUPS: MybaeTabGroup[] = [
     items: [
       { id: 'flow', labelKey: 'nav.flow', icon: Workflow },
       { id: 'autonote', labelKey: 'nav.autonote', icon: Bot },
-      { id: 'import', labelKey: 'nav.import', icon: Database },
+    ],
+  },
+  {
+    id: 'q360',
+    labelKey: 'platform.mybaeGroupQ360',
+    icon: Crosshair,
+    items: [
+      { id: 'behavior', labelKey: 'nav.behavior', icon: Crosshair },
     ],
   },
   {
@@ -113,6 +124,15 @@ export const MYBAE_TAB_GROUPS: MybaeTabGroup[] = [
         disabled: true,
         comingSoon: true,
       },
+    ],
+  },
+  {
+    id: 'history_data',
+    labelKey: 'platform.mybaeGroupHistoryData',
+    icon: Database,
+    items: [
+      { id: 'history', labelKey: 'nav.history', icon: History },
+      { id: 'import', labelKey: 'nav.import', icon: Database },
     ],
   },
 ]
