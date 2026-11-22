@@ -29,7 +29,26 @@ from dotenv import load_dotenv
 from flask import Blueprint, jsonify, make_response, request
 from google.oauth2.service_account import Credentials
 
-load_dotenv()
+def _get_base_dir() -> str:
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _load_env_files() -> None:
+    candidates = [
+        os.path.join(_get_base_dir(), ".env"),
+    ]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, ".env"))
+    for p in candidates:
+        if os.path.isfile(p):
+            load_dotenv(dotenv_path=p, override=False)
+    load_dotenv(override=False)
+
+
+_load_env_files()
 
 auth_bp = Blueprint("auth_app", __name__, url_prefix="/api/auth")
 
@@ -56,12 +75,6 @@ AUTH_DELAY_SEC = 0.35
 _DUMMY_BCRYPT_HASH = bcrypt.hashpw(b"dummy_timing_balance_secret", bcrypt.gensalt(rounds=12))
 
 # ── Audit logger (file riêng, tuyệt đối không ghi password / OTP / cột H) ────
-def _get_base_dir() -> str:
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
-    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
 def _setup_audit_logger() -> logging.Logger:
     logger = logging.getLogger("auth_audit")
     if logger.handlers:
@@ -368,7 +381,7 @@ class _GoogleSheetAdapter:
 class _AppsScriptAdapter:
     """Đọc/ghi cột B,E,F,H,K,M,N,AD qua Google Apps Script Web App webhook."""
 
-    def _call(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def _call(self, payload: dict[str, Any], retries: int = 3) -> dict[str, Any]:
         url = _env("SHEET_WEBHOOK_URL")
         secret = os.getenv("SHEET_WEBHOOK_SECRET") or ""
         if not url or not secret:
@@ -378,16 +391,25 @@ class _AppsScriptAdapter:
             "secret": secret,
             "gid": int(_env("SHEET_GID", "32204814") or "32204814"),
         }
-        r = http_requests.post(url, json=body, timeout=20)
-        if r.status_code != 200:
-            raise RuntimeError(f"Webhook HTTP {r.status_code}")
-        data = r.json()
-        if not data.get("success"):
-            raise RuntimeError(data.get("error") or "Webhook error")
-        return data
+        attempts = max(1, int(retries))
+        last_exc: Exception | None = None
+        for attempt in range(attempts):
+            try:
+                r = http_requests.post(url, json=body, timeout=25)
+                if r.status_code != 200:
+                    raise RuntimeError(f"Webhook HTTP {r.status_code}")
+                data = r.json()
+                if not data.get("success"):
+                    raise RuntimeError(data.get("error") or "Webhook error")
+                return data
+            except Exception as exc:
+                last_exc = exc
+                if attempt < attempts - 1:
+                    time.sleep(0.8 * (attempt + 1))
+        raise last_exc or RuntimeError("Webhook call failed")
 
     def fetch_columns(self) -> dict[str, list[str]]:
-        data = self._call({"action": "fetch_columns"})
+        data = self._call({"action": "fetch_columns"}, retries=3)
         cols = data.get("columns") or {}
         return {
             k: [str(v) if v is not None else "" for v in (cols.get(k) or [])]
@@ -395,12 +417,13 @@ class _AppsScriptAdapter:
         }
 
     def read_h_cell(self, row_index: int) -> str:
-        data = self._call({"action": "read_h", "row": row_index})
+        data = self._call({"action": "read_h", "row": row_index}, retries=3)
         val = data.get("value")
         return str(val) if val is not None else ""
 
     def write_h_cell(self, row_index: int, new_hash: str) -> None:
-        self._call({"action": "write_h", "row": row_index, "value": new_hash})
+        # Không retry cho thao tác ghi để tránh ghi lặp khi timeout mạng
+        self._call({"action": "write_h", "row": row_index, "value": new_hash}, retries=1)
 
 
 _sheet_adapter: Any = None
@@ -422,6 +445,7 @@ def _build_directory_from_columns(cols: dict[str, list[str]]) -> dict[str, dict[
         arr = cols.get(name, [])
         return (arr[i] if i < len(arr) else "") or ""
 
+    kind_rank = {"empty": 0, "legacy": 1, "hash": 2}
     directory: dict[str, dict[str, Any]] = {}
     for i in range(1, n_rows):  # bỏ dòng tiêu đề (index 0)
         email = normalize_email(_cell("K", i))
@@ -431,17 +455,54 @@ def _build_directory_from_columns(cols: dict[str, list[str]]) -> dict[str, dict[
             continue
         h_raw = _cell("H", i)
         h_kind = _classify_h_cell(h_raw)
-        directory[email] = {
-            "row_index": i + 1,  # 1-based row trên Google Sheet
-            "name": _cell("E", i).strip() or email.split("@", 1)[0],
-            "ma_nv": _cell("F", i).strip(),
-            "branch": _map_branch(_cell("B", i)),
-            "role": _map_role(_cell("AD", i)),
-            "h_kind": h_kind,
-            # TUYỆT ĐỐI không lưu giá trị legacy vào cache
-            "password_hash": h_raw.strip() if h_kind == "hash" else None,
-        }
+        row_num = i + 1  # 1-based row trên Google Sheet
+        name_val = _cell("E", i).strip() or email.split("@", 1)[0]
+        ma_nv_val = _cell("F", i).strip()
+        branch_val = _map_branch(_cell("B", i))
+        role_val = _map_role(_cell("AD", i))
+        pw_hash_val = h_raw.strip() if h_kind == "hash" else None
+
+        existing = directory.get(email)
+        if existing is None:
+            directory[email] = {
+                "row_index": row_num,
+                "row_indices": [row_num],
+                "name": name_val,
+                "ma_nv": ma_nv_val,
+                "branch": branch_val,
+                "role": role_val,
+                "h_kind": h_kind,
+                # TUYỆT ĐỐI không lưu giá trị legacy vào cache
+                "password_hash": pw_hash_val,
+            }
+        else:
+            existing["row_indices"].append(row_num)
+            if not existing.get("ma_nv") and ma_nv_val:
+                existing["ma_nv"] = ma_nv_val
+            if kind_rank[h_kind] > kind_rank[existing["h_kind"]] or (
+                kind_rank[h_kind] == kind_rank[existing["h_kind"]] and h_kind != "empty"
+            ):
+                existing["row_index"] = row_num
+                existing["h_kind"] = h_kind
+                existing["password_hash"] = pw_hash_val
     return directory
+
+
+def _write_h_for_record(rec: dict[str, Any], new_hash: str) -> None:
+    adapter = _active_sheet_adapter()
+    primary_row = rec["row_index"]
+    adapter.write_h_cell(primary_row, new_hash)
+    for r_idx in rec.get("row_indices") or []:
+        if r_idx != primary_row:
+            try:
+                adapter.write_h_cell(r_idx, new_hash)
+            except Exception as exc:
+                _audit_log.warning(
+                    "event=secondary_row_write_failed primary_row=%s secondary_row=%s err=%s",
+                    primary_row,
+                    r_idx,
+                    type(exc).__name__,
+                )
 
 
 def get_directory(force_refresh: bool = False) -> dict[str, dict[str, Any]]:
@@ -773,7 +834,7 @@ def setup_password():
             password.encode("utf-8"), bcrypt.gensalt(rounds=_get_bcrypt_rounds())
         ).decode("utf-8")
         try:
-            _active_sheet_adapter().write_h_cell(rec["row_index"], new_hash)
+            _write_h_for_record(rec, new_hash)
         except Exception as exc:
             _audit("sheet_error", email, ip, type(exc).__name__)
             return jsonify({"success": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
@@ -837,6 +898,13 @@ def login():
 
     rec = directory.get(email)
     if not rec or rec["h_kind"] == "empty":
+        try:
+            directory = get_directory(force_refresh=True)
+            rec = directory.get(email)
+        except Exception:
+            pass
+
+    if not rec or rec["h_kind"] == "empty":
         bcrypt.checkpw(pw_bytes, _DUMMY_BCRYPT_HASH)
         _record_login_failure(ip, email)
         time.sleep(AUTH_DELAY_SEC)
@@ -852,11 +920,21 @@ def login():
 
     verified = False
     if rec["h_kind"] == "hash":
-        stored_hash = (rec.get("password_hash") or "").encode("utf-8")
+        stored_hash = (rec.get("password_hash") or "").strip().encode("utf-8")
         try:
             verified = bcrypt.checkpw(pw_bytes, stored_hash)
         except ValueError:
             verified = False
+        if not verified:
+            try:
+                live_val = _active_sheet_adapter().read_h_cell(rec["row_index"]).strip()
+                if _classify_h_cell(live_val) == "hash":
+                    verified = bcrypt.checkpw(pw_bytes, live_val.encode("utf-8"))
+                    if verified:
+                        _update_cache_after_hash_write(email, live_val)
+                        rec["password_hash"] = live_val
+            except Exception:
+                pass
     elif rec["h_kind"] == "legacy":
         lk = _get_email_lock(email)
         with lk:
@@ -883,7 +961,7 @@ def login():
                     try:
                         recheck_val = _active_sheet_adapter().read_h_cell(rec["row_index"])
                         if hmac.compare_digest(recheck_val.encode("utf-8"), live_val.encode("utf-8")):
-                            _active_sheet_adapter().write_h_cell(rec["row_index"], new_hash)
+                            _write_h_for_record(rec, new_hash)
                             _update_cache_after_hash_write(email, new_hash)
                             rec["password_hash"] = new_hash
                             rec["h_kind"] = "hash"
@@ -974,7 +1052,7 @@ def change_password():
         if not hmac.compare_digest(recheck_val.encode("utf-8"), live_val.encode("utf-8")):
             return jsonify({"success": False, "error": "Dữ liệu tài khoản vừa thay đổi, vui lòng thử lại"}), 409
 
-        _active_sheet_adapter().write_h_cell(rec["row_index"], new_hash)
+        _write_h_for_record(rec, new_hash)
         _update_cache_after_hash_write(email, new_hash)
         rec["password_hash"] = new_hash
         rec["h_kind"] = "hash"
