@@ -569,7 +569,24 @@ def _send_otp_async(to_email: str, otp_code: str, ip: str) -> None:
     threading.Thread(target=_worker, daemon=True).start()
 
 
-def _issue_and_send_otp(email: str, ip: str) -> None:
+def _consume_otp_email_quota(email: str, ip: str) -> bool:
+    """Áp dụng cùng giới hạn 3 lần/giờ cho mọi email (kể cả email không tồn tại)."""
+    now = time.monotonic()
+    with _otp_lock:
+        if _otp_verify_locked_until.get(email, 0.0) > now:
+            _audit("otp_issue_blocked_locked", email, ip)
+            return False
+        email_sends = [t for t in _otp_email_sends.get(email, []) if now - t < 3600.0]
+        if len(email_sends) >= OTP_PER_EMAIL_PER_HOUR:
+            _otp_email_sends[email] = email_sends
+            _audit("otp_blocked_email_limit", email, ip)
+            return False
+        email_sends.append(now)
+        _otp_email_sends[email] = email_sends
+        return True
+
+
+def _issue_and_send_otp(email: str, ip: str, quota_consumed: bool = False) -> None:
     now = time.monotonic()
     try:
         max_per_hour = max(1, int(_env("OTP_MAX_PER_HOUR", "30")))
@@ -587,11 +604,14 @@ def _issue_and_send_otp(email: str, ip: str) -> None:
             _audit("otp_blocked_global_limit", email, ip)
             return
 
-        email_sends = [t for t in _otp_email_sends.get(email, []) if now - t < 3600.0]
-        if len(email_sends) >= OTP_PER_EMAIL_PER_HOUR:
+        if not quota_consumed:
+            email_sends = [t for t in _otp_email_sends.get(email, []) if now - t < 3600.0]
+            if len(email_sends) >= OTP_PER_EMAIL_PER_HOUR:
+                _otp_email_sends[email] = email_sends
+                _audit("otp_blocked_email_limit", email, ip)
+                return
+            email_sends.append(now)
             _otp_email_sends[email] = email_sends
-            _audit("otp_blocked_email_limit", email, ip)
-            return
 
         if not _env("SMTP_USER") or not (os.getenv("SMTP_PASS") or ""):
             _audit("otp_smtp_unconfigured", email, ip)
@@ -605,8 +625,6 @@ def _issue_and_send_otp(email: str, ip: str) -> None:
             "expires_at": now + OTP_TTL_SEC,
             "attempts": 0,
         }
-        email_sends.append(now)
-        _otp_email_sends[email] = email_sends
         _otp_global_sends.append(now)
 
     _send_otp_async(email, otp_code, ip)
@@ -772,20 +790,26 @@ def request_otp():
     data = request.get_json(silent=True) or {}
     email = normalize_email(data.get("email"))
     if is_valid_company_email(email):
-        try:
-            directory = get_directory()
-            rec = directory.get(email)
-            if rec and rec["h_kind"] == "empty":
-                _issue_and_send_otp(email, ip)
-        except Exception as exc:
-            _audit("request_otp_error", email, ip, type(exc).__name__)
+        # Áp dụng cùng giới hạn 3 lần/giờ cho cả email không tồn tại để chống dò tài khoản
+        if _consume_otp_email_quota(email, ip):
+            try:
+                directory = get_directory()
+                rec = directory.get(email)
+                if rec:
+                    _issue_and_send_otp(email, ip, quota_consumed=True)
+                else:
+                    _audit("request_otp_unknown_email", email, ip)
+            except Exception as exc:
+                _audit("request_otp_error", email, ip, type(exc).__name__)
+    elif email:
+        _audit("request_otp_invalid_domain", email, ip)
 
     time.sleep(AUTH_DELAY_SEC)
     return (
         jsonify(
             {
                 "success": True,
-                "message": "Nếu email hợp lệ và đủ điều kiện tạo mật khẩu lần đầu, mã OTP 6 số đã được gửi tới hộp thư của bạn.",
+                "message": "Nếu email hợp lệ, mã OTP 6 số đã được gửi tới hộp thư công ty của bạn.",
             }
         ),
         200,
