@@ -116,6 +116,7 @@ export const en = {
     http503: 'Authentication service is temporarily unavailable',
     setupTitle: 'First-time password setup',
     setupDesc: 'Enter the 6-digit OTP sent to your company email and set a new password.',
+    setupLegacyApkWarning: 'Note: Setting or resetting your password here upgrades it to the new security format (bcrypt). You will not be able to sign in on the legacy Android APK until the mobile app is updated.',
     otpLabel: '6-digit OTP code',
     otpExpiresIn: 'Expires in',
     resendBtn: 'Resend',

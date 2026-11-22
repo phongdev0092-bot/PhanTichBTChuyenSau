@@ -116,6 +116,7 @@ export const vi = {
     http503: 'Hệ thống xác thực tạm thời bận, vui lòng thử lại sau',
     setupTitle: 'Tạo mật khẩu lần đầu',
     setupDesc: 'Nhập mã OTP 6 số vừa gửi tới email công ty và đặt mật khẩu mới.',
+    setupLegacyApkWarning: 'Lưu ý: Khởi tạo / đặt lại mật khẩu tại đây sẽ mã hóa theo chuẩn bảo mật mới (bcrypt). Tài khoản sau đó sẽ không đăng nhập được trên bản APK điện thoại cũ cho tới khi ứng dụng di động được cập nhật.',
     otpLabel: 'Mã xác nhận OTP (6 số)',
     otpExpiresIn: 'Hết hạn sau',
     resendBtn: 'Gửi lại',

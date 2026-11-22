@@ -188,6 +188,15 @@ export const SetupPasswordDialog: React.FC<SetupPasswordDialogProps> = ({
             </DialogPrimitive.Close>
           </div>
 
+          {/* Cảnh báo chung hiển thị cho mọi người (không phụ thuộc h_kind) */}
+          <div
+            role="note"
+            className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11.5px] leading-relaxed text-amber-800 dark:text-amber-300"
+          >
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{t('auth.setupLegacyApkWarning')}</span>
+          </div>
+
           <form onSubmit={handleSubmit} className="mt-4 space-y-4">
             {error && (
               <div
