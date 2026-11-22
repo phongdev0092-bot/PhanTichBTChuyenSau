@@ -995,6 +995,7 @@ export const en = {
     loadingModule: 'Loading module...',
     toggleSidebar: 'Toggle sidebar',
     qaToolsLabel: 'QA/QS Tools',
+    mybaeToolDesc: 'Maintenance quality analysis, automation & audit',
     mybaeGroupOverview: 'Overview',
     mybaeGroupAnalysis: 'Analysis',
     mybaeGroupOperations: 'Operations',

@@ -995,6 +995,7 @@ export const vi = {
     loadingModule: 'Đang tải phân hệ...',
     toggleSidebar: 'Thu gọn / mở rộng thanh điều hướng',
     qaToolsLabel: 'Công cụ QA/QS',
+    mybaeToolDesc: 'Phân tích chất lượng bảo trì, tự động hóa & hậu kiểm',
     mybaeGroupOverview: 'Tổng quan',
     mybaeGroupAnalysis: 'Phân tích',
     mybaeGroupOperations: 'Vận hành',
