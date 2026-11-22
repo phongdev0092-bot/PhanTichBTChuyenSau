@@ -60,6 +60,7 @@ COOKIE_NAME = "mybae_session"
 CACHE_TTL_SEC = 60.0
 OTP_TTL_SEC = 300.0
 OTP_MAX_ATTEMPTS = 5
+OTP_VERIFY_LOCK_SEC = 600.0
 OTP_PER_EMAIL_PER_HOUR = 3
 LOGIN_MAX_FAILS = 5
 LOGIN_LOCK_SEC = 300.0
@@ -255,6 +256,7 @@ _ip_hits: dict[str, list[float]] = {}              # key: f"{bucket}:{ip}"
 
 _otp_lock = threading.Lock()
 _otp_store: dict[str, dict[str, Any]] = {}         # key: email
+_otp_verify_locked_until: dict[str, float] = {}    # key: email -> monotonic ts
 _otp_email_sends: dict[str, list[float]] = {}      # key: email -> timestamps
 _otp_global_sends: list[float] = []
 
@@ -575,6 +577,10 @@ def _issue_and_send_otp(email: str, ip: str) -> None:
         max_per_hour = 30
 
     with _otp_lock:
+        if _otp_verify_locked_until.get(email, 0.0) > now:
+            _audit("otp_issue_blocked_locked", email, ip)
+            return
+
         # Dọn mốc quá 1 giờ
         _otp_global_sends[:] = [t for t in _otp_global_sends if now - t < 3600.0]
         if len(_otp_global_sends) >= max_per_hour:
@@ -606,28 +612,41 @@ def _issue_and_send_otp(email: str, ip: str) -> None:
     _send_otp_async(email, otp_code, ip)
 
 
-def _verify_otp(email: str, otp_input: str) -> tuple[bool, str]:
-    otp_clean = str(otp_input or "").strip()
-    if not re.fullmatch(r"\d{6}", otp_clean):
-        return False, "Mã OTP phải gồm đúng 6 chữ số"
-
+def _verify_otp(email: str, otp_input: str, ip: str = "") -> tuple[bool, str, bool]:
+    """Trả về (ok, error_msg, is_locked)."""
     now = time.monotonic()
     with _otp_lock:
+        if _otp_verify_locked_until.get(email, 0.0) > now:
+            _audit("otp_verify_blocked_locked", email, ip)
+            return False, "Nhập sai OTP quá nhiều lần. Vui lòng thử lại sau 10 phút", True
+
+    otp_clean = str(otp_input or "").strip()
+    if not re.fullmatch(r"\d{6}", otp_clean):
+        return False, "Mã OTP phải gồm đúng 6 chữ số", False
+
+    with _otp_lock:
+        if _otp_verify_locked_until.get(email, 0.0) > now:
+            _audit("otp_verify_blocked_locked", email, ip)
+            return False, "Nhập sai OTP quá nhiều lần. Vui lòng thử lại sau 10 phút", True
+
         rec = _otp_store.get(email)
         if not rec or rec["expires_at"] < now:
             _otp_store.pop(email, None)
-            return False, "Mã OTP không đúng hoặc đã hết hạn"
+            return False, "Mã OTP không đúng hoặc đã hết hạn", False
 
         candidate_hash = _hash_otp(email, otp_clean, rec["salt"])
         if hmac.compare_digest(candidate_hash, rec["hash"]):
             _otp_store.pop(email, None)
-            return True, ""
+            _otp_verify_locked_until.pop(email, None)
+            return True, "", False
 
         rec["attempts"] += 1
         if rec["attempts"] >= OTP_MAX_ATTEMPTS:
             _otp_store.pop(email, None)
-            return False, "Nhập sai OTP quá 5 lần, mã đã bị hủy"
-        return False, "Mã OTP không đúng hoặc đã hết hạn"
+            _otp_verify_locked_until[email] = now + OTP_VERIFY_LOCK_SEC
+            _audit("otp_verify_locked", email, ip, f"lock_sec={int(OTP_VERIFY_LOCK_SEC)}")
+            return False, "Nhập sai OTP quá 5 lần, mã đã bị hủy và tạm khóa xác minh 10 phút", True
+        return False, "Mã OTP không đúng hoặc đã hết hạn", False
 
 
 # ── JWT & Session Cookie ─────────────────────────────────────────────────────
@@ -803,10 +822,10 @@ def setup_password():
     if not ok_pw:
         return jsonify({"success": False, "error": pw_err}), 400
 
-    ok_otp, otp_err = _verify_otp(email, otp)
+    ok_otp, otp_err, otp_locked = _verify_otp(email, otp, ip=ip)
     if not ok_otp:
-        _audit("setup_otp_failed", email, ip)
-        return jsonify({"success": False, "error": otp_err}), 401
+        _audit("setup_otp_failed", email, ip, "locked" if otp_locked else "")
+        return jsonify({"success": False, "error": otp_err}), (429 if otp_locked else 401)
 
     try:
         directory = get_directory()
