@@ -90,10 +90,10 @@ export const HistoryPage: React.FC = () => {
     if (level === 'none') return <span className="text-muted-foreground">—</span>
     const cls =
       level === 'bad'
-        ? 'font-bold text-[#b91c1c] dark:text-red-400'
+        ? 'font-bold text-red-700 dark:text-red-400'
         : level === 'warn'
-          ? 'font-bold text-[#b45309] dark:text-amber-400'
-          : 'font-bold text-[#15803d] dark:text-emerald-400'
+          ? 'font-bold text-amber-700 dark:text-amber-400'
+          : 'font-bold text-emerald-700 dark:text-emerald-400'
     return <span className={cn('tabular-nums whitespace-nowrap', cls)}>{val} dBm</span>
   }
 
@@ -107,7 +107,7 @@ export const HistoryPage: React.FC = () => {
         </StatusBadge>
       )
     }
-    return <span className="font-semibold text-[#15803d] dark:text-emerald-400 tabular-nums">{val}</span>
+    return <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">{val}</span>
   }
 
   const renderPipeBadges = (

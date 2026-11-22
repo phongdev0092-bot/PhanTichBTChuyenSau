@@ -98,10 +98,10 @@ export const Q360AutoBar: React.FC<Q360AutoBarProps> = ({
   return (
     <section
       aria-label={t('q360.autoTitle')}
-      className="relative rounded-2xl border border-violet-300 dark:border-violet-800 bg-card shadow-sm"
+      className="relative rounded-xl border border-border bg-card"
     >
       {/* Dòng 1: Thanh Auto gọn */}
-      <div className="flex flex-wrap items-center gap-2 rounded-t-2xl bg-gradient-to-r from-violet-50 to-purple-50 dark:from-violet-950/40 dark:to-purple-950/30 px-4 py-2.5 border-b border-violet-200/80 dark:border-violet-800/60">
+      <div className="flex flex-wrap items-center gap-2 rounded-t-xl border-b border-border bg-muted/40 px-3.5 py-2">
         <div className="flex items-center gap-2">
           <Bot
             id="q360AutoIcon"
@@ -299,7 +299,7 @@ export const Q360AutoBar: React.FC<Q360AutoBarProps> = ({
       </div>
 
       {/* Dòng 2: Gần nhất + Tiến độ + Lọc TG Hoàn Tất (Cột F) */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-violet-50/35 dark:bg-violet-950/15 px-4 py-2 text-xs text-muted-foreground rounded-b-2xl">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-b-xl bg-card px-3.5 py-2 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <Clock className="h-3.5 w-3.5 text-violet-600" />
           {t('q360.lastRunLabel')}{' '}

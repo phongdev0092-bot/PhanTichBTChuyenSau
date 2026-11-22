@@ -43,9 +43,9 @@ export const AnalysisPage: React.FC = () => {
   const st = ana.statusState
 
   return (
-    <div id="analysis-tab" className="space-y-5">
+    <div id="analysis-tab" className="space-y-4">
       {/* CARD 1: PHÂN TÍCH NHANH 1 HỢP ĐỒNG */}
-      <section className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-4">
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -128,7 +128,7 @@ export const AnalysisPage: React.FC = () => {
       </section>
 
       {/* CARD 2: NHẬT KÝ & KẾT QUẢ PHÂN TÍCH */}
-      <section className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-4">
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">

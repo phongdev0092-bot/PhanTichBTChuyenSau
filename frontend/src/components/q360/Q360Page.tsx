@@ -79,7 +79,7 @@ export const Q360Page: React.FC = () => {
         <div
           className={cn(
             'font-bold',
-            c.pass ? 'text-[#15803d] dark:text-emerald-400' : 'text-[#b91c1c] dark:text-red-400'
+            c.pass ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
           )}
         >
           {c.pass ? '✓' : '✗'} {String(c.label || '').replace(/\bTB\b/g, 'thiết bị')}
@@ -118,7 +118,7 @@ export const Q360Page: React.FC = () => {
       />
 
       {/* 2. Thanh lọc */}
-      <FilterBar className="border-violet-200 dark:border-violet-800 bg-card shadow-xs flex-col items-stretch gap-2.5">
+      <FilterBar className="bg-card flex-col items-stretch gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1 text-xs font-bold text-violet-800 dark:text-violet-300 mr-1">
             <Calendar className="h-3.5 w-3.5" />
@@ -276,7 +276,7 @@ export const Q360Page: React.FC = () => {
       {/* 4. Bảng Kết Quả 360 Quality */}
       <section
         id="bhvResultCard"
-        className="rounded-2xl border border-border bg-card shadow-sm overflow-hidden"
+        className="overflow-hidden rounded-xl border border-border bg-card"
       >
         <div className="flex flex-wrap items-center gap-2.5 border-b border-border px-4 py-3">
           <Crosshair className="h-4 w-4 text-violet-600" />
