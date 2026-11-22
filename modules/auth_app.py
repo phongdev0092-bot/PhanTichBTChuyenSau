@@ -114,6 +114,10 @@ def _allow_legacy_login() -> bool:
     return _env("AUTH_ALLOW_LEGACY_LOGIN", "false").lower() in ("1", "true", "yes")
 
 
+def _migrate_legacy_on_login() -> bool:
+    return _env("AUTH_MIGRATE_LEGACY_ON_LOGIN", "false").lower() in ("1", "true", "yes")
+
+
 def _get_bcrypt_rounds() -> int:
     try:
         return max(12, int(_env("BCRYPT_ROUNDS", "12")))
@@ -871,7 +875,7 @@ def login():
                     rec["h_kind"] = "hash"
             elif live_kind == "legacy":
                 verified = hmac.compare_digest(live_val.encode("utf-8"), pw_bytes)
-                if verified:
+                if verified and _migrate_legacy_on_login():
                     new_hash = bcrypt.hashpw(
                         pw_bytes, bcrypt.gensalt(rounds=_get_bcrypt_rounds())
                     ).decode("utf-8")
