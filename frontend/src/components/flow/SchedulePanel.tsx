@@ -47,7 +47,7 @@ export const SchedulePanel: React.FC<SchedulePanelProps> = ({
   return (
     <section
       aria-label={t('flow.schedTitle')}
-      className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-4"
+      className="rounded-xl border border-border bg-card p-4 space-y-3.5"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -70,7 +70,7 @@ export const SchedulePanel: React.FC<SchedulePanelProps> = ({
       </div>
 
       {/* Alert lưu ý */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-200 animate__animated animate__fadeInDown animate__faster">
+      <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
         <p>
           {t('flow.schedNoticePrefix')}{' '}

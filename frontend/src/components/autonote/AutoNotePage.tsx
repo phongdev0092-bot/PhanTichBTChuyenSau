@@ -80,9 +80,9 @@ export const AutoNotePage: React.FC<AutoNotePageProps> = ({ onNavigate }) => {
   const failCount = an.results.length - successCount
 
   return (
-    <div id="autonote-tab" className="space-y-5">
+    <div id="autonote-tab" className="space-y-4">
       {/* CARD 1: THÔNG TIN & TOTP */}
-      <section className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-4">
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <Bot className="h-4 w-4" />
@@ -121,7 +121,7 @@ export const AutoNotePage: React.FC<AutoNotePageProps> = ({ onNavigate }) => {
       </section>
 
       {/* CARD 2: DANH SÁCH HỢP ĐỒNG SẼ GHI CHÚ */}
-      <section className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-4">
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent/10 text-accent">
@@ -245,7 +245,7 @@ export const AutoNotePage: React.FC<AutoNotePageProps> = ({ onNavigate }) => {
       {an.showLogCard && (
         <section
           id="autoNoteLogCard"
-          className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-3"
+          className="rounded-xl border border-border bg-card p-4 space-y-3"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -301,7 +301,7 @@ export const AutoNotePage: React.FC<AutoNotePageProps> = ({ onNavigate }) => {
       {an.showResultCard && (
         <section
           id="autoNoteResultCard"
-          className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-4"
+          className="rounded-xl border border-border bg-card p-4 space-y-3.5"
         >
           <div className="flex items-center gap-2">
             <BarChart3 className="h-4 w-4 text-emerald-600" />

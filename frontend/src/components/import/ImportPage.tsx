@@ -201,9 +201,9 @@ export const ImportPage: React.FC = () => {
       : []
 
   return (
-    <div id="import-tab" className="space-y-5">
+    <div id="import-tab" className="space-y-4">
       {/* CARD 1: TỔNG QUAN SUPABASE */}
-      <section className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-4">
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -324,7 +324,7 @@ export const ImportPage: React.FC = () => {
       </section>
 
       {/* CARD 2: IMPORT DỮ LIỆU THEO CHI NHÁNH */}
-      <section className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-5">
+      <section className="rounded-xl border border-border bg-card p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -343,7 +343,7 @@ export const ImportPage: React.FC = () => {
         </div>
 
         {/* BƯỚC 1: CHI NHÁNH */}
-        <div className="rounded-xl border-2 border-emerald-200 bg-emerald-50/60 dark:border-emerald-800 dark:bg-emerald-950/25 p-4 space-y-3">
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-extrabold text-emerald-900 dark:text-emerald-200">
               <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-xs font-bold text-white">
@@ -434,7 +434,7 @@ export const ImportPage: React.FC = () => {
       </section>
 
       {/* CARD 3: BẢNG TRỰC TRUYỀN DỮ LIỆU SUPABASE */}
-      <section className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-4">
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
