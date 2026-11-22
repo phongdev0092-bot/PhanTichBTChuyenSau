@@ -87,6 +87,7 @@ export function useRequestHistory(email: string) {
 
   const refreshOne = useCallback(
     async (req: TrackedRequest) => {
+      if (req.dryRun || req.id.startsWith('DRY-')) return
       setRefreshingId(req.id)
       setLastError(null)
       try {

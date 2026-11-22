@@ -205,6 +205,17 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
 
   return (
     <div className="space-y-3">
+      {/* Banner luôn hiển thị khi đang bật Chế độ thử (Dry-run) */}
+      {dryRun && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300"
+        >
+          <FlaskConical className="h-4 w-4 shrink-0" />
+          <span>{t('mobileApp.dryRunBanner')}</span>
+        </div>
+      )}
+
       {/* Thanh tổng quan & thao tác nhanh */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -421,6 +432,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                 <tbody className="divide-y divide-border/70">
                   {pageItems.map((req) => {
                     const isRefreshing = refreshingId === req.id
+                    const isDry = Boolean(req.dryRun || req.id.startsWith('DRY-'))
                     return (
                       <tr
                         key={`${req.taskType}-${req.id}`}
@@ -432,9 +444,12 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                         <td className="px-3 py-2">
                           <div className="flex items-center gap-1.5">
                             <span className="font-medium text-foreground">{req.taskName}</span>
-                            {req.dryRun && (
-                              <Badge variant="outline" className="h-4 px-1 text-[9.5px]">
-                                DRY
+                            {isDry && (
+                              <Badge
+                                variant="outline"
+                                className="h-4 border-amber-500/45 bg-amber-500/10 px-1.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+                              >
+                                {t('mobileApp.dryTag')}
                               </Badge>
                             )}
                           </div>
@@ -467,9 +482,9 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                               variant="ghost"
                               size="sm"
                               className="h-7 w-7 p-0"
-                              disabled={isRefreshing || refreshingAll}
-                              title={t('common.refresh')}
-                              aria-label={t('common.refresh')}
+                              disabled={isDry || isRefreshing || refreshingAll}
+                              title={isDry ? t('mobileApp.reqDryNoRefresh') : t('common.refresh')}
+                              aria-label={isDry ? t('mobileApp.reqDryNoRefresh') : t('common.refresh')}
                               onClick={() => void onRefreshOne(req)}
                             >
                               <RefreshCw className={cn('h-3.5 w-3.5', isRefreshing && 'animate-spin')} />
