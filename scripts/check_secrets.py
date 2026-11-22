@@ -16,10 +16,20 @@ import sys
 
 # Các mẫu nhận diện bí mật (chỉ dùng để phát hiện, không bao giờ in matched value)
 SECRET_RULES: list[tuple[str, re.Pattern[str]]] = [
-    ("POSTGRES_URL_WITH_PASSWORD", re.compile(r"postgresql(?:\+\w+)?://[^:\s'\"]+:[^@\s'\"]+@")),
+    ("POSTGRES_URL_WITH_PASSWORD", re.compile(r"postgres(?:ql)?(?:\+\w+)?://[^:\s'\"]+:[^@\s'\"]+@")),
     ("SUPABASE_KEY_LITERAL", re.compile(r"sb_(?:publishable|secret)_[A-Za-z0-9_-]{12,}")),
     ("JWT_TOKEN_LITERAL", re.compile(r"eyJhbGciOi[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
     ("PRIVATE_KEY_HEADER", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
+    (
+        "TOTP_BASE32_LITERAL",
+        re.compile(r"(?i)\b(?:totp|otp_secret|2fa|secret)\w*\s*[:=]\s*['\"][A-Z2-7]{16,32}['\"]"),
+    ),
+    (
+        "PASSWORD_ASSIGNMENT",
+        re.compile(
+            r"(?i)\b(?:[a-z0-9_]*password|smtp_pass)\s*=\s*['\"](?!replace-with|fake|test|dummy|<|\{|your_|example)[^'\"]{4,}['\"]"
+        ),
+    ),
     (
         "HARDCODED_SECRET_ASSIGNMENT",
         re.compile(
@@ -122,6 +132,11 @@ def scan_packaging(repo_root: str) -> list[tuple[str, int, str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Pre-packaging & repository secret scanner")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Quét toàn bộ mã nguồn repo (mặc định nếu không truyền --packaging)",
+    )
     parser.add_argument(
         "--packaging",
         action="store_true",
