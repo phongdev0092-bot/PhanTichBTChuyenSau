@@ -4,5 +4,14 @@ __pycache__
 *.pyc
 debug_shots
 *.log
+logs/
 session.pkl
 .env
+.env.*
+!.env.example
+branch_tables.json
+accounts.json
+user_config.json
+dist/
+build/
+*.zip
