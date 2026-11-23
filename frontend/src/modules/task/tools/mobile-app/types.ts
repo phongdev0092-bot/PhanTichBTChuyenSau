@@ -47,23 +47,6 @@ export interface MobileAppMeta {
   }
 }
 
-export interface FullEmployeeProfile {
-  code: string
-  name: string
-  status: string
-  email: string
-  area: string
-  partner: string
-  block: string
-  inside: string
-  mobisale: string
-  cccd: string
-  address: string
-  phone: string
-  startDate: string
-  avatar: string
-}
-
 export interface StaffOption {
   name: string
   partner: string
@@ -101,32 +84,6 @@ export interface TrackedRequest {
   updatedAt?: string
   timestamp: number
   dateStr: string
-}
-
-export interface ScheduleMemberRow {
-  mail: string
-  hoTen: string
-  msnv: string
-  isMe: boolean
-  days: Record<number, string>
-}
-
-export interface BlockScheduleData {
-  found: boolean
-  message?: string
-  mail: string
-  msnv: string
-  hoTen: string
-  doiTac: string
-  block: string
-  soLuongNhanSuTrongBlock: number
-  lichBlock: ScheduleMemberRow[]
-}
-
-export interface SuggestEmployeeItem {
-  mail: string
-  hoTen: string
-  block: string
 }
 
 export interface Search360Result {

@@ -5,7 +5,6 @@ import {
   ExternalLink,
   FlaskConical,
   RefreshCw,
-  ShieldCheck,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -34,10 +33,9 @@ const MobileAppTool: React.FC = () => {
   const requestHistory = useRequestHistory(meta?.user.email ?? '')
 
   const rawSection = searchParams.get('section')
-  const activeSection: MobileAppSectionId =
-    isValidMobileAppSection(rawSection) && rawSection !== 'net-tools'
-      ? rawSection
-      : DEFAULT_MOBILE_APP_SECTION
+  const activeSection: MobileAppSectionId = isValidMobileAppSection(rawSection)
+    ? rawSection
+    : DEFAULT_MOBILE_APP_SECTION
 
   const navigateSection = useCallback(
     (sectionId: MobileAppSectionId) => {
@@ -91,25 +89,18 @@ const MobileAppTool: React.FC = () => {
           {MOBILE_APP_SECTIONS.map((sec) => {
             const Icon = sec.icon
             const isSelected = sec.id === activeSection
-            const isDisabled = Boolean(sec.disabled)
             return (
               <button
                 key={sec.id}
                 type="button"
                 role="tab"
                 aria-selected={isSelected}
-                aria-disabled={isDisabled}
-                disabled={isDisabled}
-                onClick={() => {
-                  if (!isDisabled) navigateSection(sec.id)
-                }}
+                onClick={() => navigateSection(sec.id)}
                 className={cn(
                   'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  isDisabled
-                    ? 'cursor-not-allowed text-muted-foreground/60 opacity-70'
-                    : isSelected
-                      ? 'bg-primary text-primary-foreground shadow-xs'
-                      : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                  isSelected
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                 )}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -120,14 +111,6 @@ const MobileAppTool: React.FC = () => {
                     className="h-4 px-1.5 text-[9.5px] font-semibold tabular-nums leading-none"
                   >
                     {requestHistory.pendingLiveCount}
-                  </Badge>
-                )}
-                {sec.badgeKey && (
-                  <Badge
-                    variant="secondary"
-                    className="h-4 px-1.5 text-[9.5px] font-semibold leading-none"
-                  >
-                    {t(sec.badgeKey)}
                   </Badge>
                 )}
               </button>
@@ -232,7 +215,7 @@ const MobileAppTool: React.FC = () => {
           onRequestCreated={requestHistory.addRequest}
           onGoToRequests={() => navigateSection('requests')}
         />
-      ) : activeSection === 'requests' && meta ? (
+      ) : meta ? (
         <RequestsView
           userEmail={meta.user.email}
           dryRun={dryRun}
@@ -249,40 +232,7 @@ const MobileAppTool: React.FC = () => {
           onClearAll={requestHistory.clearAll}
           onLookupById={requestHistory.lookupExistingById}
         />
-      ) : (
-        <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-primary" />
-              <h2 className="text-sm font-semibold text-foreground">
-                {t(`mobileApp.sec${activeSection.charAt(0).toUpperCase()}${activeSection.slice(1)}`)}
-              </h2>
-              <Badge variant="outline" className="text-[10.5px]">
-                {meta?.user.email} • {meta?.user.role}
-              </Badge>
-            </div>
-            <Badge
-              variant={dryRun ? 'secondary' : 'default'}
-              className="text-[10.5px]"
-            >
-              {dryRun ? t('mobileApp.modeDryRun') : t('mobileApp.modeLive')}
-            </Badge>
-          </div>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {t('mobileApp.scaffoldReadyDesc')}
-          </p>
-          <div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => navigateSection('requests')}
-            >
-              {t('mobileApp.goToRequests')}
-            </Button>
-          </div>
-        </div>
-      )}
+      ) : null}
     </div>
   )
 }
