@@ -23,6 +23,13 @@ DEFAULT_BRANCHES = [
     "Sài Gòn 1",
 ]
 
+# Danh sách trắng biến môi trường được phép tham chiếu từ branch_tables.json
+ALLOWED_DB_URL_ENVS = frozenset({
+    "DEFAULT_DB_URL",
+    "OTHER_UNIT_DB_URL",
+    "OTHER_UNIT_POOLER_URL",
+})
+
 _SG01_ALIASES = {
     "", "all", "default",
     "sg01", "sg1", "sg_01", "sg_1",
@@ -74,16 +81,40 @@ def get_bt_table_name(branch_name: str | None = None) -> str:
     return slug if slug.startswith("bt_") else f"bt_{slug}"
 
 
+def _resolve_db_url_env(entry: dict | None, sg01: bool, branch_label: str = "") -> str:
+    """Chỉ chấp nhận db_url_env nằm trong ALLOWED_DB_URL_ENVS; bỏ qua mọi trường db_url cũ."""
+    default_env = "DEFAULT_DB_URL" if sg01 else "OTHER_UNIT_DB_URL"
+    if not isinstance(entry, dict):
+        return default_env
+    raw_env = str(entry.get("db_url_env") or "").strip()
+    if not raw_env:
+        return default_env
+    if raw_env not in ALLOWED_DB_URL_ENVS:
+        log.warning(
+            "Bỏ qua db_url_env không nằm trong whitelist '%s' cho đơn vị '%s'; dùng mặc định %s",
+            raw_env,
+            branch_label,
+            default_env,
+        )
+        return default_env
+    return raw_env
+
+
 def get_branch_bt_info(branch_name: str | None = None) -> dict:
     """Trả về thông tin kết nối DB và tên bảng Bảo Trì cho đơn vị."""
     sg01 = is_sg01_branch(branch_name)
     table_name = get_bt_table_name(branch_name)
-    db_url = getattr(config, "DEFAULT_DB_URL", "") if sg01 else getattr(config, "OTHER_UNIT_DB_URL", "")
+    mapping = load_branch_table_map()
+    norm_key = unicodedata.normalize("NFC", str(branch_name or "").strip())
+    entry = mapping.get(norm_key) if norm_key else None
+    db_url_env = _resolve_db_url_env(entry, sg01, norm_key or "SG01")
+    db_url = (os.getenv(db_url_env) or getattr(config, db_url_env, "") or "").strip()
     return {
         "branch": str(branch_name).strip() if branch_name else "SG01",
         "is_sg01": sg01,
         "table_name": table_name,
         "db_url": db_url,
+        "db_url_env": db_url_env,
     }
 
 
@@ -101,8 +132,16 @@ def load_branch_table_map() -> dict:
 
 def save_branch_table_map(mapping: dict) -> bool:
     try:
+        sanitized: dict = {}
+        for k, v in (mapping or {}).items():
+            if isinstance(v, dict):
+                # Không bao giờ ghi trường db_url chứa mật khẩu xuống đĩa
+                clean_entry = {ek: ev for ek, ev in v.items() if ek != "db_url"}
+                sanitized[k] = clean_entry
+            else:
+                sanitized[k] = v
         with open(BRANCH_TABLES_FILE, "w", encoding="utf-8") as f:
-            json.dump(mapping, f, ensure_ascii=False, indent=2)
+            json.dump(sanitized, f, ensure_ascii=False, indent=2)
         return True
     except Exception as e:
         log.error(f"Lỗi ghi branch_tables.json: {e}")
@@ -173,11 +212,11 @@ def add_branch(branch_name: str) -> tuple[bool, str, list[str]]:
     info = get_branch_bt_info(branch_name)
     tbl = info["table_name"]
 
-    # Lưu mapping vào branch_tables.json
+    # Lưu mapping vào branch_tables.json (chỉ lưu tên biến env, không lưu URL kèm mật khẩu)
     mapping = load_branch_table_map()
     mapping[branch_name] = {
         "table_name": tbl,
-        "db_url": info["db_url"],
+        "db_url_env": info["db_url_env"],
         "is_sg01": info["is_sg01"],
     }
     save_branch_table_map(mapping)
