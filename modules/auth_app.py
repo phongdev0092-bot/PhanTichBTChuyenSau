@@ -27,7 +27,7 @@ import gspread
 import jwt
 import requests as http_requests
 from dotenv import load_dotenv
-from flask import Blueprint, jsonify, make_response, request
+from flask import Blueprint, g, jsonify, make_response, request
 from google.oauth2.service_account import Credentials
 
 def _get_base_dir() -> str:
@@ -61,15 +61,16 @@ COOKIE_NAME = "mybae_session"
 CACHE_TTL_SEC = 60.0
 OTP_TTL_SEC = 300.0
 OTP_MAX_ATTEMPTS = 5
-OTP_VERIFY_LOCK_SEC = 600.0
-OTP_PER_EMAIL_PER_HOUR = 3
-LOGIN_MAX_FAILS = 5
-LOGIN_LOCK_SEC = 300.0
-EMAIL_MAX_FAILS = 20
+OTP_VERIFY_LOCK_SEC = 300.0       # Khóa xác minh OTP tự mở sau 5 phút
+OTP_PER_EMAIL_PER_HOUR = 5        # Nới thoáng từ 3 -> 5 lần/giờ/email
+LOGIN_MAX_FAILS = 10              # Nới thoáng từ 5 -> 10 lần sai/IP+email
+LOGIN_LOCK_SEC = 300.0            # Khóa đăng nhập tự mở sau 5 phút
+EMAIL_MAX_FAILS = 30              # Nới thoáng từ 20 -> 30 lần sai/giờ/email
 EMAIL_LOCK_WINDOW_SEC = 3600.0
-EMAIL_LOCK_SEC = 1800.0
-IP_CHECK_LIMIT = 15
+EMAIL_LOCK_SEC = 300.0            # Khóa theo email tự mở sau 5 phút (thay vì 30 phút)
+IP_CHECK_LIMIT = 60               # Nới thoáng từ 15 -> 60 lượt/phút/IP cho NAT văn phòng
 IP_CHECK_WINDOW_SEC = 60.0
+SLIDING_RENEW_RATIO = 0.5         # Gia hạn cookie phiên khi còn dưới 50% thời hạn
 MAX_PASSWORD_BYTES = 72
 AUTH_DELAY_SEC = 0.35
 
@@ -151,9 +152,9 @@ def _trust_proxy_headers() -> bool:
 
 def _get_login_ip_limit() -> int:
     try:
-        return max(1, int(_env("AUTH_LOGIN_IP_LIMIT", "60") or "60"))
+        return max(1, int(_env("AUTH_LOGIN_IP_LIMIT", "120") or "120"))
     except ValueError:
-        return 60
+        return 120
 
 
 def _get_login_ip_window_sec() -> float:
@@ -165,9 +166,9 @@ def _get_login_ip_window_sec() -> float:
 
 def _get_otp_request_ip_limit() -> int:
     try:
-        return max(1, int(_env("AUTH_OTP_REQUEST_IP_LIMIT", "10") or "10"))
+        return max(1, int(_env("AUTH_OTP_REQUEST_IP_LIMIT", "20") or "20"))
     except ValueError:
-        return 10
+        return 20
 
 
 def _get_force_refresh_cooldown_sec() -> float:
@@ -406,6 +407,107 @@ def _clear_login_failures(ip: str, email: str) -> None:
         if email:
             _email_failures.pop(email, None)
             _email_locked_until.pop(email, None)
+
+
+def admin_unlock_locks(email: str = "", ip: str = "") -> dict[str, int]:
+    """Admin mở khóa thủ công các khóa đăng nhập / OTP theo email và/hoặc IP."""
+    norm_email = normalize_email(email)
+    clean_ip = str(ip or "").strip()
+    cleared_login = 0
+    cleared_otp = 0
+    cleared_ip_hits = 0
+
+    with _rate_lock:
+        if norm_email:
+            for k in list(_login_locked_until.keys()):
+                if k.endswith(f"|{norm_email}"):
+                    _login_locked_until.pop(k, None)
+                    cleared_login += 1
+            for k in list(_login_failures.keys()):
+                if k.endswith(f"|{norm_email}"):
+                    _login_failures.pop(k, None)
+            if _email_locked_until.pop(norm_email, None) is not None:
+                cleared_login += 1
+            _email_failures.pop(norm_email, None)
+
+        if clean_ip:
+            prefix = f"{clean_ip}|"
+            for k in list(_login_locked_until.keys()):
+                if k.startswith(prefix):
+                    _login_locked_until.pop(k, None)
+                    cleared_login += 1
+            for k in list(_login_failures.keys()):
+                if k.startswith(prefix):
+                    _login_failures.pop(k, None)
+            for bucket in ("login_ip", "request_otp_ip", "check_email"):
+                fk = f"{bucket}:{clean_ip}"
+                if _ip_hits.pop(fk, None) is not None:
+                    cleared_ip_hits += 1
+                _ip_hit_windows.pop(fk, None)
+
+    if norm_email:
+        with _otp_lock:
+            if _otp_verify_locked_until.pop(norm_email, None) is not None:
+                cleared_otp += 1
+            _otp_email_sends.pop(norm_email, None)
+            _otp_store.pop(norm_email, None)
+
+    return {
+        "login_locks": cleared_login,
+        "otp_locks": cleared_otp,
+        "ip_buckets": cleared_ip_hits,
+    }
+
+
+def _list_active_locks() -> dict[str, list[dict[str, Any]]]:
+    now = time.monotonic()
+    login_locks: list[dict[str, Any]] = []
+    email_locks: list[dict[str, Any]] = []
+    otp_locks: list[dict[str, Any]] = []
+
+    with _rate_lock:
+        for k, until in list(_login_locked_until.items()):
+            if until > now:
+                ip_part, _, mail_part = k.partition("|")
+                login_locks.append(
+                    {
+                        "ip": ip_part,
+                        "email": mail_part,
+                        "remaining_sec": max(1, int(math.ceil(until - now))),
+                    }
+                )
+            else:
+                _login_locked_until.pop(k, None)
+                _login_failures.pop(k, None)
+        for mail, until in list(_email_locked_until.items()):
+            if until > now:
+                email_locks.append(
+                    {
+                        "email": mail,
+                        "remaining_sec": max(1, int(math.ceil(until - now))),
+                    }
+                )
+            else:
+                _email_locked_until.pop(mail, None)
+                _email_failures.pop(mail, None)
+
+    with _otp_lock:
+        for mail, until in list(_otp_verify_locked_until.items()):
+            if until > now:
+                otp_locks.append(
+                    {
+                        "email": mail,
+                        "remaining_sec": max(1, int(math.ceil(until - now))),
+                    }
+                )
+            else:
+                _otp_verify_locked_until.pop(mail, None)
+
+    return {
+        "login_locks": login_locks,
+        "email_locks": email_locks,
+        "otp_locks": otp_locks,
+    }
 
 
 # ── Tầng truy cập Google Sheet (có thể mock khi test) ────────────────────────
@@ -662,12 +764,15 @@ def _send_otp_async(to_email: str, otp_code: str, ip: str) -> None:
 
 
 def _consume_otp_email_quota(email: str, ip: str) -> bool:
-    """Áp dụng cùng giới hạn 3 lần/giờ cho mọi email (kể cả email không tồn tại)."""
+    """Áp dụng cùng giới hạn OTP/giờ cho mọi email (kể cả email không tồn tại)."""
     now = time.monotonic()
     with _otp_lock:
-        if _otp_verify_locked_until.get(email, 0.0) > now:
+        lock_until = _otp_verify_locked_until.get(email, 0.0)
+        if lock_until > now:
             _audit("otp_issue_blocked_locked", email, ip)
             return False
+        if lock_until:
+            _otp_verify_locked_until.pop(email, None)
         email_sends = [t for t in _otp_email_sends.get(email, []) if now - t < 3600.0]
         if len(email_sends) >= OTP_PER_EMAIL_PER_HOUR:
             _otp_email_sends[email] = email_sends
@@ -725,19 +830,26 @@ def _issue_and_send_otp(email: str, ip: str, quota_consumed: bool = False) -> No
 def _verify_otp(email: str, otp_input: str, ip: str = "") -> tuple[bool, str, bool]:
     """Trả về (ok, error_msg, is_locked)."""
     now = time.monotonic()
+    lock_minutes = max(1, int(round(OTP_VERIFY_LOCK_SEC / 60.0)))
     with _otp_lock:
-        if _otp_verify_locked_until.get(email, 0.0) > now:
+        lock_until = _otp_verify_locked_until.get(email, 0.0)
+        if lock_until > now:
             _audit("otp_verify_blocked_locked", email, ip)
-            return False, "Nhập sai OTP quá nhiều lần. Vui lòng thử lại sau 10 phút", True
+            return False, f"Nhập sai OTP quá nhiều lần. Vui lòng thử lại sau {lock_minutes} phút", True
+        if lock_until:
+            _otp_verify_locked_until.pop(email, None)
 
     otp_clean = str(otp_input or "").strip()
     if not re.fullmatch(r"\d{6}", otp_clean):
         return False, "Mã OTP phải gồm đúng 6 chữ số", False
 
     with _otp_lock:
-        if _otp_verify_locked_until.get(email, 0.0) > now:
+        lock_until = _otp_verify_locked_until.get(email, 0.0)
+        if lock_until > now:
             _audit("otp_verify_blocked_locked", email, ip)
-            return False, "Nhập sai OTP quá nhiều lần. Vui lòng thử lại sau 10 phút", True
+            return False, f"Nhập sai OTP quá nhiều lần. Vui lòng thử lại sau {lock_minutes} phút", True
+        if lock_until:
+            _otp_verify_locked_until.pop(email, None)
 
         rec = _otp_store.get(email)
         if not rec or rec["expires_at"] < now:
@@ -755,15 +867,15 @@ def _verify_otp(email: str, otp_input: str, ip: str = "") -> tuple[bool, str, bo
             _otp_store.pop(email, None)
             _otp_verify_locked_until[email] = now + OTP_VERIFY_LOCK_SEC
             _audit("otp_verify_locked", email, ip, f"lock_sec={int(OTP_VERIFY_LOCK_SEC)}")
-            return False, "Nhập sai OTP quá 5 lần, mã đã bị hủy và tạm khóa xác minh 10 phút", True
+            return False, f"Nhập sai OTP quá {OTP_MAX_ATTEMPTS} lần, mã đã bị hủy và tạm khóa xác minh {lock_minutes} phút", True
         return False, "Mã OTP không đúng hoặc đã hết hạn", False
 
 
 # ── JWT & Session Cookie ─────────────────────────────────────────────────────
 def _issue_session_token(user_rec: dict[str, Any], email: str, remember: bool) -> tuple[str, int]:
     secret = _get_secret_key()
-    hours = int(_env("SESSION_HOURS", "8") or "8")
-    days = int(_env("REMEMBER_DAYS", "7") or "7")
+    hours = int(_env("SESSION_HOURS", "12") or "12")
+    days = int(_env("REMEMBER_DAYS", "14") or "14")
     ttl_sec = days * 86400 if remember else hours * 3600
     now_ts = int(time.time())
     pwd_hash = user_rec.get("password_hash") or ""
@@ -773,6 +885,8 @@ def _issue_session_token(user_rec: dict[str, Any], email: str, remember: bool) -
         "branch": user_rec["branch"],
         "role": user_rec["role"],
         "pwd_version": _pwd_version(pwd_hash) if pwd_hash else "",
+        "remember": bool(remember),
+        "ttl": int(ttl_sec),
         "iat": now_ts,
         "exp": now_ts + ttl_sec,
     }
@@ -835,12 +949,37 @@ def _verify_current_session() -> tuple[dict[str, str] | None, str]:
     if not hmac.compare_digest(str(claims.get("pwd_version") or ""), expected_ver):
         return None, ""
 
+    # Sliding session: tự động gia hạn cookie phiên khi người dùng đang hoạt động và đã qua 50% thời hạn
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    using_cookie = not auth_header.lower().startswith("bearer ") and bool(request.cookies.get(COOKIE_NAME))
+    if using_cookie:
+        now_ts = int(time.time())
+        exp_ts = int(claims.get("exp") or 0)
+        iat_ts = int(claims.get("iat") or 0)
+        ttl_sec = int(claims.get("ttl") or max(0, exp_ts - iat_ts))
+        remaining = exp_ts - now_ts
+        if ttl_sec > 0 and remaining < int(ttl_sec * SLIDING_RENEW_RATIO):
+            remember = bool(claims.get("remember", ttl_sec >= 86400))
+            new_token, new_ttl = _issue_session_token(user_rec, email, remember)
+            g._auth_sliding_cookie = (new_token, new_ttl)
+
     return _public_user(user_rec, email), email
+
+
+def apply_sliding_session_cookie(response):
+    """Đính kèm cookie phiên đã gia hạn (nếu _verify_current_session() đánh dấu cần gia hạn)."""
+    pending = getattr(g, "_auth_sliding_cookie", None)
+    if pending and response.status_code < 400:
+        new_token, new_ttl = pending
+        _attach_session_cookie(response, new_token, new_ttl)
+        g._auth_sliding_cookie = None
+    return response
 
 
 # ── CORS riêng cho Blueprint xác thực ────────────────────────────────────────
 @auth_bp.after_request
 def _apply_auth_cors(response):
+    apply_sliding_session_cookie(response)
     origin = (request.headers.get("Origin") or "").strip().rstrip("/")
     if origin and origin in _get_cors_origins():
         response.headers["Access-Control-Allow-Origin"] = origin
@@ -1242,3 +1381,43 @@ def me():
     if not user:
         return jsonify({"authenticated": False, "user": None}), 401
     return jsonify({"authenticated": True, "user": user}), 200
+
+
+@auth_bp.route("/admin/locks", methods=["GET", "OPTIONS"])
+def admin_list_locks():
+    if request.method == "OPTIONS":
+        return make_response("", 204)
+    user, _ = _verify_current_session()
+    if not user:
+        return jsonify({"success": False, "error": "Chưa đăng nhập"}), 401
+    if user.get("role") != "Admin":
+        return jsonify({"success": False, "error": "Chỉ tài khoản quyền Admin mới được xem danh sách khóa"}), 403
+    return jsonify({"success": True, "locks": _list_active_locks()}), 200
+
+
+@auth_bp.route("/admin/unlock", methods=["POST", "OPTIONS"])
+def admin_unlock():
+    if request.method == "OPTIONS":
+        return make_response("", 204)
+    if not _check_origin_csrf():
+        return jsonify({"success": False, "error": "Origin không hợp lệ"}), 403
+    user, admin_email = _verify_current_session()
+    if not user:
+        return jsonify({"success": False, "error": "Chưa đăng nhập"}), 401
+    if user.get("role") != "Admin":
+        return jsonify({"success": False, "error": "Chỉ tài khoản quyền Admin mới được mở khóa thủ công"}), 403
+
+    data = request.get_json(silent=True) or {}
+    target_email = normalize_email(data.get("email"))
+    target_ip = str(data.get("ip") or "").strip()
+    if not target_email and not target_ip:
+        return jsonify({"success": False, "error": "Vui lòng nhập email hoặc IP cần mở khóa"}), 400
+
+    cleared = admin_unlock_locks(email=target_email, ip=target_ip)
+    _audit(
+        "admin_unlock",
+        target_email or "-",
+        _get_client_ip(),
+        f"by={_mask_email(admin_email)} ip={target_ip or '-'} cleared={cleared}",
+    )
+    return jsonify({"success": True, "cleared": cleared, "message": "Đã mở khóa thành công"}), 200

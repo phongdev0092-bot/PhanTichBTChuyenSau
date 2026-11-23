@@ -57,8 +57,8 @@ class RequestOtpPrivacyTests(unittest.TestCase):
             self.assertEqual(mock_async.call_count, 1)
             self.assertEqual(mock_async.call_args[0][0], "exists@fpt.net")
 
-            # Gọi thêm 3 lần nữa cho email KHÔNG tồn tại -> lần thứ 4 (tổng) bị chặn bởi quota 3 lần/giờ
-            for _ in range(3):
+            # Gọi thêm OTP_PER_EMAIL_PER_HOUR lần nữa cho email KHÔNG tồn tại -> vượt ngưỡng sẽ bị chặn bởi quota chung
+            for _ in range(auth_app.OTP_PER_EMAIL_PER_HOUR):
                 r = self.client.post("/api/auth/request_otp", json={"email": "missing@fpt.net"})
                 self.assertEqual(r.status_code, 200)
 

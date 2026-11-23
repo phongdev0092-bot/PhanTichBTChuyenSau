@@ -36,13 +36,14 @@ class OtpVerifyLockTests(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertFalse(locked, f"Should not lock on attempt {i + 1}")
 
-            # Lần thứ 5 -> hủy OTP, khóa 10 phút và ghi log otp_verify_locked
+            # Lần thứ 5 -> hủy OTP, khóa 5 phút (300s) và ghi log otp_verify_locked
             ok5, err5, locked5 = auth_app._verify_otp(self.email, "000000", ip="127.0.0.1")
             self.assertFalse(ok5)
             self.assertTrue(locked5)
-            self.assertIn("10 phút", err5)
+            self.assertIn("5 phút", err5)
             self.assertNotIn(self.email, auth_app._otp_store)
-            self.assertGreater(auth_app._otp_verify_locked_until.get(self.email, 0.0), time.monotonic() + 500.0)
+            self.assertGreater(auth_app._otp_verify_locked_until.get(self.email, 0.0), time.monotonic() + 250.0)
+            self.assertLessEqual(auth_app._otp_verify_locked_until.get(self.email, 0.0), time.monotonic() + 305.0)
 
             events = [call.args[0] for call in mock_audit.call_args_list]
             self.assertIn("otp_verify_locked", events)
