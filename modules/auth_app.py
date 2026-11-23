@@ -71,6 +71,8 @@ EMAIL_LOCK_SEC = 300.0            # Khóa theo email tự mở sau 5 phút (thay
 IP_CHECK_LIMIT = 60               # Nới thoáng từ 15 -> 60 lượt/phút/IP cho NAT văn phòng
 IP_CHECK_WINDOW_SEC = 60.0
 SLIDING_RENEW_RATIO = 0.5         # Gia hạn cookie phiên khi còn dưới 50% thời hạn
+KNOWN_IP_TTL_SEC = 30 * 86400.0   # Ghi nhớ IP đăng nhập thành công tối đa 30 ngày (trong RAM)
+KNOWN_IP_MAX_PER_EMAIL = 20
 MAX_PASSWORD_BYTES = 72
 AUTH_DELAY_SEC = 0.35
 
@@ -176,6 +178,19 @@ def _get_force_refresh_cooldown_sec() -> float:
         return max(0.0, float(_env("AUTH_FORCE_REFRESH_COOLDOWN_SEC", "15") or "15"))
     except ValueError:
         return 15.0
+
+
+def _get_session_absolute_sec() -> int:
+    """Hạn tuyệt đối tối đa của phiên (mặc định 168 giờ = 7 ngày), không vượt REMEMBER_DAYS."""
+    try:
+        abs_hours = max(1, int(_env("AUTH_SESSION_ABSOLUTE_HOURS", "168") or "168"))
+    except ValueError:
+        abs_hours = 168
+    try:
+        rem_days = max(1, int(_env("REMEMBER_DAYS", "14") or "14"))
+    except ValueError:
+        rem_days = 14
+    return min(abs_hours * 3600, rem_days * 86400)
 
 
 def _get_client_ip() -> str:
@@ -290,6 +305,8 @@ _login_failures: dict[str, list[float]] = {}       # key: f"{ip}|{email}"
 _login_locked_until: dict[str, float] = {}
 _email_failures: dict[str, list[float]] = {}       # key: email
 _email_locked_until: dict[str, float] = {}
+_email_warnings: dict[str, dict[str, Any]] = {}    # key: email -> {"until": ts, "fail_count": int, "last_ip": ip}
+_known_good_ips: dict[str, dict[str, float]] = {}  # key: email -> {ip: last_ok_ts}
 _ip_hits: dict[str, list[float]] = {}              # key: f"{bucket}:{ip}"
 _ip_hit_windows: dict[str, float] = {}             # key: f"{bucket}:{ip}" -> window_sec
 _last_rate_prune_at: float = 0.0
@@ -360,7 +377,37 @@ def _rate_limited_response(retry_after: int):
     return resp
 
 
+def _is_known_good_ip_locked(email: str, ip: str, now: float) -> bool:
+    """Kiểm tra IP đã từng đăng nhập thành công cho email này chưa (gọi trong _rate_lock)."""
+    if not email or not ip:
+        return False
+    ip_map = _known_good_ips.get(email)
+    if not ip_map:
+        return False
+    # Dọn IP quá hạn
+    expired = [k for k, ts in ip_map.items() if now - ts > KNOWN_IP_TTL_SEC]
+    for k in expired:
+        ip_map.pop(k, None)
+    return ip in ip_map
+
+
+def _record_known_good_ip(email: str, ip: str) -> None:
+    """Ghi nhận IP đã đăng nhập thành công cho email để không bị chặn bởi email-wide flood từ IP lạ."""
+    if not email or not ip:
+        return
+    now = time.monotonic()
+    with _rate_lock:
+        ip_map = _known_good_ips.setdefault(email, {})
+        ip_map[ip] = now
+        if len(ip_map) > KNOWN_IP_MAX_PER_EMAIL:
+            oldest = min(ip_map.items(), key=lambda kv: kv[1])[0]
+            ip_map.pop(oldest, None)
+
+
 def _is_login_locked(ip: str, email: str) -> bool:
+    """Khóa theo cặp (IP, email) là chính.
+    Khóa toàn email (EMAIL_MAX_FAILS) KHÔNG chặn người dùng hợp lệ từ IP đã từng đăng nhập thành công.
+    """
     now = time.monotonic()
     key = f"{ip}|{email}"
     with _rate_lock:
@@ -374,16 +421,22 @@ def _is_login_locked(ip: str, email: str) -> bool:
         if email:
             e_until = _email_locked_until.get(email, 0.0)
             if e_until > now:
+                # Nếu là IP quen đã từng đăng nhập thành công -> KHÔNG chặn!
+                if _is_known_good_ip_locked(email, ip, now):
+                    return False
                 return True
             if e_until:
                 _email_locked_until.pop(email, None)
                 _email_failures.pop(email, None)
+                _email_warnings.pop(email, None)
         return False
 
 
 def _record_login_failure(ip: str, email: str) -> None:
     now = time.monotonic()
     key = f"{ip}|{email}"
+    should_warn_audit = False
+    fail_count = 0
     with _rate_lock:
         arr = [t for t in _login_failures.get(key, []) if now - t < LOGIN_LOCK_SEC]
         arr.append(now)
@@ -396,7 +449,19 @@ def _record_login_failure(ip: str, email: str) -> None:
             e_arr.append(now)
             _email_failures[email] = e_arr
             if len(e_arr) >= EMAIL_MAX_FAILS:
+                prev_warn = _email_warnings.get(email)
                 _email_locked_until[email] = now + EMAIL_LOCK_SEC
+                _email_warnings[email] = {
+                    "until": now + EMAIL_LOCK_SEC,
+                    "fail_count": len(e_arr),
+                    "last_ip": ip,
+                }
+                fail_count = len(e_arr)
+                if not prev_warn or (len(e_arr) == EMAIL_MAX_FAILS) or (len(e_arr) % 10 == 0):
+                    should_warn_audit = True
+
+    if should_warn_audit and email:
+        _audit("email_attack_warning", email, ip, f"fails_1h={fail_count} known_ip_exempt=true")
 
 
 def _clear_login_failures(ip: str, email: str) -> None:
@@ -405,8 +470,8 @@ def _clear_login_failures(ip: str, email: str) -> None:
         _login_failures.pop(key, None)
         _login_locked_until.pop(key, None)
         if email:
-            _email_failures.pop(email, None)
-            _email_locked_until.pop(email, None)
+            # Chỉ xóa lỗi của cặp (ip, email); nếu đang có cảnh báo flood từ IP lạ thì vẫn giữ log/cảnh báo cho Admin
+            pass
 
 
 def admin_unlock_locks(email: str = "", ip: str = "") -> dict[str, int]:
@@ -429,6 +494,7 @@ def admin_unlock_locks(email: str = "", ip: str = "") -> dict[str, int]:
             if _email_locked_until.pop(norm_email, None) is not None:
                 cleared_login += 1
             _email_failures.pop(norm_email, None)
+            _email_warnings.pop(norm_email, None)
 
         if clean_ip:
             prefix = f"{clean_ip}|"
@@ -463,6 +529,7 @@ def _list_active_locks() -> dict[str, list[dict[str, Any]]]:
     now = time.monotonic()
     login_locks: list[dict[str, Any]] = []
     email_locks: list[dict[str, Any]] = []
+    email_warnings: list[dict[str, Any]] = []
     otp_locks: list[dict[str, Any]] = []
 
     with _rate_lock:
@@ -481,15 +548,20 @@ def _list_active_locks() -> dict[str, list[dict[str, Any]]]:
                 _login_failures.pop(k, None)
         for mail, until in list(_email_locked_until.items()):
             if until > now:
-                email_locks.append(
-                    {
-                        "email": mail,
-                        "remaining_sec": max(1, int(math.ceil(until - now))),
-                    }
-                )
+                warn = _email_warnings.get(mail) or {}
+                entry = {
+                    "email": mail,
+                    "remaining_sec": max(1, int(math.ceil(until - now))),
+                    "fail_count": int(warn.get("fail_count") or len(_email_failures.get(mail, []))),
+                    "last_ip": str(warn.get("last_ip") or ""),
+                    "known_ip_exempt": True,
+                }
+                email_locks.append(entry)
+                email_warnings.append(entry)
             else:
                 _email_locked_until.pop(mail, None)
                 _email_failures.pop(mail, None)
+                _email_warnings.pop(mail, None)
 
     with _otp_lock:
         for mail, until in list(_otp_verify_locked_until.items()):
@@ -506,6 +578,7 @@ def _list_active_locks() -> dict[str, list[dict[str, Any]]]:
     return {
         "login_locks": login_locks,
         "email_locks": email_locks,
+        "email_warnings": email_warnings,
         "otp_locks": otp_locks,
     }
 
@@ -872,12 +945,22 @@ def _verify_otp(email: str, otp_input: str, ip: str = "") -> tuple[bool, str, bo
 
 
 # ── JWT & Session Cookie ─────────────────────────────────────────────────────
-def _issue_session_token(user_rec: dict[str, Any], email: str, remember: bool) -> tuple[str, int]:
+def _issue_session_token(
+    user_rec: dict[str, Any],
+    email: str,
+    remember: bool,
+    *,
+    abs_exp: int | None = None,
+) -> tuple[str, int]:
     secret = _get_secret_key()
     hours = int(_env("SESSION_HOURS", "12") or "12")
     days = int(_env("REMEMBER_DAYS", "14") or "14")
-    ttl_sec = days * 86400 if remember else hours * 3600
+    abs_sec = _get_session_absolute_sec()
+    ttl_sec = min(days * 86400 if remember else hours * 3600, abs_sec)
     now_ts = int(time.time())
+    effective_abs_exp = int(abs_exp) if abs_exp is not None else (now_ts + abs_sec)
+    exp_ts = min(now_ts + ttl_sec, effective_abs_exp)
+    cookie_max_age = max(1, exp_ts - now_ts)
     pwd_hash = user_rec.get("password_hash") or ""
     payload = {
         "sub": email,
@@ -887,11 +970,12 @@ def _issue_session_token(user_rec: dict[str, Any], email: str, remember: bool) -
         "pwd_version": _pwd_version(pwd_hash) if pwd_hash else "",
         "remember": bool(remember),
         "ttl": int(ttl_sec),
+        "abs_exp": effective_abs_exp,
         "iat": now_ts,
-        "exp": now_ts + ttl_sec,
+        "exp": exp_ts,
     }
     token = jwt.encode(payload, secret, algorithm="HS256")
-    return token, ttl_sec
+    return token, cookie_max_age
 
 
 def _public_user(user_rec: dict[str, Any], email: str) -> dict[str, str]:
@@ -949,19 +1033,30 @@ def _verify_current_session() -> tuple[dict[str, str] | None, str]:
     if not hmac.compare_digest(str(claims.get("pwd_version") or ""), expected_ver):
         return None, ""
 
-    # Sliding session: tự động gia hạn cookie phiên khi người dùng đang hoạt động và đã qua 50% thời hạn
+    now_ts = int(time.time())
+    exp_ts = int(claims.get("exp") or 0)
+    iat_ts = int(claims.get("iat") or 0)
+    abs_exp_ts = int(claims.get("abs_exp") or 0)
+    effective_abs_exp = abs_exp_ts if abs_exp_ts > 0 else (iat_ts + _get_session_absolute_sec() if iat_ts > 0 else 0)
+    if effective_abs_exp > 0 and now_ts >= effective_abs_exp:
+        return None, ""
+
+    # Sliding session: tự động gia hạn cookie phiên khi người dùng đang hoạt động và đã qua 50% thời hạn,
+    # nhưng TUYỆT ĐỐI không vượt quá hạn tuyệt đối abs_exp (AUTH_SESSION_ABSOLUTE_HOURS / REMEMBER_DAYS).
     auth_header = (request.headers.get("Authorization") or "").strip()
     using_cookie = not auth_header.lower().startswith("bearer ") and bool(request.cookies.get(COOKIE_NAME))
     if using_cookie:
-        now_ts = int(time.time())
-        exp_ts = int(claims.get("exp") or 0)
-        iat_ts = int(claims.get("iat") or 0)
         ttl_sec = int(claims.get("ttl") or max(0, exp_ts - iat_ts))
         remaining = exp_ts - now_ts
-        if ttl_sec > 0 and remaining < int(ttl_sec * SLIDING_RENEW_RATIO):
+        if ttl_sec > 0 and remaining < int(ttl_sec * SLIDING_RENEW_RATIO) and exp_ts < effective_abs_exp:
             remember = bool(claims.get("remember", ttl_sec >= 86400))
-            new_token, new_ttl = _issue_session_token(user_rec, email, remember)
-            g._auth_sliding_cookie = (new_token, new_ttl)
+            new_token, new_max_age = _issue_session_token(
+                user_rec,
+                email,
+                remember,
+                abs_exp=effective_abs_exp,
+            )
+            g._auth_sliding_cookie = (new_token, new_max_age)
 
     return _public_user(user_rec, email), email
 
@@ -1112,6 +1207,7 @@ def setup_password():
         rec["password_hash"] = new_hash
         rec["h_kind"] = "hash"
 
+    _record_known_good_ip(email, ip)
     _audit("setup_password_ok", email, ip)
     token, ttl_sec = _issue_session_token(rec, email, remember)
     body: dict[str, Any] = {"success": True, "user": _public_user(rec, email)}
@@ -1269,6 +1365,7 @@ def login():
         return jsonify({"success": False, "error": "Email hoặc mật khẩu không đúng"}), 401
 
     _clear_login_failures(ip, email)
+    _record_known_good_ip(email, ip)
     _audit("login_ok", email, ip)
     token, ttl_sec = _issue_session_token(rec, email, remember)
     body: dict[str, Any] = {"success": True, "user": _public_user(rec, email)}

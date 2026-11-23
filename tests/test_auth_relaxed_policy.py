@@ -59,6 +59,8 @@ class AuthRelaxedPolicyTests(unittest.TestCase):
             auth_app._login_locked_until.clear()
             auth_app._email_failures.clear()
             auth_app._email_locked_until.clear()
+            auth_app._email_warnings.clear()
+            auth_app._known_good_ips.clear()
         with auth_app._otp_lock:
             auth_app._otp_store.clear()
             auth_app._otp_verify_locked_until.clear()
@@ -156,10 +158,16 @@ class AuthRelaxedPolicyTests(unittest.TestCase):
              patch.object(auth_app, "get_directory", return_value=self.fake_dir):
             os.environ.pop("SESSION_HOURS", None)
             os.environ.pop("REMEMBER_DAYS", None)
-            _, ttl_normal = auth_app._issue_session_token(self.fake_dir["staff@fpt.net"], "staff@fpt.net", False)
-            _, ttl_remember = auth_app._issue_session_token(self.fake_dir["staff@fpt.net"], "staff@fpt.net", True)
+            os.environ.pop("AUTH_SESSION_ABSOLUTE_HOURS", None)
+            tok_normal, ttl_normal = auth_app._issue_session_token(self.fake_dir["staff@fpt.net"], "staff@fpt.net", False)
+            tok_remember, ttl_remember = auth_app._issue_session_token(self.fake_dir["staff@fpt.net"], "staff@fpt.net", True)
+            # Mặc định SESSION_HOURS=12, AUTH_SESSION_ABSOLUTE_HOURS=168 (7 ngày), không vượt REMEMBER_DAYS=14
             self.assertEqual(ttl_normal, 12 * 3600)
-            self.assertEqual(ttl_remember, 14 * 86400)
+            self.assertEqual(ttl_remember, 168 * 3600)
+            claims_normal = jwt.decode(tok_normal, self.secret, algorithms=["HS256"])
+            self.assertEqual(claims_normal["abs_exp"] - claims_normal["iat"], 168 * 3600)
+            claims_rem = jwt.decode(tok_remember, self.secret, algorithms=["HS256"])
+            self.assertEqual(claims_rem["exp"], claims_rem["abs_exp"])
 
             # 1) Cookie mới tạo (>50% TTL còn lại) -> /me KHÔNG cần set-cookie lại
             fresh_token, _ = auth_app._issue_session_token(self.fake_dir["staff@fpt.net"], "staff@fpt.net", False)
@@ -168,8 +176,9 @@ class AuthRelaxedPolicyTests(unittest.TestCase):
             self.assertEqual(r_fresh.status_code, 200)
             self.assertIsNone(r_fresh.headers.get("Set-Cookie"))
 
-            # 2) Cookie đã dùng hơn 50% TTL (còn 4 giờ / 12 giờ) -> /me tự động gia hạn Set-Cookie mới!
+            # 2) Cookie đã dùng hơn 50% TTL (còn 4 giờ / 12 giờ) -> /me tự động gia hạn Set-Cookie mới, giữ nguyên abs_exp!
             now_ts = int(time.time())
+            orig_abs_exp = now_ts + 100 * 3600
             aging_payload = {
                 "sub": "staff@fpt.net",
                 "name": "Staff User",
@@ -178,6 +187,7 @@ class AuthRelaxedPolicyTests(unittest.TestCase):
                 "pwd_version": auth_app._pwd_version(self.pw_hash),
                 "remember": False,
                 "ttl": 12 * 3600,
+                "abs_exp": orig_abs_exp,
                 "iat": now_ts - 8 * 3600,
                 "exp": now_ts + 4 * 3600,
             }
@@ -188,6 +198,10 @@ class AuthRelaxedPolicyTests(unittest.TestCase):
             set_cookie = r_renew.headers.get("Set-Cookie") or ""
             self.assertIn(f"{auth_app.COOKIE_NAME}=", set_cookie)
             self.assertIn("HttpOnly", set_cookie)
+            renewed_val = set_cookie.split(f"{auth_app.COOKIE_NAME}=", 1)[1].split(";", 1)[0]
+            renewed_claims = jwt.decode(renewed_val, self.secret, algorithms=["HS256"])
+            self.assertEqual(renewed_claims["abs_exp"], orig_abs_exp)
+            self.assertLessEqual(renewed_claims["exp"], orig_abs_exp)
 
             # 3) Dùng Authorization: Bearer -> KHÔNG set cookie gia hạn
             self.client.delete_cookie(auth_app.COOKIE_NAME)
@@ -197,6 +211,143 @@ class AuthRelaxedPolicyTests(unittest.TestCase):
             )
             self.assertEqual(r_bearer.status_code, 200)
             self.assertIsNone(r_bearer.headers.get("Set-Cookie"))
+
+    def test_04_forty_wrong_logins_from_stranger_ips_never_lock_known_ip_and_warn_admin(self) -> None:
+        fast_hash = bcrypt.hashpw(b"ValidPass123", bcrypt.gensalt(rounds=4)).decode("utf-8")
+        fast_dir = {
+            "admin@fpt.net": {**self.fake_dir["admin@fpt.net"], "password_hash": fast_hash},
+            "staff@fpt.net": {**self.fake_dir["staff@fpt.net"], "password_hash": fast_hash},
+        }
+
+        class _DummyAdapter:
+            def read_h_cell(self, row_index: int) -> str:
+                return fast_hash
+
+        env = {"AUTH_SECRET_KEY": self.secret}
+        known_ip = "10.0.0.50"
+        stranger_ips = ["203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4"]
+
+        with patch.dict(os.environ, env, clear=False), \
+             patch.object(auth_app, "get_directory", return_value=fast_dir), \
+             patch.object(auth_app, "_active_sheet_adapter", return_value=_DummyAdapter()), \
+             patch.object(auth_app, "AUTH_DELAY_SEC", 0.0), \
+             patch.object(auth_app, "_audit") as mock_audit:
+            # 1) Người dùng hợp lệ đăng nhập thành công từ IP quen -> hệ thống ghi nhận known IP
+            r_init = self.client.post(
+                "/api/auth/login",
+                json={"email": "staff@fpt.net", "password": "ValidPass123"},
+                environ_base={"REMOTE_ADDR": known_ip},
+            )
+            self.assertEqual(r_init.status_code, 200)
+
+            # 2) Kẻ tấn công thử sai 40 lần từ 4 IP lạ (mỗi IP 10 lần = 40 lượt)
+            for sip in stranger_ips:
+                for _ in range(10):
+                    r_bad = self.client.post(
+                        "/api/auth/login",
+                        json={"email": "staff@fpt.net", "password": "WrongPassword9"},
+                        environ_base={"REMOTE_ADDR": sip},
+                    )
+                    self.assertIn(r_bad.status_code, (401, 429))
+
+            # Bảo đảm đã vượt ngưỡng EMAIL_MAX_FAILS (30) -> có log cảnh báo email_attack_warning
+            audit_events = [c.args[0] for c in mock_audit.call_args_list]
+            self.assertIn("email_attack_warning", audit_events)
+
+            # 3) IP lạ thứ 5 bị khóa toàn email (429), nhưng người dùng hợp lệ từ IP quen KHÔNG bị khóa (200)!
+            r_stranger5 = self.client.post(
+                "/api/auth/login",
+                json={"email": "staff@fpt.net", "password": "ValidPass123"},
+                environ_base={"REMOTE_ADDR": "203.0.113.99"},
+            )
+            self.assertEqual(r_stranger5.status_code, 429)
+
+            r_legit = self.client.post(
+                "/api/auth/login",
+                json={"email": "staff@fpt.net", "password": "ValidPass123"},
+                environ_base={"REMOTE_ADDR": known_ip},
+            )
+            self.assertEqual(r_legit.status_code, 200)
+            self.assertTrue(r_legit.get_json()["success"])
+
+            # 4) Admin xem /api/auth/admin/locks thấy rõ cảnh báo trong email_warnings
+            admin_token, _ = auth_app._issue_session_token(fast_dir["admin@fpt.net"], "admin@fpt.net", False)
+            r_locks = self.client.get(
+                "/api/auth/admin/locks",
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+            self.assertEqual(r_locks.status_code, 200)
+            locks = r_locks.get_json()["locks"]
+            self.assertEqual(len(locks["email_warnings"]), 1)
+            self.assertEqual(locks["email_warnings"][0]["email"], "staff@fpt.net")
+            self.assertTrue(locks["email_warnings"][0]["known_ip_exempt"])
+            self.assertGreaterEqual(locks["email_warnings"][0]["fail_count"], 30)
+
+    def test_05_sliding_session_absolute_deadline_cap(self) -> None:
+        env = {
+            "AUTH_SECRET_KEY": self.secret,
+            "SESSION_HOURS": "12",
+            "REMEMBER_DAYS": "14",
+            "AUTH_SESSION_ABSOLUTE_HOURS": "168",
+        }
+        with patch.dict(os.environ, env, clear=False), \
+             patch.object(auth_app, "get_directory", return_value=self.fake_dir):
+            # 1) AUTH_SESSION_ABSOLUTE_HOURS không bao giờ vượt REMEMBER_DAYS
+            with patch.dict(os.environ, {"AUTH_SESSION_ABSOLUTE_HOURS": "999", "REMEMBER_DAYS": "5"}, clear=False):
+                self.assertEqual(auth_app._get_session_absolute_sec(), 5 * 86400)
+            with patch.dict(os.environ, {"AUTH_SESSION_ABSOLUTE_HOURS": "48", "REMEMBER_DAYS": "14"}, clear=False):
+                self.assertEqual(auth_app._get_session_absolute_sec(), 48 * 3600)
+
+            # 2) Khi gần chạm abs_exp (còn 2h tới abs_exp, exp hiện tại còn 1h < 50% TTL 12h):
+            # sliding renewal chỉ gia hạn TỐI ĐA bằng abs_exp (không vượt quá 2h!)
+            now_ts = int(time.time())
+            near_abs_exp = now_ts + 2 * 3600
+            near_payload = {
+                "sub": "staff@fpt.net",
+                "name": "Staff User",
+                "branch": "SG01",
+                "role": "User",
+                "pwd_version": auth_app._pwd_version(self.pw_hash),
+                "remember": False,
+                "ttl": 12 * 3600,
+                "abs_exp": near_abs_exp,
+                "iat": now_ts - 166 * 3600,
+                "exp": now_ts + 1 * 3600,
+            }
+            near_token = jwt.encode(near_payload, self.secret, algorithm="HS256")
+            self.client.set_cookie(auth_app.COOKIE_NAME, near_token)
+            r_capped = self.client.get("/api/auth/me")
+            self.assertEqual(r_capped.status_code, 200)
+            sc = r_capped.headers.get("Set-Cookie") or ""
+            self.assertIn(f"{auth_app.COOKIE_NAME}=", sc)
+            capped_tok = sc.split(f"{auth_app.COOKIE_NAME}=", 1)[1].split(";", 1)[0]
+            capped_claims = jwt.decode(capped_tok, self.secret, algorithms=["HS256"])
+            self.assertEqual(capped_claims["exp"], near_abs_exp)
+            self.assertEqual(capped_claims["abs_exp"], near_abs_exp)
+
+            # 3) Khi cookie đã đạt exp == abs_exp -> KHÔNG gia hạn thêm nữa
+            self.client.set_cookie(auth_app.COOKIE_NAME, capped_tok)
+            r_at_cap = self.client.get("/api/auth/me")
+            self.assertEqual(r_at_cap.status_code, 200)
+            self.assertIsNone(r_at_cap.headers.get("Set-Cookie"))
+
+            # 4) Khi vượt abs_exp (kể cả exp vẫn chưa hết) -> từ chối 401
+            expired_abs_payload = {
+                "sub": "staff@fpt.net",
+                "name": "Staff User",
+                "branch": "SG01",
+                "role": "User",
+                "pwd_version": auth_app._pwd_version(self.pw_hash),
+                "remember": False,
+                "ttl": 12 * 3600,
+                "abs_exp": now_ts - 10,
+                "iat": now_ts - 169 * 3600,
+                "exp": now_ts + 3600,
+            }
+            expired_abs_token = jwt.encode(expired_abs_payload, self.secret, algorithm="HS256")
+            self.client.set_cookie(auth_app.COOKIE_NAME, expired_abs_token)
+            r_expired = self.client.get("/api/auth/me")
+            self.assertEqual(r_expired.status_code, 401)
 
 
 if __name__ == "__main__":
