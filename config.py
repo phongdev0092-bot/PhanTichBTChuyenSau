@@ -89,6 +89,20 @@ MOBILE_APP_TAP_DIEM_SHEET_ID = _env(
 )
 MOBILE_APP_TAP_DIEM_SHEET_GID = _env("MOBILE_APP_TAP_DIEM_SHEET_GID", "1396352881")
 MOBILE_APP_DRY_RUN = _env("MOBILE_APP_DRY_RUN", "false").lower() in ("1", "true", "yes")
+DEFAULT_MOBILE_APP_LIVE_TASKS = "BYPASS,CLEAR,MYBAE"
+
+
+def parse_mobile_app_live_tasks(raw: str | None = None) -> frozenset[str]:
+    """Đọc danh sách tác vụ được phép gửi thật từ biến môi trường MOBILE_APP_LIVE_TASKS.
+    Mặc định chỉ mở Nhóm (1): BYPASS, CLEAR, MYBAE. Mọi tác vụ ngoài danh sách bị server ép Dry-run.
+    """
+    if raw is None:
+        env_val = os.getenv("MOBILE_APP_LIVE_TASKS")
+        raw = DEFAULT_MOBILE_APP_LIVE_TASKS if env_val is None else env_val
+    return frozenset(item.strip().upper() for item in str(raw).split(",") if item.strip())
+
+
+MOBILE_APP_LIVE_TASKS: frozenset[str] = parse_mobile_app_live_tasks()
 MOBILE_APP_MAX_IMAGE_CHARS = int(_env("MOBILE_APP_MAX_IMAGE_CHARS", "2800000") or "2800000")
 
 # Các biến môi trường bắt buộc khi khởi động server

@@ -168,9 +168,6 @@ _VI_DIACRITICS_RE = re.compile(
     r"ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]"
 )
 MANUAL_MAX_BATCH = 30
-# Các nhóm 1, 2, 3 đều đã mở khóa theo cấu hình MOBILE_APP_DRY_RUN chung trên máy chủ.
-GROUP2_DRY_RUN_ONLY = False
-GROUP3_DRY_RUN_ONLY = False
 
 # Cache nhẹ CSV trong RAM (60s) để tránh spam Google Sheets
 _csv_cache: dict[str, tuple[float, list[list[str]]]] = {}
@@ -286,6 +283,25 @@ def _is_dry_run(body: dict[str, Any] | None = None) -> bool:
     return False
 
 
+def _get_live_tasks() -> frozenset[str]:
+    """Trả về tập tên tác vụ được phép gửi thật theo config.MOBILE_APP_LIVE_TASKS."""
+    val = getattr(config, "MOBILE_APP_LIVE_TASKS", None)
+    if isinstance(val, (set, frozenset, list, tuple)):
+        return frozenset(str(x).strip().upper() for x in val if str(x).strip())
+    return config.parse_mobile_app_live_tasks(None if val is None else str(val))
+
+
+def _is_task_live_allowed(task_type: str) -> bool:
+    return task_type.strip().upper() in _get_live_tasks()
+
+
+def _effective_task_dry_run(task_type: str, body: dict[str, Any] | None = None) -> bool:
+    """Ép dry-run nếu MOBILE_APP_DRY_RUN=true, client chọn thử, hoặc task ngoài MOBILE_APP_LIVE_TASKS."""
+    if _is_dry_run(body):
+        return True
+    return not _is_task_live_allowed(task_type)
+
+
 def _has_other_email_override(body: dict[str, Any], session_email: str) -> bool:
     norm_session = session_email.strip().lower()
     for key in _FORBIDDEN_EMAIL_OVERRIDE_KEYS:
@@ -364,13 +380,15 @@ def _clean_shd(raw: Any) -> str:
 @mobile_app_bp.route("/meta", methods=["GET", "OPTIONS"])
 def get_meta():
     user = g.mobile_app_user
+    live_tasks = _get_live_tasks()
     return jsonify(
         {
             "ok": True,
             "user": user,
             "dry_run_default": config.MOBILE_APP_DRY_RUN,
-            "group2_dry_run_only": GROUP2_DRY_RUN_ONLY,
-            "group3_dry_run_only": GROUP3_DRY_RUN_ONLY,
+            "live_tasks": sorted(live_tasks),
+            "group2_dry_run_only": not ({"MANUAL", "SPAM"} <= live_tasks),
+            "group3_dry_run_only": not ({"RESETMAC", "RECALL_PORT"} <= live_tasks),
             "manual_max_batch": MANUAL_MAX_BATCH,
             "gas_configured": bool(config.MOBILE_APP_GAS_URL),
             "max_image_chars": config.MOBILE_APP_MAX_IMAGE_CHARS,
@@ -443,7 +461,7 @@ def submit_task():
     role = user.get("role", "User")
     body = request.get_json(silent=True) or {}
     task_type = str(body.get("taskType") or "").strip().upper()
-    dry_run = _is_dry_run(body)
+    dry_run = _effective_task_dry_run(task_type, body)
 
     if task_type == "OSP":
         if role != "Admin":
@@ -563,7 +581,7 @@ def submit_task():
         gas_payload.update({"action": "myBaeSubmit", "shd": display_shd, "cause1": cause1, "image": image})
 
     elif task_type == "MANUAL":
-        effective_dry = True if GROUP2_DRY_RUN_ONLY else dry_run
+        effective_dry = dry_run
         raw_items = body.get("items")
         if raw_items is None:
             # Tương thích gửi 1 dòng đơn lẻ
@@ -813,8 +831,6 @@ def submit_task():
         )
 
     elif task_type == "SPAM":
-        if GROUP2_DRY_RUN_ONLY:
-            dry_run = True
         target_id = str(body.get("targetType") or "POOL").strip()
         target_opt = next((o for o in OPTIMIZE_TARGET_OPTIONS if o["id"] == target_id), None)
         if not target_opt:
@@ -845,16 +861,12 @@ def submit_task():
         )
 
     elif task_type == "RESETMAC":
-        if GROUP3_DRY_RUN_ONLY:
-            dry_run = True
         if not display_shd or not _SHD_RE.match(display_shd):
             return jsonify({"ok": False, "msg": "Số hợp đồng (SHD) không hợp lệ (4–30 ký tự chữ/số)."}), 400
         task_label = "Reset MAC"
         gas_payload.update({"action": "resetMacSubmit", "shd": display_shd})
 
     elif task_type == "RECALL_PORT":
-        if GROUP3_DRY_RUN_ONLY:
-            dry_run = True
         search_by = str(body.get("searchBy") or "SHD").strip().upper()
         tap_diem = str(body.get("tapDiem") or "").strip().upper()
         raw_port = body.get("port")

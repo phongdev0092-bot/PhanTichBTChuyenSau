@@ -31,12 +31,15 @@ class MobileAppTasksGroup4OspTests(unittest.TestCase):
         self.regular_user = {"email": "ktv04@fpt.net", "name": "KTV 04", "branch": "SG01", "role": "User"}
         self.admin_user = {"email": "admin04@fpt.net", "name": "Admin 04", "branch": "SG01", "role": "Admin"}
         self._orig_dry = config.MOBILE_APP_DRY_RUN
+        self._orig_live_tasks = config.MOBILE_APP_LIVE_TASKS
         config.MOBILE_APP_DRY_RUN = False
+        config.MOBILE_APP_LIVE_TASKS = config.parse_mobile_app_live_tasks(config.DEFAULT_MOBILE_APP_LIVE_TASKS)
         with mobile_api._dedup_lock:
             mobile_api._recent_task_submits.clear()
 
     def tearDown(self) -> None:
         config.MOBILE_APP_DRY_RUN = self._orig_dry
+        config.MOBILE_APP_LIVE_TASKS = self._orig_live_tasks
 
     def test_01_non_admin_is_strictly_blocked_403(self) -> None:
         with patch("modules.mobile_app_api._verify_current_session", return_value=(self.regular_user, self.regular_user["email"])):
@@ -65,7 +68,27 @@ class MobileAppTasksGroup4OspTests(unittest.TestCase):
                 meta["options"]["ospActions"],
                 ["Điều chuyển OSP", "Khởi tạo OSP", "Hủy OSP"],
             )
-            self.assertFalse(meta["group3_dry_run_only"])
+            self.assertEqual(meta["live_tasks"], ["BYPASS", "CLEAR", "MYBAE"])
+            self.assertTrue(meta["group2_dry_run_only"])
+            self.assertTrue(meta["group3_dry_run_only"])
+
+            # Mặc định OSP nằm ngoài MOBILE_APP_LIVE_TASKS -> kể cả Admin gửi dry_run=False vẫn bị ép Dry-run!
+            r_locked = self.client.post(
+                "/api/task/mobile-app/tasks/submit",
+                json={
+                    "taskType": "OSP",
+                    "shd": "SGH900099",
+                    "ospActionType": "Điều chuyển OSP",
+                    "dry_run": False,
+                },
+                headers=SAME_ORIGIN,
+            )
+            self.assertEqual(r_locked.status_code, 200)
+            self.assertTrue(r_locked.get_json()["dry_run"])
+            self.assertTrue(r_locked.get_json()["id"].startswith("DRY-OSP-"))
+
+            # Khi thêm OSP vào MOBILE_APP_LIVE_TASKS -> cho phép Admin chạy chế độ thật
+            config.MOBILE_APP_LIVE_TASKS = frozenset({"BYPASS", "CLEAR", "MYBAE", "OSP"})
 
             # SHD không hợp lệ -> 400
             r_bad_shd = self.client.post(

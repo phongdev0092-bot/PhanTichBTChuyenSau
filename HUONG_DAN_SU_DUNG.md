@@ -283,6 +283,7 @@ AUTH_SECRET_KEY=<điền vào .env>
 
 # Phân hệ Task — MobileAPP (chỉ gồm Công việc & Yêu cầu; Lịch trực/Hồ sơ/NetTools đã tách riêng)
 MOBILE_APP_DRY_RUN=false
+MOBILE_APP_LIVE_TASKS=BYPASS,CLEAR,MYBAE
 MOBILE_APP_GAS_URL=<điền vào .env>
 MOBILE_APP_MAX_IMAGE_CHARS=2800000
 ```

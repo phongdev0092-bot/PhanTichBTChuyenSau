@@ -43,6 +43,8 @@ export const OspAdminPanel: React.FC<OspAdminPanelProps> = ({
 }) => {
   const { t } = useLanguage()
   const isAdmin = meta.user.role === 'Admin'
+  const taskLockedDryRun = !(meta.live_tasks || []).includes('OSP')
+  const effectiveDryRun = taskLockedDryRun || dryRun
   const actions = meta.options.ospActions
 
   const [ospActionType, setOspActionType] = useState(actions[0] || 'Điều chuyển OSP')
@@ -102,7 +104,7 @@ export const OspAdminPanel: React.FC<OspAdminPanelProps> = ({
         shd: cleanShd,
         ospActionType,
         note: cleanNote,
-        dry_run: dryRun,
+        dry_run: effectiveDryRun,
       })
       const now = formatNowStrings()
       const isDryResp = Boolean(res.dry_run)
@@ -146,6 +148,16 @@ export const OspAdminPanel: React.FC<OspAdminPanelProps> = ({
 
   return (
     <div className="space-y-4">
+      {taskLockedDryRun && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300"
+        >
+          <FlaskConical className="h-4 w-4 shrink-0" />
+          <span>{t('mobileApp.taskLockedDryRunBanner')}</span>
+        </div>
+      )}
+
       <div
         role="note"
         className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
@@ -277,7 +289,7 @@ export const OspAdminPanel: React.FC<OspAdminPanelProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
           <span className="text-[11px] text-muted-foreground">
-            {dryRun ? t('mobileApp.submitDryHint') : t('mobileApp.ospConfirmHint')}
+            {effectiveDryRun ? t('mobileApp.submitDryHint') : t('mobileApp.ospConfirmHint')}
           </span>
           <Button
             type="submit"
@@ -285,7 +297,7 @@ export const OspAdminPanel: React.FC<OspAdminPanelProps> = ({
             disabled={submitting}
             className="h-8 gap-1.5 px-4 text-xs"
           >
-            {dryRun ? (
+            {effectiveDryRun ? (
               <FlaskConical className="h-3.5 w-3.5" />
             ) : (
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -293,7 +305,7 @@ export const OspAdminPanel: React.FC<OspAdminPanelProps> = ({
             <span>
               {submitting
                 ? t('common.processing')
-                : dryRun
+                : effectiveDryRun
                   ? t('mobileApp.submitDryBtn')
                   : t('mobileApp.ospSubmitBtn')}
             </span>
@@ -310,17 +322,31 @@ export const OspAdminPanel: React.FC<OspAdminPanelProps> = ({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              {dryRun ? (
+              {effectiveDryRun ? (
                 <FlaskConical className="h-4 w-4 text-amber-600 dark:text-amber-400" />
               ) : (
-                <ShieldCheck className="h-4 w-4 text-primary" />
+                <ShieldAlert className="h-4 w-4 text-destructive" />
               )}
               <span>{t('mobileApp.ospConfirmTitle')}</span>
             </DialogTitle>
             <DialogDescription>
-              {dryRun ? t('mobileApp.dryRunBanner') : t('mobileApp.ospConfirmDesc')}
+              {effectiveDryRun ? t('mobileApp.taskLockedDryRunBanner') : t('mobileApp.ospConfirmDesc')}
             </DialogDescription>
           </DialogHeader>
+
+          <div
+            className={cn(
+              'flex items-start gap-2 rounded-lg border px-3 py-2 text-xs font-medium',
+              effectiveDryRun
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                : 'border-destructive/40 bg-destructive/10 text-destructive'
+            )}
+          >
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              {effectiveDryRun ? t('mobileApp.taskLockedDryRunBanner') : t('mobileApp.ospStrongWarning')}
+            </span>
+          </div>
 
           <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs space-y-1.5 tabular-nums">
             <div className="flex justify-between gap-2">
@@ -361,7 +387,7 @@ export const OspAdminPanel: React.FC<OspAdminPanelProps> = ({
             >
               {submitting
                 ? t('common.processing')
-                : dryRun
+                : effectiveDryRun
                   ? t('mobileApp.submitDryBtn')
                   : t('mobileApp.ospConfirmSubmitBtn')}
             </Button>

@@ -41,7 +41,8 @@ export const ResetMacPanel: React.FC<ResetMacPanelProps> = ({
   onGoToRequests,
 }) => {
   const { t } = useLanguage()
-  const effectiveDryRun = Boolean(meta.group3_dry_run_only) || dryRun
+  const taskLockedDryRun = !(meta.live_tasks || []).includes('RESETMAC')
+  const effectiveDryRun = taskLockedDryRun || dryRun
 
   const [shd, setShd] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
@@ -121,13 +122,13 @@ export const ResetMacPanel: React.FC<ResetMacPanelProps> = ({
 
   return (
     <div className="space-y-4">
-      {meta.group3_dry_run_only && (
+      {taskLockedDryRun && (
         <div
-          role="note"
+          role="status"
           className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300"
         >
           <FlaskConical className="h-4 w-4 shrink-0" />
-          <span>{t('mobileApp.group3DryRunOnlyNote')}</span>
+          <span>{t('mobileApp.taskLockedDryRunBanner')}</span>
         </div>
       )}
 

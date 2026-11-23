@@ -46,7 +46,8 @@ export const RecallPortPanel: React.FC<RecallPortPanelProps> = ({
   onGoToRequests,
 }) => {
   const { t } = useLanguage()
-  const effectiveDryRun = Boolean(meta.group3_dry_run_only) || dryRun
+  const taskLockedDryRun = !(meta.live_tasks || []).includes('RECALL_PORT')
+  const effectiveDryRun = taskLockedDryRun || dryRun
   const causes = meta.options.recallPortCauses
   const ports = meta.options.ports
 
@@ -210,13 +211,13 @@ export const RecallPortPanel: React.FC<RecallPortPanelProps> = ({
 
   return (
     <div className="space-y-4">
-      {meta.group3_dry_run_only && (
+      {taskLockedDryRun && (
         <div
-          role="note"
+          role="status"
           className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300"
         >
           <FlaskConical className="h-4 w-4 shrink-0" />
-          <span>{t('mobileApp.group3DryRunOnlyNote')}</span>
+          <span>{t('mobileApp.taskLockedDryRunBanner')}</span>
         </div>
       )}
 

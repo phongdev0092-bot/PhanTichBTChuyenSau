@@ -31,8 +31,9 @@ class MobileAppTasksGroup2Tests(unittest.TestCase):
         self.user = {"email": "ktv02@fpt.net", "name": "KTV 02", "branch": "SG01", "role": "User"}
         self._orig_dry = config.MOBILE_APP_DRY_RUN
         self._orig_url = config.MOBILE_APP_GAS_URL
-        self._orig_g2_dry = mobile_api.GROUP2_DRY_RUN_ONLY
+        self._orig_live_tasks = config.MOBILE_APP_LIVE_TASKS
         config.MOBILE_APP_DRY_RUN = False
+        config.MOBILE_APP_LIVE_TASKS = config.parse_mobile_app_live_tasks(config.DEFAULT_MOBILE_APP_LIVE_TASKS)
         config.MOBILE_APP_GAS_URL = "https://script.google.com/macros/s/fake-test/exec"
         with mobile_api._dedup_lock:
             mobile_api._recent_task_submits.clear()
@@ -40,13 +41,11 @@ class MobileAppTasksGroup2Tests(unittest.TestCase):
     def tearDown(self) -> None:
         config.MOBILE_APP_DRY_RUN = self._orig_dry
         config.MOBILE_APP_GAS_URL = self._orig_url
-        mobile_api.GROUP2_DRY_RUN_ONLY = self._orig_g2_dry
+        config.MOBILE_APP_LIVE_TASKS = self._orig_live_tasks
 
-    def test_01_group2_unlock_and_dry_run_guard(self) -> None:
-        # Nhóm (2) đã mở khóa mặc định (theo MOBILE_APP_DRY_RUN chung)
-        self.assertFalse(mobile_api.GROUP2_DRY_RUN_ONLY)
-        # Khi bật khóa GROUP2_DRY_RUN_ONLY=True -> ép Dry-run, không gọi GAS
-        mobile_api.GROUP2_DRY_RUN_ONLY = True
+    def test_01_group2_forced_dry_run_by_default_outside_live_tasks(self) -> None:
+        # Mặc định MOBILE_APP_LIVE_TASKS chỉ gồm Nhóm 1 (BYPASS, CLEAR, MYBAE) -> Nhóm 2 bị ép Dry-run!
+        self.assertEqual(config.MOBILE_APP_LIVE_TASKS, frozenset({"BYPASS", "CLEAR", "MYBAE"}))
         with patch("modules.mobile_app_api._verify_current_session", return_value=(self.user, self.user["email"])), \
              patch("modules.mobile_app_api._post_gas") as mock_gas:
             r_man = self.client.post(
@@ -143,7 +142,7 @@ class MobileAppTasksGroup2Tests(unittest.TestCase):
             self.assertTrue(d2["results"][1]["ok"])
 
     def test_03_manual_batch_live_mock_gas_partial_failure_releases_only_failed_dedup(self) -> None:
-        mobile_api.GROUP2_DRY_RUN_ONLY = False
+        config.MOBILE_APP_LIVE_TASKS = frozenset({"BYPASS", "CLEAR", "MYBAE", "MANUAL"})
         with patch("modules.mobile_app_api._verify_current_session", return_value=(self.user, self.user["email"])):
             mock_resp = {
                 "ok": True,
@@ -184,7 +183,7 @@ class MobileAppTasksGroup2Tests(unittest.TestCase):
                 self.assertNotIn(("ktv02@fpt.net", "MANUAL", "SGH400002|BẢO TRÌ", "live"), mobile_api._recent_task_submits)
 
     def test_04_spam_targets_diacritics_validation_and_live_mock_gas(self) -> None:
-        mobile_api.GROUP2_DRY_RUN_ONLY = False
+        config.MOBILE_APP_LIVE_TASKS = frozenset({"BYPASS", "CLEAR", "MYBAE", "SPAM"})
         with patch("modules.mobile_app_api._verify_current_session", return_value=(self.user, self.user["email"])):
             # Nguyên nhân Khác có dấu tiếng Việt -> từ chối 400 theo đúng quy định Code.gs
             r_bad = self.client.post(

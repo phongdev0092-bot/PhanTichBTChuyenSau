@@ -355,6 +355,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
     return null
   }
 
+  const liveTasks = meta.live_tasks || []
+  const group1TaskLockedDryRun = !liveTasks.includes(activeTask)
+  const effectiveGroup1DryRun = group1TaskLockedDryRun || dryRun
+
   const executeSubmit = async () => {
     if (submittingRef.current) return
     submittingRef.current = true
@@ -372,7 +376,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         image?: string
       } = {
         taskType: activeTask,
-        dry_run: dryRun,
+        dry_run: effectiveGroup1DryRun,
         shd: cleanShd,
       }
       if (activeTask === 'BYPASS') {
@@ -440,7 +444,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       return
     }
     setFormError(null)
-    if (!dryRun) {
+    if (!effectiveGroup1DryRun) {
       // Luôn mở hộp xác nhận rõ tham số trước khi gửi lệnh thật
       setConfirmOpen(true)
       return
@@ -474,12 +478,17 @@ export const TasksView: React.FC<TasksViewProps> = ({
           {visibleCatalog.map((item) => {
             const Icon = item.icon
             const isSelected = item.id === activeTask
+            const isLockedDryRun = item.id !== 'SEARCH_360' && !liveTasks.includes(item.id)
             const badgeText =
-              (item.id === 'MANUAL' || item.id === 'SPAM') && !meta.group2_dry_run_only
-                ? undefined
-                : (item.id === 'RESETMAC' || item.id === 'RECALL_PORT') && !meta.group3_dry_run_only
-                  ? undefined
-                  : item.groupBadge
+              item.id === 'SEARCH_360'
+                ? item.groupBadge
+                : isLockedDryRun
+                  ? item.adminOnly
+                    ? 'Admin • Dry-run'
+                    : 'Dry-run'
+                  : item.adminOnly
+                    ? 'Admin'
+                    : undefined
             return (
               <button
                 key={item.id}
@@ -588,6 +597,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
           />
         ) : (
         <>
+        {group1TaskLockedDryRun && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300"
+          >
+            <FlaskConical className="h-4 w-4 shrink-0" />
+            <span>{t('mobileApp.taskLockedDryRunBanner')}</span>
+          </div>
+        )}
         {/* Thông báo lỗi rõ ràng — không nuốt lỗi */}
         {formError && (
           <div
@@ -805,15 +823,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
           {/* Nút gửi */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
             <span className="text-[11px] text-muted-foreground">
-              {dryRun ? t('mobileApp.submitDryHint') : t('mobileApp.submitLiveHint')}
+              {effectiveGroup1DryRun ? t('mobileApp.submitDryHint') : t('mobileApp.submitLiveHint')}
             </span>
             <Button
               type="submit"
               size="sm"
-              disabled={submitting || imageProcessing || (!dryRun && !meta.gas_configured)}
+              disabled={submitting || imageProcessing || (!effectiveGroup1DryRun && !meta.gas_configured)}
               className="h-8 gap-1.5 px-4 text-xs"
             >
-              {dryRun ? (
+              {effectiveGroup1DryRun ? (
                 <FlaskConical className="h-3.5 w-3.5" />
               ) : (
                 <Send className="h-3.5 w-3.5" />
@@ -821,7 +839,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               <span>
                 {submitting
                   ? t('common.processing')
-                  : dryRun
+                  : effectiveGroup1DryRun
                     ? t('mobileApp.submitDryBtn')
                     : t('mobileApp.submitLiveBtn')}
               </span>

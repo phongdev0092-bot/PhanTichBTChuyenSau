@@ -26,6 +26,7 @@ export interface MobileAppMeta {
     role: string
   }
   dry_run_default: boolean
+  live_tasks: MobileTaskType[]
   group2_dry_run_only: boolean
   group3_dry_run_only?: boolean
   manual_max_batch: number

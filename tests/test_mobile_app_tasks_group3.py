@@ -32,8 +32,9 @@ class MobileAppTasksGroup3Tests(unittest.TestCase):
         self.user = {"email": "ktv03@fpt.net", "name": "KTV 03", "branch": "SG01", "role": "User"}
         self._orig_dry = config.MOBILE_APP_DRY_RUN
         self._orig_url = config.MOBILE_APP_GAS_URL
-        self._orig_g3_dry = mobile_api.GROUP3_DRY_RUN_ONLY
+        self._orig_live_tasks = config.MOBILE_APP_LIVE_TASKS
         config.MOBILE_APP_DRY_RUN = False
+        config.MOBILE_APP_LIVE_TASKS = config.parse_mobile_app_live_tasks(config.DEFAULT_MOBILE_APP_LIVE_TASKS)
         config.MOBILE_APP_GAS_URL = "https://script.google.com/macros/s/fake-test/exec"
         with mobile_api._dedup_lock:
             mobile_api._recent_task_submits.clear()
@@ -41,13 +42,12 @@ class MobileAppTasksGroup3Tests(unittest.TestCase):
     def tearDown(self) -> None:
         config.MOBILE_APP_DRY_RUN = self._orig_dry
         config.MOBILE_APP_GAS_URL = self._orig_url
-        mobile_api.GROUP3_DRY_RUN_ONLY = self._orig_g3_dry
+        config.MOBILE_APP_LIVE_TASKS = self._orig_live_tasks
 
-    def test_01_group3_unlock_and_dry_run_guard(self) -> None:
-        # Nhóm (3) đã mở khóa mặc định (theo MOBILE_APP_DRY_RUN chung)
-        self.assertFalse(mobile_api.GROUP3_DRY_RUN_ONLY)
-        # Khi bật khóa GROUP3_DRY_RUN_ONLY=True -> ép Dry-run, không gọi GAS
-        mobile_api.GROUP3_DRY_RUN_ONLY = True
+    def test_01_group3_forced_dry_run_by_default_outside_live_tasks(self) -> None:
+        # Mặc định MOBILE_APP_LIVE_TASKS chỉ gồm Nhóm 1 -> Nhóm 3 bị ép Dry-run, không gọi GAS!
+        self.assertNotIn("RESETMAC", config.MOBILE_APP_LIVE_TASKS)
+        self.assertNotIn("RECALL_PORT", config.MOBILE_APP_LIVE_TASKS)
         with patch("modules.mobile_app_api._verify_current_session", return_value=(self.user, self.user["email"])), \
              patch("modules.mobile_app_api._post_gas") as mock_gas:
             r_mac = self.client.post(
@@ -82,7 +82,7 @@ class MobileAppTasksGroup3Tests(unittest.TestCase):
             self.assertTrue(r_meta.get_json()["group3_dry_run_only"])
 
     def test_02_reset_mac_validation_dedup_and_live_mock_gas(self) -> None:
-        mobile_api.GROUP3_DRY_RUN_ONLY = False
+        config.MOBILE_APP_LIVE_TASKS = frozenset({"BYPASS", "CLEAR", "MYBAE", "RESETMAC"})
         with patch("modules.mobile_app_api._verify_current_session", return_value=(self.user, self.user["email"])):
             # SHD không hợp lệ -> 400
             r_bad = self.client.post(
@@ -139,7 +139,7 @@ class MobileAppTasksGroup3Tests(unittest.TestCase):
                 self.assertIn("không tạo thêm", d_res["msg"])
 
     def test_03_recall_port_shd_and_tap_diem_validation_and_live_mock_gas(self) -> None:
-        mobile_api.GROUP3_DRY_RUN_ONLY = False
+        config.MOBILE_APP_LIVE_TASKS = frozenset({"BYPASS", "CLEAR", "MYBAE", "RECALL_PORT"})
         with patch("modules.mobile_app_api._verify_current_session", return_value=(self.user, self.user["email"])):
             # Sai port (0, 17, abc, bool) -> 400
             for bad_port in (0, 17, "abc", True, ""):
