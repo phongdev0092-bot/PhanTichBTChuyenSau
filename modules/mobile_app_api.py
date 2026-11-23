@@ -183,13 +183,16 @@ _FORBIDDEN_EMAIL_OVERRIDE_KEYS = (
 
 _DATA_IMAGE_RE = re.compile(r"^data:image/(jpeg|png);base64,[A-Za-z0-9+/=]+$", re.IGNORECASE)
 _SHD_RE = re.compile(r"^[A-Z0-9][A-Z0-9._/-]{3,29}$")
+_SEARCH_360_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9._/\-]{2,39}$")
 _VI_DIACRITICS_RE = re.compile(
     r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ"
     r"ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]"
 )
 MANUAL_MAX_BATCH = 30
-# Nhóm (2) (MANUAL, SPAM) tạm khóa chỉ chạy Dry-run tới khi người dùng duyệt bật gửi thật
-GROUP2_DRY_RUN_ONLY = True
+# Nhóm (2) đã mở khóa theo cấu hình MOBILE_APP_DRY_RUN chung;
+# Nhóm (3) (RESETMAC, RECALL_PORT) tạm khóa chỉ chạy Dry-run tới khi người dùng duyệt bật gửi thật.
+GROUP2_DRY_RUN_ONLY = False
+GROUP3_DRY_RUN_ONLY = True
 
 # Cache nhẹ CSV trong RAM (60s) để tránh spam Google Sheets
 _csv_cache: dict[str, tuple[float, list[list[str]]]] = {}
@@ -454,6 +457,7 @@ def get_meta():
             "user": user,
             "dry_run_default": config.MOBILE_APP_DRY_RUN,
             "group2_dry_run_only": GROUP2_DRY_RUN_ONLY,
+            "group3_dry_run_only": GROUP3_DRY_RUN_ONLY,
             "manual_max_batch": MANUAL_MAX_BATCH,
             "gas_configured": bool(config.MOBILE_APP_GAS_URL),
             "max_image_chars": config.MOBILE_APP_MAX_IMAGE_CHARS,
@@ -671,20 +675,34 @@ def submit_task():
         search_type = str(body.get("searchType") or "Hợp đồng").strip()
         code = _clean_shd(body.get("code") or body.get("shd"))
         if search_type not in SEARCH_360_TYPES:
-            return jsonify({"ok": False, "msg": "Loại tra cứu không hợp lệ."}), 400
-        if not code:
-            return jsonify({"ok": False, "msg": "Vui lòng nhập mã cần tra cứu."}), 400
+            return jsonify({"ok": False, "msg": "Loại tra cứu không hợp lệ (chỉ hỗ trợ Hợp đồng hoặc TSTC)."}), 400
+        if not code or len(code) < 3 or not _SEARCH_360_CODE_RE.match(code):
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "msg": f"Vui lòng nhập mã {search_type} hợp lệ (3–40 ký tự chữ/số, không khoảng trắng).",
+                    }
+                ),
+                400,
+            )
+        _audit_write("task:SEARCH_360", email, True, "ok", 200, f"type={search_type} code={code}")
         return jsonify(
             {
                 "ok": True,
-                "dry_run": dry_run,
+                "dry_run": True,
                 "result": {
                     "type": search_type,
                     "code": code,
                     "queriedBy": email,
                     "queriedAt": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
-                    "status": "Đã ghi nhận tra cứu 360",
-                    "note": "Kết nối tra cứu dữ liệu 360 qua phiên xác thực nền tảng.",
+                    "connected": False,
+                    "isMock": True,
+                    "status": "Chưa kết nối API 360 trực tiếp",
+                    "note": (
+                        "Trên bản MobileApp gốc, màn Tra Cứu 360 đang ở chế độ giao diện mẫu (chưa gắn API 360). "
+                        "Nền tảng không bịa dữ liệu Port/PON giả để tránh thao tác nhầm."
+                    ),
                 },
             }
         )
@@ -1009,30 +1027,43 @@ def submit_task():
         )
 
     elif task_type == "RESETMAC":
+        if GROUP3_DRY_RUN_ONLY:
+            dry_run = True
         if not display_shd or not _SHD_RE.match(display_shd):
-            return jsonify({"ok": False, "msg": "Số hợp đồng (SHD) không hợp lệ."}), 400
+            return jsonify({"ok": False, "msg": "Số hợp đồng (SHD) không hợp lệ (4–30 ký tự chữ/số)."}), 400
         task_label = "Reset MAC"
         gas_payload.update({"action": "resetMacSubmit", "shd": display_shd})
 
     elif task_type == "RECALL_PORT":
+        if GROUP3_DRY_RUN_ONLY:
+            dry_run = True
         search_by = str(body.get("searchBy") or "SHD").strip().upper()
-        tap_diem = str(body.get("tapDiem") or "").strip()
-        port = str(body.get("port") or "").strip()
+        tap_diem = str(body.get("tapDiem") or "").strip().upper()
+        raw_port = body.get("port")
         cause = str(body.get("cause") or "").strip()
-        other = str(body.get("other") or "").strip()
+        other = re.sub(r"\s+", " ", str(body.get("other") or "")).strip()
         if search_by not in ("SHD", "TAP_DIEM"):
             return jsonify({"ok": False, "msg": "Phương thức tra cứu Thu Hồi Port không hợp lệ."}), 400
+        port_int: int | None = None
         if search_by == "SHD":
             if not display_shd or not _SHD_RE.match(display_shd):
-                return jsonify({"ok": False, "msg": "Vui lòng nhập Số hợp đồng hợp lệ."}), 400
+                return jsonify({"ok": False, "msg": "Số hợp đồng (SHD) không hợp lệ (4–30 ký tự chữ/số)."}), 400
         else:
-            if not tap_diem or not port:
-                return jsonify({"ok": False, "msg": "Vui lòng chọn Tập điểm và Port."}), 400
-            display_shd = f"{tap_diem} / P{port}"
+            if not tap_diem or len(tap_diem) > 80:
+                return jsonify({"ok": False, "msg": "Vui lòng chọn hoặc nhập Tập Điểm hợp lệ."}), 400
+            if isinstance(raw_port, bool):
+                return jsonify({"ok": False, "msg": "Vui lòng chọn Port từ 1 đến 16."}), 400
+            try:
+                port_int = int(str(raw_port or "").strip())
+            except ValueError:
+                port_int = None
+            if port_int is None or not (1 <= port_int <= 16):
+                return jsonify({"ok": False, "msg": "Vui lòng chọn Port từ 1 đến 16."}), 400
+            display_shd = f"{tap_diem} (P.{port_int})"
         if cause not in RECALL_PORT_CAUSE_OPTIONS:
             return jsonify({"ok": False, "msg": "Vui lòng chọn nguyên nhân Thu Hồi Port hợp lệ."}), 400
         if cause == "Khác" and not (1 <= len(other) <= 200):
-            return jsonify({"ok": False, "msg": "Vui lòng nhập lý do khác (1–200 ký tự)."}), 400
+            return jsonify({"ok": False, "msg": "Vui lòng điền rõ lý do nguyên nhân khác (1–200 ký tự)."}), 400
         final_cause = f"Khác: {other}" if cause == "Khác" else cause
         task_label = "Thu Hồi Port"
         gas_payload.update(
@@ -1041,9 +1072,9 @@ def submit_task():
                 "searchBy": search_by,
                 "shd": display_shd if search_by == "SHD" else "",
                 "tapDiem": tap_diem if search_by == "TAP_DIEM" else "",
-                "port": port if search_by == "TAP_DIEM" else "",
+                "port": port_int if search_by == "TAP_DIEM" else "",
                 "cause": final_cause,
-                "other": other,
+                "other": other if cause == "Khác" else "",
             }
         )
     else:
@@ -1134,7 +1165,7 @@ def submit_task():
     if isinstance(results, list) and results:
         first = results[0]
         if not first.get("ok"):
-            _release_dedup_slot(email, task_type, display_shd)
+            _release_dedup_slot(email, dedup_task_key, display_shd, dry_run=False)
             _audit_write(f"task:{task_type}", email, False, "rejected", 400, f"shd={display_shd}")
             return jsonify({"ok": False, "msg": first.get("msg") or "Yêu cầu bị hệ thống từ chối."}), 400
         req_id = str(first.get("id") or "")

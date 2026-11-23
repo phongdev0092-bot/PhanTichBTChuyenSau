@@ -27,6 +27,7 @@ export interface MobileAppMeta {
   }
   dry_run_default: boolean
   group2_dry_run_only: boolean
+  group3_dry_run_only?: boolean
   manual_max_batch: number
   gas_configured: boolean
   max_image_chars: number
@@ -126,4 +127,15 @@ export interface SuggestEmployeeItem {
   mail: string
   hoTen: string
   block: string
+}
+
+export interface Search360Result {
+  type: string
+  code: string
+  queriedBy: string
+  queriedAt: string
+  connected?: boolean
+  isMock?: boolean
+  status: string
+  note: string
 }

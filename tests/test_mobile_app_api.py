@@ -306,7 +306,12 @@ class MobileAppApiSecurityTests(unittest.TestCase):
             with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "user@fpt.net")):
                 r = self.client.post(
                     "/api/task/mobile-app/tasks/submit",
-                    json={"taskType": "RESETMAC", "shd": "SGH123456", "dry_run": False},
+                    json={
+                        "taskType": "BYPASS",
+                        "shd": "SGH123456",
+                        "cause2": "Kh di day am tuong",
+                        "dry_run": False,
+                    },
                     headers=SAME_ORIGIN_HEADERS,
                 )
                 self.assertEqual(r.status_code, 503)

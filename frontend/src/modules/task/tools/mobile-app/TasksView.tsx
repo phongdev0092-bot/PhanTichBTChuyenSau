@@ -35,13 +35,24 @@ import { Input } from '@/components/ui/input'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { mobileAppApi } from './api'
 import { ManualBatchPanel } from './ManualBatchPanel'
+import { RecallPortPanel } from './RecallPortPanel'
+import { ResetMacPanel } from './ResetMacPanel'
+import { Search360Panel } from './Search360Panel'
 import { SpamChannelPanel } from './SpamChannelPanel'
 import { formatNowStrings } from './useRequestHistory'
 import type { MobileAppMeta, MobileTaskType, TrackedRequest } from './types'
 
 const SHD_REGEX = /^[A-Z0-9][A-Z0-9._/-]{3,29}$/
 
-type ActiveTaskId = 'BYPASS' | 'CLEAR' | 'MYBAE' | 'MANUAL' | 'SPAM'
+type ActiveTaskId =
+  | 'BYPASS'
+  | 'CLEAR'
+  | 'MYBAE'
+  | 'MANUAL'
+  | 'SPAM'
+  | 'RESETMAC'
+  | 'RECALL_PORT'
+  | 'SEARCH_360'
 
 interface TaskCatalogItem {
   id: MobileTaskType
@@ -96,24 +107,24 @@ const TASK_CATALOG: TaskCatalogItem[] = [
     labelKey: 'mobileApp.taskResetMac',
     descKey: 'mobileApp.taskResetMacDesc',
     icon: RefreshCw,
-    enabled: false,
-    groupBadge: 'Nhóm 3',
+    enabled: true,
+    groupBadge: 'Dry-run',
   },
   {
     id: 'RECALL_PORT',
     labelKey: 'mobileApp.taskRecallPort',
     descKey: 'mobileApp.taskRecallPortDesc',
     icon: Network,
-    enabled: false,
-    groupBadge: 'Nhóm 3',
+    enabled: true,
+    groupBadge: 'Dry-run',
   },
   {
     id: 'SEARCH_360',
     labelKey: 'mobileApp.taskSearch360',
     descKey: 'mobileApp.taskSearch360Desc',
     icon: Search,
-    enabled: false,
-    groupBadge: 'Nhóm 3',
+    enabled: true,
+    groupBadge: 'Tra cứu',
   },
   {
     id: 'OSP',
@@ -460,7 +471,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             </h2>
           </div>
           <Badge variant="secondary" className="text-[10px] tabular-nums">
-            5 / 9
+            8 / 9
           </Badge>
         </div>
 
@@ -471,7 +482,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
             const badgeText =
               (item.id === 'MANUAL' || item.id === 'SPAM') && !meta.group2_dry_run_only
                 ? undefined
-                : item.groupBadge
+                : (item.id === 'RESETMAC' || item.id === 'RECALL_PORT') && !meta.group3_dry_run_only
+                  ? undefined
+                  : item.groupBadge
             return (
               <button
                 key={item.id}
@@ -540,7 +553,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </Badge>
         </div>
 
-        {/* Nếu đang chọn Nhóm (2): render panel chuyên biệt */}
+        {/* Nếu đang chọn Nhóm (2) hoặc Nhóm (3): render panel chuyên biệt */}
         {activeTask === 'MANUAL' ? (
           <ManualBatchPanel
             meta={meta}
@@ -555,6 +568,22 @@ export const TasksView: React.FC<TasksViewProps> = ({
             onRequestCreated={onRequestCreated}
             onGoToRequests={onGoToRequests}
           />
+        ) : activeTask === 'RESETMAC' ? (
+          <ResetMacPanel
+            meta={meta}
+            dryRun={dryRun}
+            onRequestCreated={onRequestCreated}
+            onGoToRequests={onGoToRequests}
+          />
+        ) : activeTask === 'RECALL_PORT' ? (
+          <RecallPortPanel
+            meta={meta}
+            dryRun={dryRun}
+            onRequestCreated={onRequestCreated}
+            onGoToRequests={onGoToRequests}
+          />
+        ) : activeTask === 'SEARCH_360' ? (
+          <Search360Panel meta={meta} />
         ) : (
         <>
         {/* Thông báo lỗi rõ ràng — không nuốt lỗi */}
