@@ -39,16 +39,10 @@ class MobileAppApiSecurityTests(unittest.TestCase):
     def test_01_all_endpoints_require_auth_401(self) -> None:
         endpoints = [
             ("GET", "/api/task/mobile-app/meta"),
-            ("GET", "/api/task/mobile-app/profile"),
-            ("POST", "/api/task/mobile-app/profile"),
             ("GET", "/api/task/mobile-app/staff-list"),
             ("GET", "/api/task/mobile-app/tap-diem"),
             ("POST", "/api/task/mobile-app/tasks/submit"),
             ("POST", "/api/task/mobile-app/tasks/status"),
-            ("GET", "/api/task/mobile-app/schedule/suggestions"),
-            ("GET", "/api/task/mobile-app/schedule/block"),
-            ("POST", "/api/task/mobile-app/schedule/check-day"),
-            ("POST", "/api/task/mobile-app/schedule/register-off"),
         ]
         with patch("modules.mobile_app_api._verify_current_session", return_value=(None, "no_token")):
             for method, path in endpoints:
@@ -93,23 +87,41 @@ class MobileAppApiSecurityTests(unittest.TestCase):
             self.assertEqual(data["preview"]["email"], "real.user@fpt.net")
             mock_gas.assert_not_called()
 
-    def test_04_schedule_mutations_reject_other_email_403(self) -> None:
+    def test_04_removed_schedule_and_profile_routes_return_404_not_spa_html(self) -> None:
+        removed_endpoints = [
+            ("GET", "/api/task/mobile-app/profile"),
+            ("POST", "/api/task/mobile-app/profile"),
+            ("GET", "/api/task/mobile-app/schedule/suggestions"),
+            ("GET", "/api/task/mobile-app/schedule/block"),
+            ("POST", "/api/task/mobile-app/schedule/check-day"),
+            ("POST", "/api/task/mobile-app/schedule/register-off"),
+        ]
         session_user = {"email": "real.user@fpt.net", "name": "Real User", "branch": "SG01", "role": "User"}
-        with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "real.user@fpt.net")), \
-             patch("modules.mobile_app_api._post_gas") as mock_gas:
-            r1 = self.client.post(
-                "/api/task/mobile-app/schedule/check-day",
-                json={"email": "other@fpt.net", "month": 11, "year": 2026, "day": 22},
-                headers=SAME_ORIGIN_HEADERS,
-            )
-            r2 = self.client.post(
-                "/api/task/mobile-app/schedule/register-off",
-                json={"email": "other@fpt.net", "month": 11, "year": 2026, "day": 22, "value": "OFF"},
-                headers=SAME_ORIGIN_HEADERS,
-            )
-            self.assertEqual(r1.status_code, 403)
-            self.assertEqual(r2.status_code, 403)
-            mock_gas.assert_not_called()
+        # Đảm bảo đã gỡ hẳn whitelist profile & cấu hình Sheet lịch trực
+        self.assertFalse(hasattr(mobile_api, "ALLOWED_PROFILE_READ_FIELDS"))
+        self.assertFalse(hasattr(mobile_api, "ALLOWED_PROFILE_UPDATE_FIELDS"))
+        self.assertFalse(hasattr(config, "MOBILE_APP_SCHEDULE_SHEET_ID"))
+        self.assertFalse(hasattr(config, "MOBILE_APP_SCHEDULE_SHEET_GID"))
+
+        with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "real.user@fpt.net")):
+            for method, path in removed_endpoints:
+                if method == "GET":
+                    resp = self.client.get(path)
+                else:
+                    resp = self.client.post(path, json={}, headers=SAME_ORIGIN_HEADERS)
+                self.assertEqual(
+                    resp.status_code,
+                    404,
+                    f"Expected 404 for removed route {method} {path}, got {resp.status_code}",
+                )
+                self.assertNotIn(b'<div id="root"', resp.data)
+
+        # Kiểm tra app.py không có route SPA catch-all nuốt /api/* thành HTML 200
+        app_path = os.path.join(config.get_app_dir(), "app.py")
+        with open(app_path, "r", encoding="utf-8") as f:
+            app_src = f.read()
+        self.assertNotIn('@app.route("/<path:', app_src)
+        self.assertNotIn("@app.route('/<path:", app_src)
 
     def test_05_osp_forbidden_for_regular_user_allowed_for_admin(self) -> None:
         normal_user = {"email": "user@fpt.net", "name": "User", "branch": "SG01", "role": "User"}
@@ -131,32 +143,6 @@ class MobileAppApiSecurityTests(unittest.TestCase):
             )
             self.assertEqual(r_admin.status_code, 200)
             self.assertTrue(r_admin.get_json()["ok"])
-
-    def test_06_profile_post_ignores_role_and_password(self) -> None:
-        session_user = {"email": "user@fpt.net", "name": "User", "branch": "SG01", "role": "User"}
-        with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "user@fpt.net")), \
-             patch("modules.mobile_app_api._post_gas") as mock_gas:
-            r_only_forbidden = self.client.post(
-                "/api/task/mobile-app/profile",
-                json={"data": {"role": "Admin", "password": "hacked", "storedPass": "hacked"}, "dry_run": True},
-                headers=SAME_ORIGIN_HEADERS,
-            )
-            self.assertEqual(r_only_forbidden.status_code, 400)
-
-            r_mixed = self.client.post(
-                "/api/task/mobile-app/profile",
-                json={
-                    "data": {"phone": "0909123456", "role": "Admin", "password": "hacked"},
-                    "dry_run": True,
-                },
-                headers=SAME_ORIGIN_HEADERS,
-            )
-            self.assertEqual(r_mixed.status_code, 200)
-            preview_data = r_mixed.get_json()["preview"]["data"]
-            self.assertEqual(preview_data, {"phone": "0909123456"})
-            self.assertNotIn("role", preview_data)
-            self.assertNotIn("password", preview_data)
-            mock_gas.assert_not_called()
 
     def test_07_config_dry_run_cannot_be_disabled_by_client_and_never_calls_gas(self) -> None:
         config.MOBILE_APP_DRY_RUN = True
