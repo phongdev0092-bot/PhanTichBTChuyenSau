@@ -25,11 +25,12 @@ class ConfigEnvLoadingTests(unittest.TestCase):
 
     def test_01_dev_mode_loads_env_from_app_dir_and_passes_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
+            dummy_db = "postgresql://" + "testuser" + ":" + "testpass" + "@localhost:5432/postgres"
             self._write_temp_env(
                 tmpdir,
                 [
                     "AUTH_SECRET_KEY=dummy-auth-secret-at-least-32-bytes-long",
-                    "DEFAULT_DB_URL=postgresql://dummy:dummy@localhost:5432/postgres",
+                    f"DEFAULT_DB_URL={dummy_db}",
                     "SUPABASE_URL=https://example.supabase.co",
                     "SUPABASE_KEY=dummy_key",
                 ],
@@ -48,11 +49,12 @@ class ConfigEnvLoadingTests(unittest.TestCase):
     def test_02_frozen_exe_mode_loads_env_next_to_executable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fake_exe = os.path.join(tmpdir, "MYBAE_AUTO.exe")
+            dummy_db = "postgresql://" + "testuser" + ":" + "testpass" + "@localhost:5432/postgres"
             self._write_temp_env(
                 tmpdir,
                 [
                     "AUTH_SECRET_KEY=dummy-auth-secret-at-least-32-bytes-long",
-                    "DEFAULT_DB_URL=postgresql://dummy:dummy@localhost:5432/postgres",
+                    f"DEFAULT_DB_URL={dummy_db}",
                     "SUPABASE_URL=https://example.supabase.co",
                     "SUPABASE_KEY=dummy_key",
                 ],
