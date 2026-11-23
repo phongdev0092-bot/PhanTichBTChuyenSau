@@ -141,7 +141,7 @@ def _get_bcrypt_rounds() -> int:
 
 
 def _get_cors_origins() -> set[str]:
-    raw = _env("AUTH_CORS_ORIGINS", "http://localhost:5173")
+    raw = _env("AUTH_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
     return {o.strip().rstrip("/") for o in raw.split(",") if o.strip() and o.strip() != "*"}
 
 

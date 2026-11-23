@@ -29,7 +29,7 @@ const MobileAppTool: React.FC = () => {
   const [meta, setMeta] = useState<MobileAppMeta | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [dryRun, setDryRun] = useState(true)
+  const [dryRun, setDryRun] = useState(false)
   const requestHistory = useRequestHistory(meta?.user.email ?? '')
 
   const rawSection = searchParams.get('section')
@@ -58,9 +58,8 @@ const MobileAppTool: React.FC = () => {
     try {
       const res = await mobileAppApi.getMeta()
       setMeta(res)
-      if (res.dry_run_default) {
-        setDryRun(true)
-      }
+      // Máy chủ quyết định trạng thái dry-run mặc định; chỉ cho chọn thử khi server không ép
+      setDryRun(Boolean(res.dry_run_default))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể tải cấu hình MobileAPP')
     } finally {
@@ -121,25 +120,33 @@ const MobileAppTool: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Nút bật/tắt Chế độ thử (Dry-run) an toàn */}
+          {/* Nút bật/tắt Chế độ thử (Dry-run) — máy chủ quyết định mặc định & ép buộc */}
           <button
             type="button"
             onClick={() => {
               if (!meta?.dry_run_default) setDryRun((v) => !v)
             }}
             disabled={Boolean(meta?.dry_run_default)}
-            title={t('mobileApp.dryRunTooltip')}
+            title={
+              meta?.dry_run_default
+                ? t('mobileApp.dryRunServerForcedTooltip')
+                : t('mobileApp.dryRunTooltip')
+            }
             className={cn(
               'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               dryRun
                 ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
                 : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-              meta?.dry_run_default && 'cursor-not-allowed opacity-80'
+              meta?.dry_run_default && 'cursor-not-allowed opacity-85'
             )}
           >
             <FlaskConical className="h-3.5 w-3.5 shrink-0" />
             <span>
-              {dryRun ? t('mobileApp.modeDryRun') : t('mobileApp.modeLive')}
+              {meta?.dry_run_default
+                ? t('mobileApp.modeDryRunForced')
+                : dryRun
+                  ? t('mobileApp.modeDryRun')
+                  : t('mobileApp.modeLive')}
             </span>
           </button>
 
@@ -163,6 +170,27 @@ const MobileAppTool: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Banner chung hiển thị trên MỌI tab khi Dry-run bật hoặc thiếu MOBILE_APP_GAS_URL */}
+      {!loading && !error && dryRun && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300"
+        >
+          <FlaskConical className="h-4 w-4 shrink-0" />
+          <span>{t('mobileApp.dryRunBanner')}</span>
+        </div>
+      )}
+
+      {!loading && !error && !dryRun && meta && !meta.gas_configured && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{t('mobileApp.gasMissingBanner')}</span>
+        </div>
+      )}
 
       {/* Nội dung khung Chặng 1 */}
       {loading ? (

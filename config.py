@@ -107,7 +107,11 @@ REQUIRED_STARTUP_ENV_VARS: tuple[str, ...] = (
 
 def find_missing_required_env(required: tuple[str, ...] = REQUIRED_STARTUP_ENV_VARS) -> list[str]:
     """Trả về danh sách TÊN các biến môi trường bắt buộc đang thiếu (không trả giá trị)."""
-    return [name for name in required if not (os.getenv(name) or "").strip()]
+    keys = list(required)
+    is_dry_run = (os.getenv("MOBILE_APP_DRY_RUN") or "false").strip().lower() in ("1", "true", "yes")
+    if not is_dry_run and "MOBILE_APP_GAS_URL" not in keys:
+        keys.append("MOBILE_APP_GAS_URL")
+    return [name for name in keys if not (os.getenv(name) or "").strip()]
 
 
 def validate_required_env(required: tuple[str, ...] = REQUIRED_STARTUP_ENV_VARS) -> None:

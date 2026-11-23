@@ -26,6 +26,7 @@ export interface MobileAppMeta {
     role: string
   }
   dry_run_default: boolean
+  gas_configured: boolean
   max_image_chars: number
   max_image_mb: number
   web_portal_url: string

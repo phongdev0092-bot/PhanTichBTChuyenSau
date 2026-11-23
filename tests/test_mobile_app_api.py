@@ -294,5 +294,23 @@ class MobileAppApiSecurityTests(unittest.TestCase):
                 mock_gas.assert_not_called()
 
 
+    def test_12_missing_gas_url_returns_503_in_live_mode(self) -> None:
+        session_user = {"email": "user@fpt.net", "name": "User", "branch": "SG01", "role": "User"}
+        orig_url = config.MOBILE_APP_GAS_URL
+        config.MOBILE_APP_DRY_RUN = False
+        config.MOBILE_APP_GAS_URL = ""
+        try:
+            with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "user@fpt.net")):
+                r = self.client.post(
+                    "/api/task/mobile-app/tasks/submit",
+                    json={"taskType": "RESETMAC", "shd": "SGH123456", "dry_run": False},
+                    headers=SAME_ORIGIN_HEADERS,
+                )
+                self.assertEqual(r.status_code, 503)
+                self.assertIn("MOBILE_APP_GAS_URL", r.get_json()["msg"])
+        finally:
+            config.MOBILE_APP_GAS_URL = orig_url
+
+
 if __name__ == "__main__":
     unittest.main()

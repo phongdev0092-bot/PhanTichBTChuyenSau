@@ -33,12 +33,13 @@ class ConfigEnvLoadingTests(unittest.TestCase):
                     f"DEFAULT_DB_URL={dummy_db}",
                     "SUPABASE_URL=https://example.supabase.co",
                     "SUPABASE_KEY=dummy_key",
+                    "MOBILE_APP_GAS_URL=https://script.google.com/macros/s/dummy/exec",
                 ],
             )
             clean_env = {
                 k: v
                 for k, v in os.environ.items()
-                if k not in config.REQUIRED_STARTUP_ENV_VARS
+                if k not in config.REQUIRED_STARTUP_ENV_VARS and k not in ("MOBILE_APP_GAS_URL", "MOBILE_APP_DRY_RUN")
             }
             with patch.dict(os.environ, clean_env, clear=True), \
                  patch.object(config, "get_app_dir", return_value=tmpdir):
@@ -57,12 +58,13 @@ class ConfigEnvLoadingTests(unittest.TestCase):
                     f"DEFAULT_DB_URL={dummy_db}",
                     "SUPABASE_URL=https://example.supabase.co",
                     "SUPABASE_KEY=dummy_key",
+                    "MOBILE_APP_GAS_URL=https://script.google.com/macros/s/dummy/exec",
                 ],
             )
             clean_env = {
                 k: v
                 for k, v in os.environ.items()
-                if k not in config.REQUIRED_STARTUP_ENV_VARS
+                if k not in config.REQUIRED_STARTUP_ENV_VARS and k not in ("MOBILE_APP_GAS_URL", "MOBILE_APP_DRY_RUN")
             }
             with patch.dict(os.environ, clean_env, clear=True), \
                  patch.object(sys, "frozen", True, create=True), \
@@ -77,7 +79,7 @@ class ConfigEnvLoadingTests(unittest.TestCase):
             clean_env = {
                 k: v
                 for k, v in os.environ.items()
-                if k not in config.REQUIRED_STARTUP_ENV_VARS
+                if k not in config.REQUIRED_STARTUP_ENV_VARS and k not in ("MOBILE_APP_GAS_URL", "MOBILE_APP_DRY_RUN")
             }
             buf = io.StringIO()
             with patch.dict(os.environ, clean_env, clear=True), \
@@ -88,8 +90,20 @@ class ConfigEnvLoadingTests(unittest.TestCase):
                 self.assertEqual(ctx.exception.code, 1)
 
             err_text = buf.getvalue()
-            for var_name in config.REQUIRED_STARTUP_ENV_VARS:
+            for var_name in (*config.REQUIRED_STARTUP_ENV_VARS, "MOBILE_APP_GAS_URL"):
                 self.assertIn(var_name, err_text)
+
+    def test_04_mobile_app_gas_url_optional_only_when_dry_run_enabled(self) -> None:
+        base_env = {
+            "AUTH_SECRET_KEY": "dummy-auth-secret-at-least-32-bytes-long",
+            "DEFAULT_DB_URL": "sqlite:///dummy",
+            "SUPABASE_URL": "https://example.supabase.co",
+            "SUPABASE_KEY": "dummy_key",
+        }
+        with patch.dict(os.environ, {**base_env, "MOBILE_APP_DRY_RUN": "false"}, clear=True):
+            self.assertIn("MOBILE_APP_GAS_URL", config.find_missing_required_env())
+        with patch.dict(os.environ, {**base_env, "MOBILE_APP_DRY_RUN": "true"}, clear=True):
+            self.assertEqual(config.find_missing_required_env(), [])
 
 
 if __name__ == "__main__":

@@ -180,8 +180,8 @@ _FORBIDDEN_EMAIL_OVERRIDE_KEYS = (
     "userEmail",
 )
 
-_DATA_IMAGE_RE = re.compile(r"^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$", re.IGNORECASE)
-_SHD_RE = re.compile(r"^[A-Za-z0-9._/-]{3,40}$")
+_DATA_IMAGE_RE = re.compile(r"^data:image/(jpeg|png);base64,[A-Za-z0-9+/=]+$", re.IGNORECASE)
+_SHD_RE = re.compile(r"^[A-Z0-9][A-Z0-9._/-]{3,29}$")
 
 # Cache nhẹ CSV trong RAM (60s) để tránh spam Google Sheets
 _csv_cache: dict[str, tuple[float, list[list[str]]]] = {}
@@ -382,7 +382,7 @@ def _norm_block(val: str) -> str:
 def _validate_base64_image(image_val: Any) -> tuple[bool, str]:
     if not isinstance(image_val, str) or not image_val.strip():
         return False, "Vui lòng đính kèm ảnh chụp minh chứng."
-    s = image_val.strip()
+    s = re.sub(r"\s+", "", image_val.strip())
     max_chars = config.MOBILE_APP_MAX_IMAGE_CHARS
     if len(s) > max_chars:
         max_mb = round((max_chars * 3 / 4) / (1024 * 1024), 2)
@@ -391,7 +391,7 @@ def _validate_base64_image(image_val: Any) -> tuple[bool, str]:
             f"Dung lượng ảnh vượt quá giới hạn cho phép (~{max_mb} MB). Vui lòng chọn ảnh nhỏ hơn hoặc nén lại.",
         )
     if not _DATA_IMAGE_RE.match(s):
-        return False, "Định dạng ảnh không hợp lệ (chỉ hỗ trợ JPEG, PNG, WEBP)."
+        return False, "Định dạng ảnh không hợp lệ (chỉ hỗ trợ JPEG hoặc PNG theo chuẩn Google Apps Script)."
     return True, ""
 
 
@@ -408,6 +408,7 @@ def get_meta():
             "ok": True,
             "user": user,
             "dry_run_default": config.MOBILE_APP_DRY_RUN,
+            "gas_configured": bool(config.MOBILE_APP_GAS_URL),
             "max_image_chars": config.MOBILE_APP_MAX_IMAGE_CHARS,
             "max_image_mb": round((config.MOBILE_APP_MAX_IMAGE_CHARS * 3 / 4) / (1024 * 1024), 2),
             "web_portal_url": config.MOBILE_APP_GAS_URL,
@@ -794,6 +795,18 @@ def submit_task():
                 "msg": f"[CHẾ ĐỘ THỬ] Dữ liệu {task_label} hợp lệ — chưa đẩy lên Google Sheet thật.",
                 "preview": safe_preview,
             }
+        )
+
+    if not config.MOBILE_APP_GAS_URL:
+        _audit_write(f"task:{task_type}", email, False, "misconfigured", 503, "missing_gas_url")
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "msg": "Chưa cấu hình MOBILE_APP_GAS_URL trên máy chủ. Không thể gửi lệnh thật.",
+                }
+            ),
+            503,
         )
 
     gas_res = _post_gas(gas_payload)

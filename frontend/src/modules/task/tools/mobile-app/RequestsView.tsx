@@ -205,17 +205,6 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Banner luôn hiển thị khi đang bật Chế độ thử (Dry-run) */}
-      {dryRun && (
-        <div
-          role="status"
-          className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300"
-        >
-          <FlaskConical className="h-4 w-4 shrink-0" />
-          <span>{t('mobileApp.dryRunBanner')}</span>
-        </div>
-      )}
-
       {/* Thanh tổng quan & thao tác nhanh */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3">
         <div className="flex flex-wrap items-center gap-2">
