@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { mobileAppApi } from './api'
 import { RequestsView } from './RequestsView'
+import { TasksView } from './TasksView'
 import { useRequestHistory } from './useRequestHistory'
 import {
   DEFAULT_MOBILE_APP_SECTION,
@@ -209,6 +210,13 @@ const MobileAppTool: React.FC = () => {
             {t('common.refresh')}
           </Button>
         </div>
+      ) : activeSection === 'tasks' && meta ? (
+        <TasksView
+          meta={meta}
+          dryRun={dryRun}
+          onRequestCreated={requestHistory.addRequest}
+          onGoToRequests={() => navigateSection('requests')}
+        />
       ) : activeSection === 'requests' && meta ? (
         <RequestsView
           userEmail={meta.user.email}
