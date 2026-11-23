@@ -11,6 +11,7 @@ from unittest.mock import patch
 from flask import Flask
 
 import config
+import modules.mobile_app_api as mobile_api
 from modules.mobile_app_api import mobile_app_bp
 
 
@@ -29,6 +30,8 @@ class MobileAppApiSecurityTests(unittest.TestCase):
         self.app = _build_test_app()
         self.client = self.app.test_client()
         self._orig_dry_run = config.MOBILE_APP_DRY_RUN
+        with mobile_api._dedup_lock:
+            mobile_api._recent_task_submits.clear()
 
     def tearDown(self) -> None:
         config.MOBILE_APP_DRY_RUN = self._orig_dry_run
@@ -231,7 +234,7 @@ class MobileAppApiSecurityTests(unittest.TestCase):
             r_dev = self.client.post(
                 "/api/task/mobile-app/tasks/submit",
                 base_url="http://127.0.0.1:5000",
-                json={"taskType": "RESETMAC", "shd": "SGH123456", "dry_run": True},
+                json={"taskType": "RESETMAC", "shd": "SGH123457", "dry_run": True},
                 headers={"Cookie": "mybae_session=fake_jwt", "Origin": "http://localhost:5173"},
             )
             self.assertEqual(r_dev.status_code, 200)
@@ -240,7 +243,7 @@ class MobileAppApiSecurityTests(unittest.TestCase):
             r_prod = self.client.post(
                 "/api/task/mobile-app/tasks/submit",
                 base_url="http://localhost:5000",
-                json={"taskType": "RESETMAC", "shd": "SGH123456", "dry_run": True},
+                json={"taskType": "RESETMAC", "shd": "SGH123458", "dry_run": True},
                 headers={"Cookie": "mybae_session=fake_jwt", "Origin": "http://localhost:5000"},
             )
             self.assertEqual(r_prod.status_code, 200)

@@ -24,6 +24,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 import os
 import re
+import threading
 import time
 import unicodedata
 from datetime import datetime
@@ -186,6 +187,43 @@ _SHD_RE = re.compile(r"^[A-Z0-9][A-Z0-9._/-]{3,29}$")
 # Cache nhẹ CSV trong RAM (60s) để tránh spam Google Sheets
 _csv_cache: dict[str, tuple[float, list[list[str]]]] = {}
 _CSV_CACHE_TTL = 60.0
+
+# Chống gửi trùng cùng (email, task_type, shd, mode) trong 10 giây
+TASK_DEDUP_WINDOW_SEC = 10.0
+_dedup_lock = threading.Lock()
+_recent_task_submits: dict[tuple[str, str, str, str], float] = {}
+
+
+def _acquire_dedup_slot(
+    email: str, task_type: str, target_shd: str, dry_run: bool = False
+) -> tuple[bool, int]:
+    """
+    Kiểm tra & khóa chống gửi trùng cùng (email, task_type, shd, mode) trong TASK_DEDUP_WINDOW_SEC giây.
+    Tách riêng bucket dry/live để chạy thử trước rồi gửi thật ngay sau đó không bị chặn nhầm.
+    Trả về (allowed, remaining_sec).
+    """
+    now = time.monotonic()
+    mode = "dry" if dry_run else "live"
+    key = (email.strip().lower(), task_type.strip().upper(), target_shd.strip().upper(), mode)
+    with _dedup_lock:
+        expired = [k for k, ts in _recent_task_submits.items() if now - ts >= TASK_DEDUP_WINDOW_SEC]
+        for k in expired:
+            _recent_task_submits.pop(k, None)
+        prev = _recent_task_submits.get(key)
+        if prev is not None and (now - prev < TASK_DEDUP_WINDOW_SEC):
+            rem = max(1, int(TASK_DEDUP_WINDOW_SEC - (now - prev)) + 1)
+            return False, rem
+        _recent_task_submits[key] = now
+        return True, 0
+
+
+def _release_dedup_slot(
+    email: str, task_type: str, target_shd: str, dry_run: bool = False
+) -> None:
+    mode = "dry" if dry_run else "live"
+    key = (email.strip().lower(), task_type.strip().upper(), target_shd.strip().upper(), mode)
+    with _dedup_lock:
+        _recent_task_submits.pop(key, None)
 
 
 # ── Middleware xác thực + kiểm soát JSON/CSRF bắt buộc cho TOÀN BỘ blueprint ──
@@ -774,6 +812,23 @@ def submit_task():
     else:
         return jsonify({"ok": False, "msg": f"Loại tác vụ không được hỗ trợ: {task_type}"}), 400
 
+    # Chống gửi trùng cùng (email, task_type, shd) trong 10 giây
+    dedup_ok, dedup_wait = _acquire_dedup_slot(email, task_type, display_shd, dry_run=dry_run)
+    if not dedup_ok:
+        _audit_write(f"task:{task_type}", email, dry_run, "duplicate", 429, f"shd={display_shd}")
+        resp = make_response(
+            jsonify(
+                {
+                    "ok": False,
+                    "duplicate": True,
+                    "msg": f"Yêu cầu vừa được gửi cho {display_shd}. Vui lòng chờ {dedup_wait} giây trước khi gửi lại.",
+                }
+            ),
+            429,
+        )
+        resp.headers["Retry-After"] = str(dedup_wait)
+        return resp
+
     # Chế độ thử (Dry-run): TUYỆT ĐỐI KHÔNG gọi _post_gas
     if dry_run:
         safe_preview = {
@@ -798,6 +853,7 @@ def submit_task():
         )
 
     if not config.MOBILE_APP_GAS_URL:
+        _release_dedup_slot(email, task_type, display_shd)
         _audit_write(f"task:{task_type}", email, False, "misconfigured", 503, "missing_gas_url")
         return (
             jsonify(
@@ -811,6 +867,7 @@ def submit_task():
 
     gas_res = _post_gas(gas_payload)
     if not gas_res or gas_res.get("ok") is False:
+        _release_dedup_slot(email, task_type, display_shd)
         _audit_write(f"task:{task_type}", email, False, "error", 502, f"shd={display_shd}")
         return (
             jsonify(
@@ -826,6 +883,7 @@ def submit_task():
     if isinstance(results, list) and results:
         first = results[0]
         if not first.get("ok"):
+            _release_dedup_slot(email, task_type, display_shd)
             _audit_write(f"task:{task_type}", email, False, "rejected", 400, f"shd={display_shd}")
             return jsonify({"ok": False, "msg": first.get("msg") or "Yêu cầu bị hệ thống từ chối."}), 400
         req_id = str(first.get("id") or "")
@@ -834,6 +892,7 @@ def submit_task():
             {
                 "ok": True,
                 "dry_run": False,
+                "resumed": bool(first.get("resumed", False)),
                 "id": req_id,
                 "taskName": task_label,
                 "shd": display_shd,
@@ -844,17 +903,30 @@ def submit_task():
         )
 
     req_id = str(gas_res.get("id") or "")
-    _audit_write(f"task:{task_type}", email, False, "ok", 200, f"id={req_id} shd={display_shd}")
+    resumed = bool(gas_res.get("resumed", False))
+    _audit_write(
+        f"task:{task_type}",
+        email,
+        False,
+        "resumed" if resumed else "ok",
+        200,
+        f"id={req_id} shd={display_shd}",
+    )
     return jsonify(
         {
             "ok": True,
             "dry_run": False,
+            "resumed": resumed,
             "id": req_id,
             "taskName": task_label,
             "shd": display_shd,
             "status": gas_res.get("status") or "Chưa cập nhật",
             "pending": True,
-            "msg": gas_res.get("msg") or "Đã gửi yêu cầu thành công.",
+            "msg": (
+                f"Hợp đồng {display_shd} đã có yêu cầu #{req_id} đang chờ xử lý (không tạo dòng trùng)."
+                if resumed
+                else (gas_res.get("msg") or "Đã gửi yêu cầu thành công.")
+            ),
         }
     )
 

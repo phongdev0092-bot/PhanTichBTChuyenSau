@@ -6,12 +6,14 @@ Chạy: python -m unittest tests/test_mobile_app_tasks_group1.py -v
 """
 from __future__ import annotations
 
+import time
 import unittest
 from unittest.mock import patch
 
 from flask import Flask
 
 import config
+import modules.mobile_app_api as mobile_api
 from modules.mobile_app_api import mobile_app_bp
 
 SAME_ORIGIN = {"Origin": "http://localhost"}
@@ -31,6 +33,8 @@ class MobileAppTasksGroup1Tests(unittest.TestCase):
         self._orig_max_img = config.MOBILE_APP_MAX_IMAGE_CHARS
         config.MOBILE_APP_DRY_RUN = False
         config.MOBILE_APP_GAS_URL = "https://script.google.com/macros/s/fake-test/exec"
+        with mobile_api._dedup_lock:
+            mobile_api._recent_task_submits.clear()
 
     def tearDown(self) -> None:
         config.MOBILE_APP_DRY_RUN = self._orig_dry
@@ -249,6 +253,90 @@ class MobileAppTasksGroup1Tests(unittest.TestCase):
             )
             self.assertEqual(r4.status_code, 400)
             mock_gas.assert_not_called()
+
+    # ── CHỐNG GỬI TRÙNG TRONG 10 GIÂY ────────────────────────────────────────
+    def test_05_duplicate_submit_within_10s_blocked_429_and_resumed_forwarded(self) -> None:
+        with patch("modules.mobile_app_api._verify_current_session", return_value=(self.user, self.user["email"])):
+            with patch(
+                "modules.mobile_app_api._post_gas",
+                return_value={"ok": True, "id": "801", "resumed": True, "status": "Chưa cập nhật"},
+            ) as mock_gas:
+                # Lần 1 thành công (và truyền cờ resumed=True từ GAS)
+                r1 = self.client.post(
+                    "/api/task/mobile-app/tasks/submit",
+                    json={
+                        "taskType": "BYPASS",
+                        "shd": "SGH555666",
+                        "cause2": "Kh di day am tuong",
+                        "dry_run": False,
+                    },
+                    headers=SAME_ORIGIN,
+                )
+                self.assertEqual(r1.status_code, 200)
+                self.assertTrue(r1.get_json()["resumed"])
+
+                # Lần 2 ngay lập tức cùng email + tác vụ + SHD -> 429 "Yêu cầu vừa được gửi", không gọi GAS
+                r2 = self.client.post(
+                    "/api/task/mobile-app/tasks/submit",
+                    json={
+                        "taskType": "BYPASS",
+                        "shd": "SGH555666",
+                        "cause2": "Kh di day am tuong",
+                        "dry_run": False,
+                    },
+                    headers=SAME_ORIGIN,
+                )
+                self.assertEqual(r2.status_code, 429)
+                self.assertIn("Yêu cầu vừa được gửi", r2.get_json()["msg"])
+                self.assertIn("Retry-After", r2.headers)
+                self.assertEqual(mock_gas.call_count, 1)
+
+                # SHD khác vẫn gửi được ngay
+                r_other = self.client.post(
+                    "/api/task/mobile-app/tasks/submit",
+                    json={
+                        "taskType": "BYPASS",
+                        "shd": "SGH777888",
+                        "cause2": "Kh di day am tuong",
+                        "dry_run": False,
+                    },
+                    headers=SAME_ORIGIN,
+                )
+                self.assertEqual(r_other.status_code, 200)
+                self.assertEqual(mock_gas.call_count, 2)
+
+            # Nếu GAS trả lỗi 502 thì nhả khóa dedup để người dùng thử lại ngay được
+            with patch(
+                "modules.mobile_app_api._post_gas",
+                return_value={"ok": False, "msg": "Lỗi tạm thời GAS"},
+            ):
+                r_fail = self.client.post(
+                    "/api/task/mobile-app/tasks/submit",
+                    json={
+                        "taskType": "CLEAR",
+                        "shd": "SGH999111",
+                        "cause1": "Tạo nhầm hợp đồng",
+                        "dry_run": False,
+                    },
+                    headers=SAME_ORIGIN,
+                )
+                self.assertEqual(r_fail.status_code, 502)
+
+            with patch(
+                "modules.mobile_app_api._post_gas",
+                return_value={"ok": True, "id": "809", "status": "Chưa xử lý"},
+            ):
+                r_retry = self.client.post(
+                    "/api/task/mobile-app/tasks/submit",
+                    json={
+                        "taskType": "CLEAR",
+                        "shd": "SGH999111",
+                        "cause1": "Tạo nhầm hợp đồng",
+                        "dry_run": False,
+                    },
+                    headers=SAME_ORIGIN,
+                )
+                self.assertEqual(r_retry.status_code, 200)
 
 
 if __name__ == "__main__":

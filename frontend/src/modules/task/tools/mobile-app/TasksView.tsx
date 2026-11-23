@@ -140,70 +140,134 @@ interface SubmitSuccessBanner {
   msg: string
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+const MAX_RAW_IMAGE_BYTES = 20 * 1024 * 1024 // 20 MB
+
 /**
  * Đọc file ảnh và chuẩn hóa sang data:image/jpeg hoặc data:image/png
- * đúng định dạng mà Code.gs (submitMyBae_) chấp nhận, tự nén nhẹ nếu vượt giới hạn.
+ * đúng định dạng mà Code.gs (submitMyBae_) chấp nhận:
+ * - Chặn rõ HEIC/HEIF, ảnh hỏng (0 byte / không giải mã được), ảnh > 20 MB.
+ * - Nén giữ độ sắc nét để đọc rõ chữ (2048px -> 1600px, quality 0.90 -> 0.82 -> 0.75).
+ * - Trả về kích thước trước/sau nén & độ phân giải để hiển thị cho người dùng (không in dữ liệu ảnh).
  */
 async function readAndNormalizeImage(
   file: File,
   maxChars: number
-): Promise<{ dataUrl: string; sizeLabel: string }> {
-  const allowedMimes = new Set(['image/jpeg', 'image/png', 'image/webp'])
-  if (!allowedMimes.has(file.type)) {
-    throw new Error('Chỉ hỗ trợ ảnh định dạng JPEG, PNG hoặc WEBP.')
+): Promise<{ dataUrl: string; sizeLabel: string; dimensions: string }> {
+  const lowerName = (file.name || '').toLowerCase()
+  const lowerType = (file.type || '').toLowerCase()
+
+  if (
+    lowerType === 'image/heic' ||
+    lowerType === 'image/heif' ||
+    lowerName.endsWith('.heic') ||
+    lowerName.endsWith('.heif')
+  ) {
+    throw new Error(
+      'Trình duyệt không hỗ trợ trực tiếp ảnh HEIC/HEIF (iPhone). Vui lòng đổi sang JPG hoặc PNG rồi tải lên lại.'
+    )
   }
+
+  if (file.size <= 0) {
+    throw new Error('Tệp ảnh rỗng hoặc bị hỏng (0 byte). Vui lòng chọn ảnh khác.')
+  }
+
+  if (file.size > MAX_RAW_IMAGE_BYTES) {
+    throw new Error(
+      `Tệp ảnh gốc quá lớn (${formatBytes(file.size)}, giới hạn đọc tối đa 20 MB). Vui lòng chọn ảnh nhỏ hơn.`
+    )
+  }
+
+  const allowedMimes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+  if (!allowedMimes.has(lowerType)) {
+    throw new Error('Định dạng ảnh không được hỗ trợ. Vui lòng chọn ảnh JPEG, PNG hoặc WEBP.')
+  }
+
+  const beforeLabel = formatBytes(file.size)
 
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result || ''))
-    reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh đã chọn.'))
+    reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh (tệp có thể bị hỏng).'))
     reader.readAsDataURL(file)
   })
 
-  // Nếu đã là JPEG/PNG và nằm trong giới hạn ký tự -> dùng trực tiếp
+  // Luôn giải mã thử bằng Image để phát hiện tệp ảnh hỏng / đổi đuôi giả mạo
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image()
+    el.onload = () => {
+      if (!el.naturalWidth || !el.naturalHeight) {
+        reject(new Error('Tệp ảnh bị hỏng hoặc không có nội dung hình ảnh hợp lệ.'))
+        return
+      }
+      resolve(el)
+    }
+    el.onerror = () =>
+      reject(new Error('Tệp ảnh bị hỏng hoặc không giải mã được. Vui lòng chọn ảnh khác.'))
+    el.src = rawDataUrl
+  })
+
+  const origW = img.naturalWidth
+  const origH = img.naturalHeight
+
+  // Nếu đã là JPEG/PNG và nằm trong giới hạn ký tự -> giữ nguyên độ nét gốc
   if (
     /^data:image\/(jpeg|png);base64,/i.test(rawDataUrl) &&
     rawDataUrl.length <= maxChars
   ) {
-    const kb = Math.round((rawDataUrl.length * 3) / 4 / 1024)
-    return { dataUrl: rawDataUrl, sizeLabel: `${kb} KB` }
+    const afterBytes = Math.round((rawDataUrl.length * 3) / 4)
+    const fmt = lowerType === 'image/png' ? 'PNG' : 'JPEG'
+    return {
+      dataUrl: rawDataUrl,
+      sizeLabel: `Giữ nguyên: ${beforeLabel} (${fmt}, ~${formatBytes(afterBytes)})`,
+      dimensions: `${origW}×${origH}`,
+    }
   }
 
-  // Chuyển WEBP sang JPEG hoặc nén ảnh lớn bằng Canvas
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image()
-    el.onload = () => resolve(el)
-    el.onerror = () => reject(new Error('Không thể giải mã hình ảnh.'))
-    el.src = rawDataUrl
-  })
+  // Nén ưu tiên độ sắc nét cao để đọc rõ chữ trên màn hình/phiếu chụp
+  const attempts: Array<{ maxDim: number; quality: number }> = [
+    { maxDim: 2048, quality: 0.9 },
+    { maxDim: 2048, quality: 0.82 },
+    { maxDim: 1600, quality: 0.82 },
+    { maxDim: 1600, quality: 0.75 },
+  ]
 
-  const maxDim = 1600
-  let w = img.naturalWidth || img.width
-  let h = img.naturalHeight || img.height
-  if (w > maxDim || h > maxDim) {
-    const ratio = Math.min(maxDim / w, maxDim / h)
-    w = Math.max(1, Math.round(w * ratio))
-    h = Math.max(1, Math.round(h * ratio))
-  }
+  for (const step of attempts) {
+    let w = origW
+    let h = origH
+    if (w > step.maxDim || h > step.maxDim) {
+      const ratio = Math.min(step.maxDim / w, step.maxDim / h)
+      w = Math.max(1, Math.round(w * ratio))
+      h = Math.max(1, Math.round(h * ratio))
+    }
 
-  const canvas = document.createElement('canvas')
-  canvas.width = w
-  canvas.height = h
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('Trình duyệt không hỗ trợ xử lý ảnh (Canvas).')
-  ctx.drawImage(img, 0, 0, w, h)
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Trình duyệt không hỗ trợ xử lý ảnh (Canvas).')
+    ctx.drawImage(img, 0, 0, w, h)
 
-  for (const quality of [0.85, 0.72, 0.58]) {
-    const compressed = canvas.toDataURL('image/jpeg', quality)
+    const compressed = canvas.toDataURL('image/jpeg', step.quality)
     if (compressed.length <= maxChars) {
-      const kb = Math.round((compressed.length * 3) / 4 / 1024)
-      return { dataUrl: compressed, sizeLabel: `${kb} KB (JPEG)` }
+      const afterBytes = Math.round((compressed.length * 3) / 4)
+      return {
+        dataUrl: compressed,
+        sizeLabel: `Trước: ${beforeLabel} → Sau nén: ${formatBytes(afterBytes)} (JPEG)`,
+        dimensions: `${w}×${h}`,
+      }
     }
   }
 
   const maxMb = ((maxChars * 3) / 4 / (1024 * 1024)).toFixed(2)
   throw new Error(
-    `Ảnh vẫn vượt quá giới hạn dung lượng (~${maxMb} MB) sau khi nén. Vui lòng chọn ảnh nhỏ hơn.`
+    `Ảnh gốc (${beforeLabel}) vẫn vượt giới hạn (~${maxMb} MB) dù đã nén giữ rõ chữ. Vui lòng chụp/cắt gọn lại ảnh.`
   )
 }
 
@@ -218,9 +282,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [shd, setShd] = useState('')
   const [cause, setCause] = useState('')
   const [imageBase64, setImageBase64] = useState<string | null>(null)
-  const [imageMeta, setImageMeta] = useState<{ name: string; sizeLabel: string } | null>(null)
+  const [imageMeta, setImageMeta] = useState<{
+    name: string
+    sizeLabel: string
+    dimensions: string
+  } | null>(null)
   const [imageProcessing, setImageProcessing] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [successInfo, setSuccessInfo] = useState<SubmitSuccessBanner | null>(null)
@@ -246,12 +315,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setFormError(null)
     setImageProcessing(true)
     try {
-      const { dataUrl, sizeLabel } = await readAndNormalizeImage(
+      const { dataUrl, sizeLabel, dimensions } = await readAndNormalizeImage(
         file,
         meta.max_image_chars
       )
       setImageBase64(dataUrl)
-      setImageMeta({ name: file.name, sizeLabel })
+      setImageMeta({ name: file.name, sizeLabel, dimensions })
     } catch (err) {
       setImageBase64(null)
       setImageMeta(null)
@@ -281,6 +350,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }
 
   const executeSubmit = async () => {
+    if (submittingRef.current) return
+    submittingRef.current = true
     const cleanShd = shd.trim().toUpperCase()
     setSubmitting(true)
     setFormError(null)
@@ -349,6 +420,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Gửi yêu cầu thất bại.')
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
       setConfirmOpen(false)
     }
@@ -624,7 +696,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                         {imageMeta.name}
                       </p>
                       <p className="text-[11px] text-muted-foreground tabular-nums">
-                        {imageMeta.sizeLabel}
+                        {imageMeta.sizeLabel} • {imageMeta.dimensions}
                       </p>
                     </div>
                   </div>
@@ -704,7 +776,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
       </div>
 
       {/* Hộp xác nhận trước khi gửi lệnh THẬT lên Google Sheet */}
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <Dialog
+        open={confirmOpen}
+        onOpenChange={(open) => {
+          if (!submitting) setConfirmOpen(open)
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
