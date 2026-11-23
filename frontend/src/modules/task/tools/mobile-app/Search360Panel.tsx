@@ -57,6 +57,14 @@ export const Search360Panel: React.FC<Search360PanelProps> = ({ meta }) => {
   return (
     <div className="space-y-4">
       <div
+        role="status"
+        className="flex items-center gap-2 rounded-lg border border-amber-500/45 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-900 dark:text-amber-200"
+      >
+        <AlertCircle className="h-4 w-4 shrink-0" />
+        <span>{t('mobileApp.notConnectedBanner')}</span>
+      </div>
+
+      <div
         role="note"
         className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
       >

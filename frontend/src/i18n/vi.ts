@@ -1170,6 +1170,7 @@ export const vi = {
     recallErrPort: 'Vui lòng chọn số Port từ 1 đến 16.',
     recallErrOtherLen: 'Vui lòng điền rõ lý do nguyên nhân khác (1–200 ký tự).',
     search360ScopeNote: 'Lưu ý: Trên bản MobileApp gốc, Tra Cứu 360 chỉ là màn hình mẫu chưa gắn API 360 thật. Kết quả chỉ xác nhận phiên tra cứu và không hiển thị thông số PON/Port giả.',
+    notConnectedBanner: 'Chưa kết nối hệ thống: chưa xử lý thật',
     search360TypeLabel: 'Loại tra cứu',
     search360TstcLabel: 'Mã TSTC',
     search360TstcPlaceholder: 'Nhập mã TSTC (tối thiểu 3 ký tự)...',

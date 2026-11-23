@@ -1170,6 +1170,7 @@ export const en = {
     recallErrPort: 'Please select a Port between 1 and 16.',
     recallErrOtherLen: 'Please enter a reason between 1 and 200 characters.',
     search360ScopeNote: 'Note: In the original MobileApp, 360 Lookup is a preview screen without a live 360 API connection. Results transparently reflect session lookup status without fabricated PON/Port values.',
+    notConnectedBanner: 'Not connected to live system: no real processing is performed',
     search360TypeLabel: 'Lookup Type',
     search360TstcLabel: 'TSTC Code',
     search360TstcPlaceholder: 'Enter TSTC code (min 3 chars)...',
