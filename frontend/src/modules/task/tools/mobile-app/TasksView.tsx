@@ -34,12 +34,14 @@ import {
 import { Input } from '@/components/ui/input'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { mobileAppApi } from './api'
+import { ManualBatchPanel } from './ManualBatchPanel'
+import { SpamChannelPanel } from './SpamChannelPanel'
 import { formatNowStrings } from './useRequestHistory'
 import type { MobileAppMeta, MobileTaskType, TrackedRequest } from './types'
 
 const SHD_REGEX = /^[A-Z0-9][A-Z0-9._/-]{3,29}$/
 
-type Group1TaskId = 'BYPASS' | 'CLEAR' | 'MYBAE'
+type ActiveTaskId = 'BYPASS' | 'CLEAR' | 'MYBAE' | 'MANUAL' | 'SPAM'
 
 interface TaskCatalogItem {
   id: MobileTaskType
@@ -78,16 +80,16 @@ const TASK_CATALOG: TaskCatalogItem[] = [
     labelKey: 'mobileApp.taskManual',
     descKey: 'mobileApp.taskManualDesc',
     icon: Users,
-    enabled: false,
-    groupBadge: 'Nhóm 2',
+    enabled: true,
+    groupBadge: 'Dry-run',
   },
   {
     id: 'SPAM',
     labelKey: 'mobileApp.taskSpam',
     descKey: 'mobileApp.taskSpamDesc',
     icon: Rocket,
-    enabled: false,
-    groupBadge: 'Nhóm 2',
+    enabled: true,
+    groupBadge: 'Dry-run',
   },
   {
     id: 'RESETMAC',
@@ -278,7 +280,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onGoToRequests,
 }) => {
   const { t } = useLanguage()
-  const [activeTask, setActiveTask] = useState<Group1TaskId>('BYPASS')
+  const [activeTask, setActiveTask] = useState<ActiveTaskId>('BYPASS')
   const [shd, setShd] = useState('')
   const [cause, setCause] = useState('')
   const [imageBase64, setImageBase64] = useState<string | null>(null)
@@ -458,7 +460,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             </h2>
           </div>
           <Badge variant="secondary" className="text-[10px] tabular-nums">
-            3 / 9
+            5 / 9
           </Badge>
         </div>
 
@@ -466,6 +468,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
           {TASK_CATALOG.filter((item) => !item.adminOnly || isAdmin).map((item) => {
             const Icon = item.icon
             const isSelected = item.id === activeTask
+            const badgeText =
+              (item.id === 'MANUAL' || item.id === 'SPAM') && !meta.group2_dry_run_only
+                ? undefined
+                : item.groupBadge
             return (
               <button
                 key={item.id}
@@ -473,8 +479,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 disabled={!item.enabled}
                 onClick={() => {
                   if (item.enabled) {
-                    setActiveTask(item.id as Group1TaskId)
+                    setActiveTask(item.id as ActiveTaskId)
                     setSuccessInfo(null)
+                    setFormError(null)
                   }
                 }}
                 className={cn(
@@ -501,9 +508,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     <span className="truncate text-xs font-semibold">
                       {t(item.labelKey)}
                     </span>
-                    {item.groupBadge && (
+                    {badgeText && (
                       <Badge variant="secondary" className="h-4 shrink-0 px-1.5 text-[9.5px]">
-                        {item.groupBadge}
+                        {badgeText}
                       </Badge>
                     )}
                   </div>
@@ -533,6 +540,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </Badge>
         </div>
 
+        {/* Nếu đang chọn Nhóm (2): render panel chuyên biệt */}
+        {activeTask === 'MANUAL' ? (
+          <ManualBatchPanel
+            meta={meta}
+            dryRun={dryRun}
+            onRequestCreated={onRequestCreated}
+            onGoToRequests={onGoToRequests}
+          />
+        ) : activeTask === 'SPAM' ? (
+          <SpamChannelPanel
+            meta={meta}
+            dryRun={dryRun}
+            onRequestCreated={onRequestCreated}
+            onGoToRequests={onGoToRequests}
+          />
+        ) : (
+        <>
         {/* Thông báo lỗi rõ ràng — không nuốt lỗi */}
         {formError && (
           <div
@@ -773,6 +797,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
             </Button>
           </div>
         </form>
+        </>
+        )}
       </div>
 
       {/* Hộp xác nhận trước khi gửi lệnh THẬT lên Google Sheet */}

@@ -2,6 +2,7 @@ import { clearMobileRequestHistories } from '@/lib/mobileHistoryStorage'
 import type {
   BlockScheduleData,
   FullEmployeeProfile,
+  ManualBatchRowResult,
   MobileAppMeta,
   MobileTaskType,
   StaffOption,
@@ -67,6 +68,7 @@ export const mobileAppApi = {
   }): Promise<{
     ok: boolean
     dry_run?: boolean
+    resumed?: boolean
     id?: string
     taskName?: string
     shd?: string
@@ -74,6 +76,9 @@ export const mobileAppApi = {
     note?: string
     pending?: boolean
     msg?: string
+    results?: ManualBatchRowResult[]
+    succeeded_count?: number
+    failed_count?: number
     result?: Record<string, unknown>
     preview?: Record<string, unknown>
   }> {
@@ -81,6 +86,42 @@ export const mobileAppApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     })
+  },
+
+  async submitManualBatchRaw(payload: {
+    items: Array<{ shd: string; type: string; partner: string; block: string; staff: string }>
+    dry_run: boolean
+  }): Promise<{
+    httpStatus: number
+    data: {
+      ok: boolean
+      dry_run?: boolean
+      results?: ManualBatchRowResult[]
+      succeeded_count?: number
+      failed_count?: number
+      msg?: string
+      error?: string
+    }
+  }> {
+    const res = await fetch(`${BASE}/tasks/submit`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskType: 'MANUAL', ...payload }),
+    })
+    if (res.status === 401) {
+      clearMobileRequestHistories()
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      ok: boolean
+      dry_run?: boolean
+      results?: ManualBatchRowResult[]
+      succeeded_count?: number
+      failed_count?: number
+      msg?: string
+      error?: string
+    }
+    return { httpStatus: res.status, data }
   },
 
   checkTaskStatus(

@@ -26,6 +26,8 @@ export interface MobileAppMeta {
     role: string
   }
   dry_run_default: boolean
+  group2_dry_run_only: boolean
+  manual_max_batch: number
   gas_configured: boolean
   max_image_chars: number
   max_image_mb: number
@@ -65,6 +67,24 @@ export interface StaffOption {
   name: string
   partner: string
   block: string
+}
+
+export interface ManualBatchRowResult {
+  index: number
+  shd: string
+  type: string
+  partner: string
+  block: string
+  staff: string
+  ok: boolean
+  dry_run?: boolean
+  resumed?: boolean
+  duplicate?: boolean
+  id?: string
+  taskName?: string
+  status?: string
+  pending?: boolean
+  msg: string
 }
 
 export interface TrackedRequest {

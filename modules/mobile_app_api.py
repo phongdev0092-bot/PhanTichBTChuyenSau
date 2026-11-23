@@ -183,6 +183,13 @@ _FORBIDDEN_EMAIL_OVERRIDE_KEYS = (
 
 _DATA_IMAGE_RE = re.compile(r"^data:image/(jpeg|png);base64,[A-Za-z0-9+/=]+$", re.IGNORECASE)
 _SHD_RE = re.compile(r"^[A-Z0-9][A-Z0-9._/-]{3,29}$")
+_VI_DIACRITICS_RE = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ"
+    r"ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]"
+)
+MANUAL_MAX_BATCH = 30
+# Nhóm (2) (MANUAL, SPAM) tạm khóa chỉ chạy Dry-run tới khi người dùng duyệt bật gửi thật
+GROUP2_DRY_RUN_ONLY = True
 
 # Cache nhẹ CSV trong RAM (60s) để tránh spam Google Sheets
 _csv_cache: dict[str, tuple[float, list[list[str]]]] = {}
@@ -446,6 +453,8 @@ def get_meta():
             "ok": True,
             "user": user,
             "dry_run_default": config.MOBILE_APP_DRY_RUN,
+            "group2_dry_run_only": GROUP2_DRY_RUN_ONLY,
+            "manual_max_batch": MANUAL_MAX_BATCH,
             "gas_configured": bool(config.MOBILE_APP_GAS_URL),
             "max_image_chars": config.MOBILE_APP_MAX_IMAGE_CHARS,
             "max_image_mb": round((config.MOBILE_APP_MAX_IMAGE_CHARS * 3 / 4) / (1024 * 1024), 2),
@@ -718,45 +727,273 @@ def submit_task():
         gas_payload.update({"action": "myBaeSubmit", "shd": display_shd, "cause1": cause1, "image": image})
 
     elif task_type == "MANUAL":
-        manual_type = str(body.get("manualType") or "").strip()
-        partner = str(body.get("partner") or "").strip()
-        block = str(body.get("block") or "").strip()
-        staff = str(body.get("staff") or "").strip()
-        if not display_shd or not _SHD_RE.match(display_shd):
-            return jsonify({"ok": False, "msg": "Số hợp đồng (SHD) không hợp lệ."}), 400
-        if manual_type not in MANUAL_TYPE_OPTIONS:
-            return jsonify({"ok": False, "msg": "Loại tác vụ Phân Công Tay phải là TRIỂN KHAI hoặc BẢO TRÌ."}), 400
-        if not (partner and block and staff):
-            return jsonify({"ok": False, "msg": "Vui lòng chọn đầy đủ Nhân viên / Đối tác / Block."}), 400
-        task_label = f"Phân Công Tay ({manual_type})"
-        gas_payload.update(
-            {
-                "action": "manualSubmit",
-                "items": [
+        effective_dry = True if GROUP2_DRY_RUN_ONLY else dry_run
+        raw_items = body.get("items")
+        if raw_items is None:
+            # Tương thích gửi 1 dòng đơn lẻ
+            raw_items = [
+                {
+                    "shd": body.get("shd"),
+                    "type": body.get("manualType") or body.get("type"),
+                    "partner": body.get("partner"),
+                    "block": body.get("block"),
+                    "staff": body.get("staff"),
+                }
+            ]
+        if not isinstance(raw_items, list) or len(raw_items) == 0:
+            return jsonify({"ok": False, "msg": "Chưa có hợp đồng nào trong danh sách Phân Công Tay."}), 400
+        if len(raw_items) > MANUAL_MAX_BATCH:
+            return (
+                jsonify(
                     {
-                        "shd": display_shd,
-                        "type": manual_type,
-                        "partner": partner,
-                        "block": block,
-                        "staff": staff,
+                        "ok": False,
+                        "msg": f"Tối đa {MANUAL_MAX_BATCH} hợp đồng mỗi lần gửi Phân Công Tay.",
                     }
-                ],
+                ),
+                400,
+            )
+
+        row_results: list[dict[str, Any]] = []
+        valid_entries: list[tuple[int, dict[str, str], str]] = []
+        seen_in_batch: set[str] = set()
+        dedup_blocked_count = 0
+
+        for idx, raw_it in enumerate(raw_items):
+            it = raw_it if isinstance(raw_it, dict) else {}
+            r_shd = _clean_shd(it.get("shd"))
+            r_type = str(it.get("type") or it.get("manualType") or "").strip()
+            r_partner = str(it.get("partner") or "").strip()
+            r_block = str(it.get("block") or "").strip()
+            r_staff = str(it.get("staff") or "").strip()
+
+            base_row: dict[str, Any] = {
+                "index": idx,
+                "shd": r_shd,
+                "type": r_type,
+                "partner": r_partner,
+                "block": r_block,
+                "staff": r_staff,
+                "ok": False,
+                "msg": "",
             }
+
+            if not r_shd or not _SHD_RE.match(r_shd):
+                base_row["msg"] = "Số hợp đồng (SHD) không hợp lệ (4–30 ký tự chữ/số)."
+                row_results.append(base_row)
+                continue
+            if r_type not in MANUAL_TYPE_OPTIONS:
+                base_row["msg"] = "Loại tác vụ phải là TRIỂN KHAI hoặc BẢO TRÌ."
+                row_results.append(base_row)
+                continue
+            if not (r_partner and r_block and r_staff):
+                base_row["msg"] = "Thiếu thông tin Nhân viên / Đối tác / Block."
+                row_results.append(base_row)
+                continue
+
+            batch_key = f"{r_shd}|{r_type}"
+            if batch_key in seen_in_batch:
+                base_row["msg"] = "Trùng SHD + Loại tác vụ trong cùng lần gửi."
+                row_results.append(base_row)
+                continue
+            seen_in_batch.add(batch_key)
+
+            ok_slot, wait_sec = _acquire_dedup_slot(email, "MANUAL", batch_key, dry_run=effective_dry)
+            if not ok_slot:
+                dedup_blocked_count += 1
+                base_row["duplicate"] = True
+                base_row["msg"] = f"Yêu cầu vừa được gửi cho {r_shd} ({r_type}). Vui lòng chờ {wait_sec} giây."
+                row_results.append(base_row)
+                continue
+
+            row_results.append(base_row)
+            valid_entries.append(
+                (
+                    idx,
+                    {
+                        "shd": r_shd,
+                        "type": r_type,
+                        "partner": r_partner,
+                        "block": r_block,
+                        "staff": r_staff,
+                    },
+                    batch_key,
+                )
+            )
+
+        if not valid_entries:
+            status_code = 429 if dedup_blocked_count == len(raw_items) else 400
+            _audit_write("task:MANUAL", email, effective_dry, "rejected", status_code, f"rows={len(raw_items)} valid=0")
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "dry_run": effective_dry,
+                        "results": row_results,
+                        "succeeded_count": 0,
+                        "failed_count": len(row_results),
+                        "msg": row_results[0]["msg"] if len(row_results) == 1 else "Không có dòng hợp lệ nào để gửi.",
+                    }
+                ),
+                status_code,
+            )
+
+        manual_items_payload = [item for _, item, _ in valid_entries]
+
+        if effective_dry:
+            ts_base = int(time.time() * 1000) % 100000
+            for seq, (idx, item, _) in enumerate(valid_entries, 1):
+                sim_id = f"DRY-M-{ts_base:05d}-{seq}"
+                row_results[idx].update(
+                    {
+                        "ok": True,
+                        "dry_run": True,
+                        "id": sim_id,
+                        "taskName": f"Phân Công Tay ({item['type']})",
+                        "status": "Chế độ thử (chưa ghi Sheet)",
+                        "pending": False,
+                        "msg": "[CHẾ ĐỘ THỬ] Hợp lệ — chưa đẩy lên Google Sheet thật.",
+                    }
+                )
+            ok_cnt = len(valid_entries)
+            fail_cnt = len(row_results) - ok_cnt
+            _audit_write("task:MANUAL", email, True, "ok", 200, f"ok={ok_cnt} fail={fail_cnt}")
+            return jsonify(
+                {
+                    "ok": True,
+                    "dry_run": True,
+                    "results": row_results,
+                    "succeeded_count": ok_cnt,
+                    "failed_count": fail_cnt,
+                    "id": row_results[valid_entries[0][0]]["id"],
+                    "taskName": f"Phân Công Tay ({ok_cnt} HĐ)",
+                    "shd": valid_entries[0][1]["shd"],
+                    "status": "Chế độ thử (chưa ghi Sheet)",
+                    "pending": False,
+                    "msg": (
+                        f"[CHẾ ĐỘ THỬ] Kiểm tra thành công {ok_cnt}/{len(row_results)} dòng"
+                        + (f" ({fail_cnt} dòng lỗi)." if fail_cnt else ".")
+                    ),
+                    "preview": {
+                        "action": "manualSubmit",
+                        "email": email,
+                        "items": manual_items_payload,
+                    },
+                }
+            )
+
+        if not config.MOBILE_APP_GAS_URL:
+            for _, _, bkey in valid_entries:
+                _release_dedup_slot(email, "MANUAL", bkey, dry_run=False)
+            _audit_write("task:MANUAL", email, False, "misconfigured", 503, "missing_gas_url")
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "msg": "Chưa cấu hình MOBILE_APP_GAS_URL trên máy chủ. Không thể gửi lệnh thật.",
+                    }
+                ),
+                503,
+            )
+
+        gas_res = _post_gas(
+            {
+                "token": "",
+                "email": email,
+                "action": "manualSubmit",
+                "items": manual_items_payload,
+            }
+        )
+        if not gas_res:
+            for _, _, bkey in valid_entries:
+                _release_dedup_slot(email, "MANUAL", bkey, dry_run=False)
+            _audit_write("task:MANUAL", email, False, "error", 502, "empty_gas_resp")
+            return jsonify({"ok": False, "msg": "Không nhận được phản hồi xác nhận từ Google Sheet."}), 502
+
+        if gas_res.get("expired") is True:
+            for _, _, bkey in valid_entries:
+                _release_dedup_slot(email, "MANUAL", bkey, dry_run=False)
+            gas_msg = str(gas_res.get("msg") or "Phiên GAS hết hạn hoặc token bị từ chối.").strip()
+            _audit_write("task:MANUAL", email, False, "gas_session_expired", 502, f"rows={len(valid_entries)}")
+            log.warning("GAS session/token rejected for task=MANUAL rows=%s", len(valid_entries))
+            return jsonify({"ok": False, "expired": True, "msg": gas_msg}), 502
+
+        if gas_res.get("ok") is False:
+            for _, _, bkey in valid_entries:
+                _release_dedup_slot(email, "MANUAL", bkey, dry_run=False)
+            gas_msg = str(gas_res.get("msg") or "Yêu cầu Phân Công Tay bị từ chối.").strip()
+            _audit_write("task:MANUAL", email, False, "gas_rejected", 400, f"rows={len(valid_entries)}")
+            return jsonify({"ok": False, "msg": gas_msg}), 400
+
+        gas_rows = gas_res.get("results") if isinstance(gas_res.get("results"), list) else []
+        ok_cnt = 0
+        for pos, (idx, item, bkey) in enumerate(valid_entries):
+            gr = gas_rows[pos] if pos < len(gas_rows) and isinstance(gas_rows[pos], dict) else {}
+            if gr.get("ok"):
+                ok_cnt += 1
+                resumed = bool(gr.get("resumed", False))
+                rid = str(gr.get("id") or "")
+                row_results[idx].update(
+                    {
+                        "ok": True,
+                        "dry_run": False,
+                        "resumed": resumed,
+                        "id": rid,
+                        "taskName": f"Phân Công Tay ({item['type']})",
+                        "status": str(gr.get("status") or "Chưa cập nhật"),
+                        "pending": True,
+                        "msg": (
+                            f"Hợp đồng đã có yêu cầu #{rid} đang chờ xử lý (không tạo thêm)"
+                            if resumed
+                            else str(gr.get("msg") or "Đã gửi thành công.")
+                        ),
+                    }
+                )
+            else:
+                _release_dedup_slot(email, "MANUAL", bkey, dry_run=False)
+                row_results[idx].update(
+                    {
+                        "ok": False,
+                        "msg": str(gr.get("msg") or "Yêu cầu bị hệ thống Google Sheet từ chối."),
+                    }
+                )
+
+        fail_cnt = len(row_results) - ok_cnt
+        _audit_write("task:MANUAL", email, False, "ok" if ok_cnt > 0 else "rejected", 200 if ok_cnt > 0 else 400, f"ok={ok_cnt} fail={fail_cnt}")
+        return (
+            jsonify(
+                {
+                    "ok": ok_cnt > 0,
+                    "dry_run": False,
+                    "results": row_results,
+                    "succeeded_count": ok_cnt,
+                    "failed_count": fail_cnt,
+                    "msg": (
+                        f"Gửi thành công {ok_cnt}/{len(row_results)} dòng"
+                        + (f" ({fail_cnt} dòng thất bại)." if fail_cnt else ".")
+                    ),
+                }
+            ),
+            200 if ok_cnt > 0 else 400,
         )
 
     elif task_type == "SPAM":
+        if GROUP2_DRY_RUN_ONLY:
+            dry_run = True
         target_id = str(body.get("targetType") or "POOL").strip()
         target_opt = next((o for o in OPTIMIZE_TARGET_OPTIONS if o["id"] == target_id), None)
         if not target_opt:
             return jsonify({"ok": False, "msg": "Loại Tối Ưu Kênh Truyền không hợp lệ."}), 400
         if not display_shd or not _SHD_RE.match(display_shd):
-            return jsonify({"ok": False, "msg": "Số hợp đồng (SHD) không hợp lệ."}), 400
+            return jsonify({"ok": False, "msg": "Số hợp đồng (SHD) không hợp lệ (4–30 ký tự chữ/số)."}), 400
         cause = str(body.get("cause") or "").strip()
         other = str(body.get("other") or "").strip()
         if cause not in OPTIMIZE_CAUSE_OPTIONS:
             return jsonify({"ok": False, "msg": "Vui lòng chọn nguyên nhân hợp lệ."}), 400
-        if cause == "Khác" and not (1 <= len(other) <= 200):
-            return jsonify({"ok": False, "msg": "Vui lòng nhập lý do khác (1–200 ký tự)."}), 400
+        if cause == "Khác":
+            if not (1 <= len(other) <= 200):
+                return jsonify({"ok": False, "msg": "Vui lòng nhập lý do khác (1–200 ký tự)."}), 400
+            if _VI_DIACRITICS_RE.search(other):
+                return jsonify({"ok": False, "msg": "Nguyên nhân khác phải nhập KHÔNG DẤU theo quy định hệ thống!"}), 400
         final_cause = f"Khác: {other}" if cause == "Khác" else cause
         task_label = f"Tối Ưu Kênh Truyền ({target_opt['label']})"
         gas_payload.update(
@@ -812,8 +1049,9 @@ def submit_task():
     else:
         return jsonify({"ok": False, "msg": f"Loại tác vụ không được hỗ trợ: {task_type}"}), 400
 
-    # Chống gửi trùng cùng (email, task_type, shd) trong 10 giây
-    dedup_ok, dedup_wait = _acquire_dedup_slot(email, task_type, display_shd, dry_run=dry_run)
+    # Chống gửi trùng cùng (email, task_type, shd) trong 10 giây (tách riêng targetType cho SPAM)
+    dedup_task_key = f"SPAM:{gas_payload.get('targetType', 'POOL')}" if task_type == "SPAM" else task_type
+    dedup_ok, dedup_wait = _acquire_dedup_slot(email, dedup_task_key, display_shd, dry_run=dry_run)
     if not dedup_ok:
         _audit_write(f"task:{task_type}", email, dry_run, "duplicate", 429, f"shd={display_shd}")
         resp = make_response(
@@ -853,7 +1091,7 @@ def submit_task():
         )
 
     if not config.MOBILE_APP_GAS_URL:
-        _release_dedup_slot(email, task_type, display_shd)
+        _release_dedup_slot(email, dedup_task_key, display_shd, dry_run=False)
         _audit_write(f"task:{task_type}", email, False, "misconfigured", 503, "missing_gas_url")
         return (
             jsonify(
@@ -867,7 +1105,7 @@ def submit_task():
 
     gas_res = _post_gas(gas_payload)
     if not gas_res:
-        _release_dedup_slot(email, task_type, display_shd, dry_run=False)
+        _release_dedup_slot(email, dedup_task_key, display_shd, dry_run=False)
         _audit_write(f"task:{task_type}", email, False, "error", 502, f"shd={display_shd} empty_gas_resp")
         return (
             jsonify(
@@ -880,14 +1118,14 @@ def submit_task():
         )
 
     if gas_res.get("expired") is True:
-        _release_dedup_slot(email, task_type, display_shd, dry_run=False)
+        _release_dedup_slot(email, dedup_task_key, display_shd, dry_run=False)
         gas_msg = str(gas_res.get("msg") or "Phiên GAS hết hạn hoặc token bị từ chối.").strip()
         _audit_write(f"task:{task_type}", email, False, "gas_session_expired", 502, f"shd={display_shd}")
         log.warning("GAS session/token rejected for task=%s shd=%s", task_type, display_shd)
         return jsonify({"ok": False, "expired": True, "msg": gas_msg}), 502
 
     if gas_res.get("ok") is False:
-        _release_dedup_slot(email, task_type, display_shd, dry_run=False)
+        _release_dedup_slot(email, dedup_task_key, display_shd, dry_run=False)
         gas_msg = str(gas_res.get("msg") or "Yêu cầu bị hệ thống Google Sheet từ chối.").strip()
         _audit_write(f"task:{task_type}", email, False, "gas_rejected", 400, f"shd={display_shd}")
         return jsonify({"ok": False, "msg": gas_msg}), 400
