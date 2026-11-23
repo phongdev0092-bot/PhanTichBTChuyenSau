@@ -319,6 +319,38 @@ class MobileAppApiSecurityTests(unittest.TestCase):
         finally:
             config.MOBILE_APP_GAS_URL = orig_url
 
+    def test_13_task_status_handles_missing_gas_url_and_expired_session(self) -> None:
+        session_user = {"email": "user@fpt.net", "name": "User", "branch": "SG01", "role": "User"}
+        orig_url = config.MOBILE_APP_GAS_URL
+        try:
+            config.MOBILE_APP_GAS_URL = ""
+            with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "user@fpt.net")):
+                r_503 = self.client.post(
+                    "/api/task/mobile-app/tasks/status",
+                    json={"taskType": "BYPASS", "id": "123"},
+                    headers=SAME_ORIGIN_HEADERS,
+                )
+                self.assertEqual(r_503.status_code, 503)
+                self.assertIn("MOBILE_APP_GAS_URL", r_503.get_json()["msg"])
+
+            config.MOBILE_APP_GAS_URL = "https://script.google.com/macros/s/fake-test/exec"
+            with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "user@fpt.net")), \
+                 patch(
+                     "modules.mobile_app_api._post_gas",
+                     return_value={"ok": False, "expired": True, "msg": "Phiên GAS hết hạn"},
+                 ):
+                r_exp = self.client.post(
+                    "/api/task/mobile-app/tasks/status",
+                    json={"taskType": "BYPASS", "id": "123"},
+                    headers=SAME_ORIGIN_HEADERS,
+                )
+                self.assertEqual(r_exp.status_code, 502)
+                d_exp = r_exp.get_json()
+                self.assertTrue(d_exp["expired"])
+                self.assertEqual(d_exp["msg"], "Phiên GAS hết hạn")
+        finally:
+            config.MOBILE_APP_GAS_URL = orig_url
+
 
 if __name__ == "__main__":
     unittest.main()

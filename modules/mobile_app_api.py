@@ -1247,10 +1247,26 @@ def check_task_status():
     if not action:
         return jsonify({"ok": False, "msg": "Loại tác vụ không hỗ trợ tra cứu trạng thái."}), 400
 
+    if not config.MOBILE_APP_GAS_URL:
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "msg": "Chưa cấu hình MOBILE_APP_GAS_URL trên máy chủ. Không thể tra cứu trạng thái.",
+                }
+            ),
+            503,
+        )
+
     # GAS lọc theo email phiên; Flask tiếp tục hậu kiểm phòng trường hợp GAS trả email khác
     gas_res = _post_gas({"action": action, "token": "", "id": req_id, "email": email})
     if not gas_res:
         return jsonify({"ok": False, "msg": "Không tra cứu được trạng thái."}), 502
+    if gas_res.get("expired") is True:
+        gas_msg = str(gas_res.get("msg") or "Phiên GAS hết hạn hoặc token bị từ chối.").strip()
+        _audit_write(f"status:{task_type}", email, False, "gas_session_expired", 502, f"id={req_id}")
+        log.warning("GAS session/token rejected for status task=%s id=%s", task_type, req_id)
+        return jsonify({"ok": False, "expired": True, "msg": gas_msg}), 502
     if gas_res.get("notFound") is True:
         return (
             jsonify(

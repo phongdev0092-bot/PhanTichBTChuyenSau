@@ -134,6 +134,44 @@ export const mobileAppApi = {
     })
   },
 
+  async checkTaskStatusRaw(
+    taskType: MobileTaskType,
+    id: string
+  ): Promise<{
+    httpStatus: number
+    data: {
+      ok?: boolean
+      status?: string
+      pending?: boolean
+      note?: string
+      msg?: string
+      error?: string
+      notFound?: boolean
+      expired?: boolean
+    }
+  }> {
+    const res = await fetch(`${BASE}/tasks/status`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskType, id }),
+    })
+    if (res.status === 401) {
+      clearMobileRequestHistories()
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean
+      status?: string
+      pending?: boolean
+      note?: string
+      msg?: string
+      error?: string
+      notFound?: boolean
+      expired?: boolean
+    }
+    return { httpStatus: res.status, data }
+  },
+
   getScheduleSuggestions(): Promise<{ ok: boolean; items: SuggestEmployeeItem[] }> {
     return requestJson(`${BASE}/schedule/suggestions`)
   },

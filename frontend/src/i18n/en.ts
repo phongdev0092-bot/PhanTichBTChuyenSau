@@ -1047,6 +1047,8 @@ export const en = {
     goToRequests: 'Open Requests screen (ready)',
     reqTitle: 'Submitted Requests History',
     reqPending: 'pending',
+    reqAutoPolling: 'Auto-updating (8s)',
+    reqLastSynced: 'Synced at {time}',
     reqCreateDrySample: 'Create Dry-run sample',
     reqDrySampleCreated: 'Created 1 Dry-run sample (not written to live Sheet).',
     reqRefreshPending: 'Refresh pending',

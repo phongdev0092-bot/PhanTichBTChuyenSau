@@ -1047,6 +1047,8 @@ export const vi = {
     goToRequests: 'Mở màn hình Yêu cầu (đã sẵn sàng)',
     reqTitle: 'Lịch sử yêu cầu đã gửi',
     reqPending: 'đang chờ',
+    reqAutoPolling: 'Tự động cập nhật (8s)',
+    reqLastSynced: 'Đồng bộ lúc {time}',
     reqCreateDrySample: 'Tạo bản ghi thử (Dry-run)',
     reqDrySampleCreated: 'Đã tạo 1 bản ghi thử (chưa ghi lên Sheet thật).',
     reqRefreshPending: 'Làm mới trạng thái',

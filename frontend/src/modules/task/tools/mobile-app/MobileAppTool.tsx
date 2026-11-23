@@ -72,6 +72,13 @@ const MobileAppTool: React.FC = () => {
     void loadMeta()
   }, [loadMeta])
 
+  // Tự động kiểm tra ngay khi người dùng mở/chuyển sang tab Yêu cầu nếu có yêu cầu đang chờ
+  useEffect(() => {
+    if (activeSection === 'requests' && meta && requestHistory.pendingLiveCount > 0) {
+      void requestHistory.refreshAllPending({ silent: true })
+    }
+  }, [activeSection, meta, requestHistory.pendingLiveCount, requestHistory.refreshAllPending])
+
   return (
     <div className="space-y-3">
       {/* Thanh sub-nav mật độ cao + nút Chế độ thử (Dry-run) + Mở Cổng Web */}
@@ -107,6 +114,14 @@ const MobileAppTool: React.FC = () => {
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
                 <span>{t(sec.labelKey)}</span>
+                {sec.id === 'requests' && requestHistory.pendingLiveCount > 0 && (
+                  <Badge
+                    variant={isSelected ? 'secondary' : 'outline'}
+                    className="h-4 px-1.5 text-[9.5px] font-semibold tabular-nums leading-none"
+                  >
+                    {requestHistory.pendingLiveCount}
+                  </Badge>
+                )}
                 {sec.badgeKey && (
                   <Badge
                     variant="secondary"
@@ -225,10 +240,11 @@ const MobileAppTool: React.FC = () => {
           refreshingId={requestHistory.refreshingId}
           refreshingAll={requestHistory.refreshingAll}
           lastError={requestHistory.lastError}
+          lastSyncedAt={requestHistory.lastSyncedAt}
           onSetError={requestHistory.setLastError}
           onAddRequest={requestHistory.addRequest}
           onRefreshOne={requestHistory.refreshOne}
-          onRefreshAll={requestHistory.refreshAllPending}
+          onRefreshAll={() => requestHistory.refreshAllPending()}
           onRemoveOne={requestHistory.removeRequest}
           onClearAll={requestHistory.clearAll}
           onLookupById={requestHistory.lookupExistingById}

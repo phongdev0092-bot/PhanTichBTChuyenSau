@@ -51,6 +51,7 @@ interface RequestsViewProps {
   refreshingId: string | null
   refreshingAll: boolean
   lastError: string | null
+  lastSyncedAt?: string | null
   onSetError: (msg: string | null) => void
   onAddRequest: (req: TrackedRequest) => void
   onRefreshOne: (req: TrackedRequest) => Promise<void>
@@ -73,10 +74,29 @@ function getDateRangeBounds(filter: DateFilter): { start: number; end: number } 
 function statusVariantFor(req: TrackedRequest): 'warning' | 'success' | 'danger' | 'neutral' {
   if (req.dryRun || req.id.startsWith('DRY-')) return 'neutral'
   const s = (req.status || '').toLowerCase()
-  if (s.includes('lỗi') || s.includes('từ chối') || s.includes('hủy') || s.includes('fail')) {
+  if (
+    s.includes('không thành công') ||
+    s.includes('chưa gửi') ||
+    s.includes('chưa vào sheet') ||
+    s.includes('không tìm thấy') ||
+    s.includes('không hợp lệ') ||
+    s.includes('thất bại') ||
+    s.includes('từ chối') ||
+    s.includes('hủy') ||
+    s.includes('lỗi') ||
+    s.includes('fail')
+  ) {
     return 'danger'
   }
-  if (!req.pending || s.includes('hoàn tất') || s.includes('đã duyệt') || s.includes('thành công') || s.includes('đã xử lý')) {
+  if (
+    !req.pending ||
+    s.includes('hoàn tất') ||
+    s.includes('đã duyệt') ||
+    s.includes('thành công') ||
+    s.includes('đã xử lý') ||
+    s.includes('xong') ||
+    s.includes('chấp nhận')
+  ) {
     return 'success'
   }
   return 'warning'
@@ -89,6 +109,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
   refreshingId,
   refreshingAll,
   lastError,
+  lastSyncedAt,
   onSetError,
   onAddRequest,
   onRefreshOne,
@@ -218,13 +239,25 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
             {filteredItems.length} / {items.length}
           </Badge>
           {pendingCount > 0 && (
-            <Badge
-              variant="outline"
-              className="border-amber-500/40 bg-amber-500/10 text-[11px] tabular-nums text-amber-700 dark:text-amber-300"
-            >
-              <Clock className="mr-1 h-3 w-3" />
-              {pendingCount} {t('mobileApp.reqPending')}
-            </Badge>
+            <>
+              <Badge
+                variant="outline"
+                className="border-amber-500/40 bg-amber-500/10 text-[11px] tabular-nums text-amber-700 dark:text-amber-300"
+              >
+                <Clock className="mr-1 h-3 w-3" />
+                {pendingCount} {t('mobileApp.reqPending')}
+              </Badge>
+              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                {t('mobileApp.reqAutoPolling')}
+                {lastSyncedAt ? ` • ${lastSyncedAt}` : ''}
+              </span>
+            </>
+          )}
+          {pendingCount === 0 && lastSyncedAt && (
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {t('mobileApp.reqLastSynced', { time: lastSyncedAt })}
+            </span>
           )}
         </div>
 
