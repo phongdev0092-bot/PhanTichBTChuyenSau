@@ -7,13 +7,11 @@ Bảo mật:
 - MỌI request POST bắt buộc Content-Type: application/json (415 nếu sai) và kiểm tra Origin/CSRF.
 - Email người thực hiện luôn lấy từ phiên đã xác thực phía server (g.mobile_app_user["email"]),
   tuyệt đối không tin email gửi từ client.
-- /schedule/check-day và /schedule/register-off từ chối (403) nếu body cố chỉ định email khác.
-- /profile POST dùng whitelist trường cố định; cột H (mật khẩu) và cột AD (Role) không bao giờ
-  được ghi từ client.
-- /staff-list và /schedule/* chỉ trả đúng tập trường hiển thị (không lộ cột H, CCCD, SĐT).
+- /tasks/status từ chối (403) nếu body cố chỉ định email khác và hậu kiểm chủ sở hữu.
+- /staff-list chỉ trả đúng tập trường hiển thị (không lộ cột H, CCCD, SĐT).
 - Tác vụ Admin (OSP) kiểm tra role == "Admin" ngay tại Flask (403 nếu User thường).
-- Chế độ thử (dry_run): nếu MOBILE_APP_DRY_RUN=true trong config, server ép dry-run và client
-  không thể tắt; dry-run tuyệt đối không gọi action ghi của GAS.
+- Chế độ thử (dry_run): nếu MOBILE_APP_DRY_RUN=true hoặc tác vụ ngoài MOBILE_APP_LIVE_TASKS,
+  server ép dry-run và client không thể tắt; dry-run tuyệt đối không gọi action ghi của GAS.
 - Ghi nhật ký mọi thao tác ghi vào logs/mobile_app_audit.log (không ghi mật khẩu/base64 ảnh).
 """
 from __future__ import annotations
@@ -26,7 +24,6 @@ import os
 import re
 import threading
 import time
-import unicodedata
 from datetime import datetime
 from typing import Any
 
@@ -151,25 +148,7 @@ TASK_STATUS_ACTIONS = {
     "RECALL_PORT": "recallPortStatus",
 }
 
-# Whitelist trường cho Profile (KHÔNG bao giờ chứa password / storedPass / role / status / email)
-ALLOWED_PROFILE_UPDATE_FIELDS = frozenset({"cccd", "address", "phone", "mobisale", "area", "avatar"})
-ALLOWED_PROFILE_READ_FIELDS = (
-    "code",
-    "name",
-    "status",
-    "email",
-    "area",
-    "partner",
-    "block",
-    "inside",
-    "mobisale",
-    "cccd",
-    "address",
-    "phone",
-    "startDate",
-    "avatar",
-)
-# Các khóa định danh nhân viên bị cấm ghi đè trong body của schedule mutations
+# Các khóa định danh nhân viên bị cấm ghi đè trong body của /tasks/status
 _FORBIDDEN_EMAIL_OVERRIDE_KEYS = (
     "email",
     "mail",
@@ -316,67 +295,6 @@ def _has_other_email_override(body: dict[str, Any], session_email: str) -> bool:
     return False
 
 
-def _sanitize_profile_read(raw: dict[str, Any]) -> dict[str, str]:
-    return {k: str(raw.get(k) or "").strip() for k in ALLOWED_PROFILE_READ_FIELDS}
-
-
-def _sanitize_schedule_block(raw: dict[str, Any], target_email: str) -> dict[str, Any]:
-    raw_members = raw.get("lichBlock") or []
-    members = []
-    if isinstance(raw_members, list):
-        for m in raw_members:
-            if not isinstance(m, dict):
-                continue
-            raw_days = m.get("days") if isinstance(m.get("days"), dict) else {}
-            days = {}
-            for d in range(1, 32):
-                val = raw_days.get(d) if d in raw_days else raw_days.get(str(d), "")
-                days[d] = str(val or "").strip()
-            mail = str(m.get("mail") or "").strip()
-            members.append(
-                {
-                    "mail": mail,
-                    "msnv": str(m.get("msnv") or "").strip(),
-                    "hoTen": str(m.get("hoTen") or "").strip(),
-                    "isMe": bool(m.get("isMe")) or mail.lower() == target_email,
-                    "days": days,
-                }
-            )
-    return {
-        "found": bool(raw.get("found")),
-        "message": str(raw.get("message") or "").strip(),
-        "mail": str(raw.get("mail") or target_email).strip(),
-        "msnv": str(raw.get("msnv") or "").strip(),
-        "hoTen": str(raw.get("hoTen") or "").strip(),
-        "doiTac": str(raw.get("doiTac") or "").strip(),
-        "block": str(raw.get("block") or "").strip(),
-        "soLuongNhanSuTrongBlock": int(raw.get("soLuongNhanSuTrongBlock") or len(members)),
-        "lichBlock": members,
-    }
-
-
-def _sanitize_check_day(raw: dict[str, Any] | None) -> dict[str, Any]:
-    if not isinstance(raw, dict):
-        return {"ok": False, "msg": "Không nhận được phản hồi kiểm tra ngày."}
-    allowed_keys = (
-        "ok",
-        "allowed",
-        "canRegister",
-        "count",
-        "offCount",
-        "maxOff",
-        "limit",
-        "msg",
-        "message",
-        "currentValue",
-        "reason",
-        "day",
-        "month",
-        "year",
-    )
-    return {k: raw[k] for k in allowed_keys if k in raw}
-
-
 def _post_gas(payload: dict[str, Any], timeout: int = 25) -> dict[str, Any]:
     url = config.MOBILE_APP_GAS_URL
     if not url:
@@ -420,10 +338,6 @@ def _fetch_sheet_csv(sheet_id: str, gid: str, force: bool = False) -> list[list[
     rows = [[cell.strip() for cell in row] for row in reader]
     _csv_cache[cache_key] = (now, rows)
     return rows
-
-
-def _norm_block(val: str) -> str:
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(val or "")).strip()).upper()
 
 
 def _validate_base64_image(image_val: Any) -> tuple[bool, str]:
@@ -478,120 +392,7 @@ def get_meta():
     )
 
 
-# ── 2. Hồ sơ nhân sự (chỉ đọc/cập nhật của chính user đang đăng nhập) ────────
-@mobile_app_bp.route("/profile", methods=["GET", "POST", "OPTIONS"])
-def handle_profile():
-    user = g.mobile_app_user
-    email = user["email"]
-
-    if request.method == "GET":
-        gas_res = _post_gas({"action": "getMyProfile", "token": "", "email": email})
-        if gas_res and gas_res.get("ok") and isinstance(gas_res.get("profile"), dict):
-            return jsonify(
-                {
-                    "ok": True,
-                    "profile": _sanitize_profile_read(gas_res["profile"]),
-                    "source": "gas",
-                }
-            )
-
-        try:
-            rows = _fetch_sheet_csv(
-                config.MOBILE_APP_EMPLOYEE_SHEET_ID,
-                config.MOBILE_APP_EMPLOYEE_SHEET_GID,
-            )
-            for row in rows[1:]:
-                if len(row) > 10 and row[10].strip().lower() == email:
-                    def _col(idx: int) -> str:
-                        return row[idx].strip() if idx < len(row) else ""
-
-                    return jsonify(
-                        {
-                            "ok": True,
-                            "source": "csv",
-                            "profile": _sanitize_profile_read(
-                                {
-                                    "code": _col(5),
-                                    "name": _col(4),
-                                    "status": _col(12),
-                                    "email": _col(10),
-                                    "area": _col(20),
-                                    "partner": _col(2),
-                                    "block": _col(3),
-                                    "inside": _col(6),
-                                    "mobisale": _col(30),
-                                    "cccd": _col(8),
-                                    "address": _col(9),
-                                    "phone": _col(11),
-                                    "startDate": _col(26),
-                                    "avatar": _col(21),
-                                }
-                            ),
-                        }
-                    )
-            return jsonify({"ok": False, "msg": "Không tìm thấy hồ sơ nhân sự trong hệ thống."}), 404
-        except Exception as exc:
-            return jsonify({"ok": False, "msg": f"Không thể tải hồ sơ nhân sự: {exc}"}), 502
-
-    # POST: cập nhật hồ sơ cá nhân theo whitelist nghiêm ngặt
-    body = request.get_json(silent=True) or {}
-    dry_run = _is_dry_run(body)
-    raw_data = body.get("data") if isinstance(body.get("data"), dict) else {}
-    data = {
-        k: str(v or "").strip()
-        for k, v in raw_data.items()
-        if k in ALLOWED_PROFILE_UPDATE_FIELDS
-    }
-    if not data:
-        _audit_write("profile_update", email, dry_run, "rejected", 400, "no_allowed_fields")
-        return jsonify({"ok": False, "msg": "Không có trường hồ sơ hợp lệ để cập nhật."}), 400
-
-    if "avatar" in data and data["avatar"].startswith("data:image/"):
-        ok_img, err_img = _validate_base64_image(data["avatar"])
-        if not ok_img:
-            _audit_write("profile_update", email, dry_run, "rejected", 400, "invalid_avatar")
-            return jsonify({"ok": False, "msg": err_img}), 400
-
-    field_names = ",".join(sorted(data.keys()))
-    if dry_run:
-        _audit_write("profile_update", email, True, "ok", 200, f"fields={field_names}")
-        return jsonify(
-            {
-                "ok": True,
-                "dry_run": True,
-                "msg": "[CHẾ ĐỘ THỬ] Đã kiểm tra hợp lệ cập nhật hồ sơ (chưa ghi lên Data Base).",
-                "preview": {
-                    "email": email,
-                    "data": {
-                        k: ("<base64>" if k == "avatar" and len(v) > 120 else v)
-                        for k, v in data.items()
-                    },
-                },
-            }
-        )
-
-    gas_res = _post_gas({"action": "updateMyProfile", "token": "", "email": email, "data": data})
-    if not gas_res or gas_res.get("ok") is False:
-        _audit_write("profile_update", email, False, "error", 502, f"fields={field_names}")
-        return jsonify({"ok": False, "msg": (gas_res or {}).get("msg") or "Không thể cập nhật hồ sơ."}), 502
-
-    _audit_write("profile_update", email, False, "ok", 200, f"fields={field_names}")
-    sanitized_profile = (
-        _sanitize_profile_read(gas_res["profile"])
-        if isinstance(gas_res.get("profile"), dict)
-        else None
-    )
-    return jsonify(
-        {
-            "ok": True,
-            "dry_run": False,
-            "msg": gas_res.get("msg") or "Đã cập nhật hồ sơ thành công.",
-            "profile": sanitized_profile,
-        }
-    )
-
-
-# ── 3. Danh mục phụ trợ: Nhân sự Active & Tập điểm (chỉ trường hiển thị) ─────
+# ── 2. Danh mục phụ trợ: Nhân sự Active & Tập điểm (chỉ trường hiển thị) ─────
 @mobile_app_bp.route("/staff-list", methods=["GET", "OPTIONS"])
 def get_staff_list():
     try:
@@ -1320,217 +1121,5 @@ def check_task_status():
             "pending": bool(gas_res.get("pending", False)),
             "note": str(gas_res.get("note") or ""),
             "msg": str(gas_res.get("msg") or ""),
-        }
-    )
-
-
-# ── 5. Lịch trực / Đăng ký Off theo Block ────────────────────────────────────
-@mobile_app_bp.route("/schedule/suggestions", methods=["GET", "OPTIONS"])
-def schedule_suggestions():
-    try:
-        rows = _fetch_sheet_csv(
-            config.MOBILE_APP_EMPLOYEE_SHEET_ID,
-            config.MOBILE_APP_EMPLOYEE_SHEET_GID,
-        )
-        items = []
-        for r in rows[1:]:
-            if len(r) <= 12:
-                continue
-            mail = r[10].strip()
-            status = r[12].strip().upper()
-            if not mail or status != "ACTIVE":
-                continue
-            items.append({"mail": mail, "hoTen": r[4].strip(), "block": r[3].strip()})
-        return jsonify({"ok": True, "items": items})
-    except Exception as exc:
-        return jsonify({"ok": False, "items": [], "msg": f"Không tải được danh sách gợi ý: {exc}"}), 502
-
-
-@mobile_app_bp.route("/schedule/block", methods=["GET", "OPTIONS"])
-def schedule_block():
-    current_email = g.mobile_app_user["email"]
-    target_email = (request.args.get("email") or current_email).strip().lower()
-    now = datetime.now()
-    try:
-        thang = int(request.args.get("month") or now.month)
-        nam = int(request.args.get("year") or now.year)
-        if not (1 <= thang <= 12 and 2020 <= nam <= 2100):
-            raise ValueError("Invalid date")
-    except ValueError:
-        return jsonify({"ok": False, "msg": "Tháng hoặc năm không hợp lệ."}), 400
-
-    gas_res = _post_gas(
-        {
-            "action": "getLichTrucBlock",
-            "email": target_email,
-            "thang": thang,
-            "nam": nam,
-        }
-    )
-    if gas_res and gas_res.get("found"):
-        return jsonify(
-            {
-                "ok": True,
-                "data": _sanitize_schedule_block(gas_res, target_email),
-                "source": "gas",
-            }
-        )
-
-    try:
-        rows = _fetch_sheet_csv(
-            config.MOBILE_APP_SCHEDULE_SHEET_ID,
-            config.MOBILE_APP_SCHEDULE_SHEET_GID,
-        )
-        me_row = None
-        for r in rows[1:]:
-            if r and r[0].strip().lower() == target_email:
-                me_row = r
-                break
-        if not me_row:
-            return jsonify(
-                {
-                    "ok": True,
-                    "data": _sanitize_schedule_block(
-                        {
-                            "found": False,
-                            "message": f"Không tìm thấy lịch trực cho {target_email}.",
-                            "mail": target_email,
-                            "lichBlock": [],
-                        },
-                        target_email,
-                    ),
-                }
-            )
-        block_norm = _norm_block(me_row[4] if len(me_row) > 4 else "")
-        members = []
-        for r in rows[1:]:
-            if len(r) > 4 and _norm_block(r[4]) == block_norm:
-                days = {d: (r[4 + d].strip() if 4 + d < len(r) else "") for d in range(1, 32)}
-                members.append(
-                    {
-                        "mail": r[0].strip(),
-                        "msnv": r[1].strip() if len(r) > 1 else "",
-                        "hoTen": r[2].strip() if len(r) > 2 else "",
-                        "isMe": r[0].strip().lower() == target_email,
-                        "days": days,
-                    }
-                )
-        return jsonify(
-            {
-                "ok": True,
-                "source": "csv",
-                "data": _sanitize_schedule_block(
-                    {
-                        "found": True,
-                        "mail": me_row[0].strip(),
-                        "msnv": me_row[1].strip() if len(me_row) > 1 else "",
-                        "hoTen": me_row[2].strip() if len(me_row) > 2 else "",
-                        "doiTac": me_row[3].strip() if len(me_row) > 3 else "",
-                        "block": me_row[4].strip() if len(me_row) > 4 else "",
-                        "soLuongNhanSuTrongBlock": len(members),
-                        "lichBlock": members,
-                    },
-                    target_email,
-                ),
-            }
-        )
-    except Exception as exc:
-        return jsonify({"ok": False, "msg": f"Không tải được lịch trực: {exc}"}), 502
-
-
-@mobile_app_bp.route("/schedule/check-day", methods=["POST", "OPTIONS"])
-def schedule_check_day():
-    email = g.mobile_app_user["email"]
-    body = request.get_json(silent=True) or {}
-    if _has_other_email_override(body, email):
-        return (
-            jsonify(
-                {
-                    "ok": False,
-                    "msg": "Chỉ được kiểm tra lịch trực cho tài khoản đang đăng nhập.",
-                }
-            ),
-            403,
-        )
-    try:
-        thang = int(body.get("month"))
-        nam = int(body.get("year"))
-        day = int(body.get("day"))
-    except (TypeError, ValueError):
-        return jsonify({"ok": False, "msg": "Ngày/tháng/năm không hợp lệ."}), 400
-
-    gas_res = _post_gas(
-        {
-            "action": "kiemTraNgay",
-            "email": email,
-            "thang": thang,
-            "nam": nam,
-            "day": day,
-        }
-    )
-    return jsonify({"ok": True, "data": _sanitize_check_day(gas_res)})
-
-
-@mobile_app_bp.route("/schedule/register-off", methods=["POST", "OPTIONS"])
-def schedule_register_off():
-    email = g.mobile_app_user["email"]
-    body = request.get_json(silent=True) or {}
-    dry_run = _is_dry_run(body)
-
-    if _has_other_email_override(body, email):
-        _audit_write("schedule:register_off", email, dry_run, "forbidden", 403, "email_override_attempt")
-        return (
-            jsonify(
-                {
-                    "ok": False,
-                    "msg": "Chỉ được đăng ký lịch trực cho tài khoản đang đăng nhập.",
-                }
-            ),
-            403,
-        )
-
-    try:
-        thang = int(body.get("month"))
-        nam = int(body.get("year"))
-        day = int(body.get("day"))
-    except (TypeError, ValueError):
-        _audit_write("schedule:register_off", email, dry_run, "rejected", 400, "invalid_date")
-        return jsonify({"ok": False, "msg": "Ngày/tháng/năm không hợp lệ."}), 400
-
-    value = str(body.get("value") or "").strip()
-    note = str(body.get("note") or "").strip()[:200]
-    date_tag = f"{day:02d}/{thang:02d}/{nam}"
-
-    if dry_run:
-        _audit_write("schedule:register_off", email, True, "ok", 200, f"date={date_tag} val={value or 'CLEAR'}")
-        return jsonify(
-            {
-                "ok": True,
-                "dry_run": True,
-                "msg": f"[CHẾ ĐỘ THỬ] Đã kiểm tra hợp lệ đăng ký lịch ngày {date_tag} = '{value or 'Xóa Off'}' (chưa ghi Data Base).",
-            }
-        )
-
-    gas_res = _post_gas(
-        {
-            "action": "dangKyNgayOff",
-            "email": email,
-            "thang": thang,
-            "nam": nam,
-            "day": day,
-            "value": value,
-            "note": note,
-        }
-    )
-    if not gas_res or gas_res.get("ok") is False:
-        _audit_write("schedule:register_off", email, False, "error", 502, f"date={date_tag}")
-        return jsonify({"ok": False, "msg": (gas_res or {}).get("msg") or "Không thể cập nhật lịch trực."}), 502
-
-    _audit_write("schedule:register_off", email, False, "ok", 200, f"date={date_tag} val={value or 'CLEAR'}")
-    return jsonify(
-        {
-            "ok": True,
-            "dry_run": False,
-            "msg": str(gas_res.get("msg") or gas_res.get("message") or "Đã cập nhật lịch trực thành công."),
         }
     )
