@@ -138,7 +138,7 @@ OPTIMIZE_CAUSE_OPTIONS = [
 ]
 RECALL_PORT_CAUSE_OPTIONS = ["KH cũ dọn đi", "HD cũ đã hủy", "Khác"]
 PORT_OPTIONS = list(range(1, 17))
-OSP_ACTION_OPTIONS = ["Duyệt nhanh OSP", "Điều phối khẩn OSP", "Xác nhận hoàn tất OSP"]
+OSP_ACTION_OPTIONS = ["Điều chuyển OSP", "Khởi tạo OSP", "Hủy OSP"]
 SEARCH_360_TYPES = ["Hợp đồng", "TSTC"]
 
 TASK_STATUS_ACTIONS = {
@@ -189,10 +189,9 @@ _VI_DIACRITICS_RE = re.compile(
     r"ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]"
 )
 MANUAL_MAX_BATCH = 30
-# Nhóm (2) đã mở khóa theo cấu hình MOBILE_APP_DRY_RUN chung;
-# Nhóm (3) (RESETMAC, RECALL_PORT) tạm khóa chỉ chạy Dry-run tới khi người dùng duyệt bật gửi thật.
+# Các nhóm 1, 2, 3 đều đã mở khóa theo cấu hình MOBILE_APP_DRY_RUN chung trên máy chủ.
 GROUP2_DRY_RUN_ONLY = False
-GROUP3_DRY_RUN_ONLY = True
+GROUP3_DRY_RUN_ONLY = False
 
 # Cache nhẹ CSV trong RAM (60s) để tránh spam Google Sheets
 _csv_cache: dict[str, tuple[float, list[list[str]]]] = {}
@@ -652,11 +651,29 @@ def submit_task():
         shd = _clean_shd(body.get("shd"))
         if not shd or not _SHD_RE.match(shd):
             _audit_write("task:OSP", email, dry_run, "rejected", 400, "invalid_shd")
-            return jsonify({"ok": False, "msg": "Số hợp đồng (SHD) không hợp lệ."}), 400
+            return jsonify({"ok": False, "msg": "Mã OSP / Số hợp đồng (SHD) không hợp lệ (4–30 ký tự chữ/số)."}), 400
         osp_action = str(body.get("ospActionType") or OSP_ACTION_OPTIONS[0]).strip()
+        if osp_action not in OSP_ACTION_OPTIONS:
+            _audit_write("task:OSP", email, dry_run, "rejected", 400, "invalid_osp_action")
+            return jsonify({"ok": False, "msg": "Thao tác OSP không hợp lệ."}), 400
         note = str(body.get("note") or "").strip()[:300]
+        dedup_ok, dedup_wait = _acquire_dedup_slot(email, f"OSP:{osp_action}", shd, dry_run=dry_run)
+        if not dedup_ok:
+            _audit_write("task:OSP", email, dry_run, "duplicate", 429, f"shd={shd}")
+            resp = make_response(
+                jsonify(
+                    {
+                        "ok": False,
+                        "duplicate": True,
+                        "msg": f"Yêu cầu OSP ({osp_action}) vừa được gửi cho {shd}. Vui lòng chờ {dedup_wait} giây.",
+                    }
+                ),
+                429,
+            )
+            resp.headers["Retry-After"] = str(dedup_wait)
+            return resp
         assigned_id = f"{'DRY-' if dry_run else ''}OSP-{int(time.time() * 1000) % 100000:05d}"
-        _audit_write("task:OSP", email, dry_run, "ok", 200, f"id={assigned_id} shd={shd}")
+        _audit_write("task:OSP", email, dry_run, "ok", 200, f"id={assigned_id} shd={shd} op={osp_action}")
         return jsonify(
             {
                 "ok": True,
@@ -667,7 +684,7 @@ def submit_task():
                 "status": "Chế độ thử (Admin)" if dry_run else "Đã duyệt (Admin)",
                 "note": note,
                 "pending": False,
-                "msg": f"{'[CHẾ ĐỘ THỬ] ' if dry_run else ''}Đã ghi nhận tác vụ OSP cho {shd}.",
+                "msg": f"{'[CHẾ ĐỘ THỬ] ' if dry_run else ''}Đã ghi nhận tác vụ OSP ({osp_action}) cho {shd}.",
             }
         )
 

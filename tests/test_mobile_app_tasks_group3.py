@@ -43,8 +43,11 @@ class MobileAppTasksGroup3Tests(unittest.TestCase):
         config.MOBILE_APP_GAS_URL = self._orig_url
         mobile_api.GROUP3_DRY_RUN_ONLY = self._orig_g3_dry
 
-    def test_01_group3_forces_dry_run_by_default_even_if_client_requests_live(self) -> None:
-        self.assertTrue(mobile_api.GROUP3_DRY_RUN_ONLY)
+    def test_01_group3_unlock_and_dry_run_guard(self) -> None:
+        # Nhóm (3) đã mở khóa mặc định (theo MOBILE_APP_DRY_RUN chung)
+        self.assertFalse(mobile_api.GROUP3_DRY_RUN_ONLY)
+        # Khi bật khóa GROUP3_DRY_RUN_ONLY=True -> ép Dry-run, không gọi GAS
+        mobile_api.GROUP3_DRY_RUN_ONLY = True
         with patch("modules.mobile_app_api._verify_current_session", return_value=(self.user, self.user["email"])), \
              patch("modules.mobile_app_api._post_gas") as mock_gas:
             r_mac = self.client.post(

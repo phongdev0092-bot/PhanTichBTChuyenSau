@@ -35,6 +35,7 @@ import { Input } from '@/components/ui/input'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { mobileAppApi } from './api'
 import { ManualBatchPanel } from './ManualBatchPanel'
+import { OspAdminPanel } from './OspAdminPanel'
 import { RecallPortPanel } from './RecallPortPanel'
 import { ResetMacPanel } from './ResetMacPanel'
 import { Search360Panel } from './Search360Panel'
@@ -44,15 +45,7 @@ import type { MobileAppMeta, MobileTaskType, TrackedRequest } from './types'
 
 const SHD_REGEX = /^[A-Z0-9][A-Z0-9._/-]{3,29}$/
 
-type ActiveTaskId =
-  | 'BYPASS'
-  | 'CLEAR'
-  | 'MYBAE'
-  | 'MANUAL'
-  | 'SPAM'
-  | 'RESETMAC'
-  | 'RECALL_PORT'
-  | 'SEARCH_360'
+type ActiveTaskId = MobileTaskType
 
 interface TaskCatalogItem {
   id: MobileTaskType
@@ -131,8 +124,8 @@ const TASK_CATALOG: TaskCatalogItem[] = [
     labelKey: 'mobileApp.taskOsp',
     descKey: 'mobileApp.taskOspDesc',
     icon: ShieldCheck,
-    enabled: false,
-    groupBadge: 'Nhóm 4',
+    enabled: true,
+    groupBadge: 'Admin',
     adminOnly: true,
   },
 ]
@@ -458,10 +451,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const activeCatalogItem = TASK_CATALOG.find((c) => c.id === activeTask)!
   const cleanShdPreview = shd.trim().toUpperCase()
   const isAdmin = meta.user.role === 'Admin'
+  const visibleCatalog = TASK_CATALOG.filter((item) => !item.adminOnly || isAdmin)
+  const enabledVisibleCount = visibleCatalog.filter((item) => item.enabled).length
 
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-      {/* Cột trái: Danh sách 9 tác vụ (Nhóm 1 hoạt động, Nhóm 2-4 đánh dấu sẵn sàng theo lộ trình) */}
+      {/* Cột trái: Danh sách tác vụ nghiệp vụ MobileAPP (đủ 9 tác vụ theo quyền) */}
       <div className="rounded-xl border border-border bg-card p-3 lg:col-span-4 space-y-2">
         <div className="flex items-center justify-between border-b border-border/70 pb-2">
           <div className="flex items-center gap-1.5">
@@ -471,12 +466,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
             </h2>
           </div>
           <Badge variant="secondary" className="text-[10px] tabular-nums">
-            8 / 9
+            {enabledVisibleCount} / {visibleCatalog.length}
           </Badge>
         </div>
 
         <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-1">
-          {TASK_CATALOG.filter((item) => !item.adminOnly || isAdmin).map((item) => {
+          {visibleCatalog.map((item) => {
             const Icon = item.icon
             const isSelected = item.id === activeTask
             const badgeText =
@@ -584,6 +579,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
           />
         ) : activeTask === 'SEARCH_360' ? (
           <Search360Panel meta={meta} />
+        ) : activeTask === 'OSP' ? (
+          <OspAdminPanel
+            meta={meta}
+            dryRun={dryRun}
+            onRequestCreated={onRequestCreated}
+            onGoToRequests={onGoToRequests}
+          />
         ) : (
         <>
         {/* Thông báo lỗi rõ ràng — không nuốt lỗi */}
