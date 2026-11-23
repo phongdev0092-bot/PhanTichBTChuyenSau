@@ -793,6 +793,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
             </DialogDescription>
           </DialogHeader>
 
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{t('mobileApp.confirmLiveWarning')}</span>
+          </div>
+
           <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs space-y-1.5 tabular-nums">
             <div className="flex justify-between gap-2">
               <span className="text-muted-foreground">{t('mobileApp.colTask')}:</span>

@@ -866,18 +866,31 @@ def submit_task():
         )
 
     gas_res = _post_gas(gas_payload)
-    if not gas_res or gas_res.get("ok") is False:
-        _release_dedup_slot(email, task_type, display_shd)
-        _audit_write(f"task:{task_type}", email, False, "error", 502, f"shd={display_shd}")
+    if not gas_res:
+        _release_dedup_slot(email, task_type, display_shd, dry_run=False)
+        _audit_write(f"task:{task_type}", email, False, "error", 502, f"shd={display_shd} empty_gas_resp")
         return (
             jsonify(
                 {
                     "ok": False,
-                    "msg": (gas_res or {}).get("msg") or "Không nhận được phản hồi xác nhận từ Google Sheet.",
+                    "msg": "Không nhận được phản hồi xác nhận từ Google Sheet.",
                 }
             ),
             502,
         )
+
+    if gas_res.get("expired") is True:
+        _release_dedup_slot(email, task_type, display_shd, dry_run=False)
+        gas_msg = str(gas_res.get("msg") or "Phiên GAS hết hạn hoặc token bị từ chối.").strip()
+        _audit_write(f"task:{task_type}", email, False, "gas_session_expired", 502, f"shd={display_shd}")
+        log.warning("GAS session/token rejected for task=%s shd=%s", task_type, display_shd)
+        return jsonify({"ok": False, "expired": True, "msg": gas_msg}), 502
+
+    if gas_res.get("ok") is False:
+        _release_dedup_slot(email, task_type, display_shd, dry_run=False)
+        gas_msg = str(gas_res.get("msg") or "Yêu cầu bị hệ thống Google Sheet từ chối.").strip()
+        _audit_write(f"task:{task_type}", email, False, "gas_rejected", 400, f"shd={display_shd}")
+        return jsonify({"ok": False, "msg": gas_msg}), 400
 
     results = gas_res.get("results")
     if isinstance(results, list) and results:
@@ -923,7 +936,7 @@ def submit_task():
             "status": gas_res.get("status") or "Chưa cập nhật",
             "pending": True,
             "msg": (
-                f"Hợp đồng {display_shd} đã có yêu cầu #{req_id} đang chờ xử lý (không tạo dòng trùng)."
+                f"Hợp đồng đã có yêu cầu #{req_id} đang chờ xử lý (không tạo thêm)"
                 if resumed
                 else (gas_res.get("msg") or "Đã gửi yêu cầu thành công.")
             ),

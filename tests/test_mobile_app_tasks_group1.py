@@ -274,6 +274,10 @@ class MobileAppTasksGroup1Tests(unittest.TestCase):
                 )
                 self.assertEqual(r1.status_code, 200)
                 self.assertTrue(r1.get_json()["resumed"])
+                self.assertEqual(
+                    r1.get_json()["msg"],
+                    "Hợp đồng đã có yêu cầu #801 đang chờ xử lý (không tạo thêm)",
+                )
 
                 # Lần 2 ngay lập tức cùng email + tác vụ + SHD -> 429 "Yêu cầu vừa được gửi", không gọi GAS
                 r2 = self.client.post(
@@ -305,10 +309,10 @@ class MobileAppTasksGroup1Tests(unittest.TestCase):
                 self.assertEqual(r_other.status_code, 200)
                 self.assertEqual(mock_gas.call_count, 2)
 
-            # Nếu GAS trả lỗi 502 thì nhả khóa dedup để người dùng thử lại ngay được
+            # Nếu GAS từ chối do email khác đã gửi SHD -> trả 400 giữ nguyên thông báo gốc của GAS + nhả dedup
             with patch(
                 "modules.mobile_app_api._post_gas",
-                return_value={"ok": False, "msg": "Lỗi tạm thời GAS"},
+                return_value={"ok": False, "msg": "SHD SGH999111 đã được gửi và đang chờ xử lý."},
             ):
                 r_fail = self.client.post(
                     "/api/task/mobile-app/tasks/submit",
@@ -320,7 +324,30 @@ class MobileAppTasksGroup1Tests(unittest.TestCase):
                     },
                     headers=SAME_ORIGIN,
                 )
-                self.assertEqual(r_fail.status_code, 502)
+                self.assertEqual(r_fail.status_code, 400)
+                self.assertEqual(
+                    r_fail.get_json()["msg"],
+                    "SHD SGH999111 đã được gửi và đang chờ xử lý.",
+                )
+
+            # Nếu GAS trả expired:true (token/phiên bị từ chối) -> trả 502 giữ nguyên thông báo gốc của GAS
+            with patch(
+                "modules.mobile_app_api._post_gas",
+                return_value={"ok": False, "expired": True, "msg": "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại."},
+            ):
+                r_exp = self.client.post(
+                    "/api/task/mobile-app/tasks/submit",
+                    json={
+                        "taskType": "CLEAR",
+                        "shd": "SGH999111",
+                        "cause1": "Tạo nhầm hợp đồng",
+                        "dry_run": False,
+                    },
+                    headers=SAME_ORIGIN,
+                )
+                self.assertEqual(r_exp.status_code, 502)
+                self.assertTrue(r_exp.get_json()["expired"])
+                self.assertIn("hết hạn", r_exp.get_json()["msg"])
 
             with patch(
                 "modules.mobile_app_api._post_gas",
