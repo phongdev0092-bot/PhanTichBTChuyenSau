@@ -280,6 +280,11 @@ SUPABASE_URL=<điền vào .env>
 SUPABASE_KEY=<điền vào .env>
 DEFAULT_DB_URL=<điền vào .env>
 AUTH_SECRET_KEY=<điền vào .env>
+
+# Phân hệ Task — MobileAPP (chỉ gồm Công việc & Yêu cầu; Lịch trực/Hồ sơ/NetTools đã tách riêng)
+MOBILE_APP_DRY_RUN=false
+MOBILE_APP_GAS_URL=<điền vào .env>
+MOBILE_APP_MAX_IMAGE_CHARS=2800000
 ```
 
 ### 5.3. Khởi chạy ứng dụng
@@ -315,7 +320,7 @@ AUTH_SECRET_KEY=<điền vào .env>
 
 | Tình huống sự cố | Nguyên nhân khả dĩ | Hướng dẫn khắc phục |
 | :--- | :--- | :--- |
-| **Không đăng nhập được MyPT (Báo timeout OTP)** | Webmail FPT gửi OTP chậm hoặc mật khẩu mail bị đổi. | 1. Kiểm tra lại mật khẩu mail trong `config.py`.<br>2. Thử mở trình duyệt đăng nhập thủ công vào `mail.fpt.net` để kiểm tra hòm thư có bị đầy hay không. |
+| **Không đăng nhập được MyPT (Báo timeout OTP)** | Webmail FPT gửi OTP chậm hoặc mật khẩu mail bị đổi. | 1. Kiểm tra lại mật khẩu mail trong file `.env` (`FPT_EMAIL_PASSWORD`).<br>2. Thử mở trình duyệt đăng nhập thủ công vào `mail.fpt.net` để kiểm tra hòm thư có bị đầy hay không. |
 | **Báo lỗi mã TOTP FPT Inside không đúng** | Đồng hồ máy tính chạy tool bị lệch giờ so với giờ chuẩn internet. | 1. Vào Cài đặt Windows $\rightarrow$ **Date & Time** $\rightarrow$ Bấm **"Sync now"** để đồng bộ lại giây.<br>2. Bấm nút *Kiểm Tra OTP Hiện Tại* trên tab Auto Note và so khớp với ứng dụng Google Authenticator trên điện thoại. |
 | **Bảng tập điểm báo "Không đọc được danh sách"** | Server FPT phản hồi chậm khi tải dữ liệu Hợp đồng cùng tập điểm. | Hệ thống đã có cơ chế Dynamic Wait tối đa 35 giây. Nếu mạng nội bộ FPT quá tải, hãy thử chạy lại vào thời điểm khác hoặc kiểm tra băng thông mạng. |
 | **Trình duyệt Chrome bị kẹt / chiếm dụng RAM** | Các tiến trình Chrome chạy ngầm cũ chưa đóng hết khi tắt ngang tool. | Mở Task Manager (Ctrl + Shift + Esc), tìm và End Task các tiến trình có tên `chromedriver.exe` hoặc `chrome.exe`, sau đó khởi động lại `run.bat`. |
