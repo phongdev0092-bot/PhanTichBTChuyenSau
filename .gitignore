@@ -11,6 +11,7 @@ downloads/
 *.zip
 user_config.json
 branch_tables.json
+accounts.json
 .env
 .env.*
 !.env.example
