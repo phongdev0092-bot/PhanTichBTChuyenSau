@@ -113,21 +113,21 @@ OPTIMIZE_TARGET_OPTIONS = [
         "label": "Pool Ưu Tiên",
         "sheetTask": "Spampool Ưu Tiên",
         "gid": 2070394876,
-        "desc": "Đẩy lên Sheet là: Spampool Ưu Tiên",
+        "desc": "Đẩy lên Data Base là: Spampool Ưu Tiên",
     },
     {
         "id": "BYPASS_IPNAT",
         "label": "Bypass IPNAT",
         "sheetTask": "Bỏ IP NAT",
         "gid": 1907537423,
-        "desc": "Đẩy lên Sheet là: Bỏ IP NAT",
+        "desc": "Đẩy lên Data Base là: Bỏ IP NAT",
     },
     {
         "id": "DEACTIVE_IP",
         "label": "Deactive IP 0.0.0.0",
         "sheetTask": "Deactive IP 0.0.0.0",
         "gid": 2070394876,
-        "desc": "Đẩy lên Sheet là: Deactive IP 0.0.0.0",
+        "desc": "Đẩy lên Data Base là: Deactive IP 0.0.0.0",
     },
 ]
 OPTIMIZE_CAUSE_OPTIONS = [
@@ -559,7 +559,7 @@ def handle_profile():
             {
                 "ok": True,
                 "dry_run": True,
-                "msg": "[CHẾ ĐỘ THỬ] Đã kiểm tra hợp lệ cập nhật hồ sơ (chưa ghi lên Sheet).",
+                "msg": "[CHẾ ĐỘ THỬ] Đã kiểm tra hợp lệ cập nhật hồ sơ (chưa ghi lên Data Base).",
                 "preview": {
                     "email": email,
                     "data": {
@@ -884,9 +884,9 @@ def submit_task():
                         "dry_run": True,
                         "id": sim_id,
                         "taskName": f"Phân Công Tay ({item['type']})",
-                        "status": "Chế độ thử (chưa ghi Sheet)",
+                        "status": "Chế độ thử (chưa ghi Data Base)",
                         "pending": False,
-                        "msg": "[CHẾ ĐỘ THỬ] Hợp lệ — chưa đẩy lên Google Sheet thật.",
+                        "msg": "[CHẾ ĐỘ THỬ] Hợp lệ — chưa đẩy lên Data Base thật.",
                     }
                 )
             ok_cnt = len(valid_entries)
@@ -902,7 +902,7 @@ def submit_task():
                     "id": row_results[valid_entries[0][0]]["id"],
                     "taskName": f"Phân Công Tay ({ok_cnt} HĐ)",
                     "shd": valid_entries[0][1]["shd"],
-                    "status": "Chế độ thử (chưa ghi Sheet)",
+                    "status": "Chế độ thử (chưa ghi Data Base)",
                     "pending": False,
                     "msg": (
                         f"[CHẾ ĐỘ THỬ] Kiểm tra thành công {ok_cnt}/{len(row_results)} dòng"
@@ -942,7 +942,7 @@ def submit_task():
             for _, _, bkey in valid_entries:
                 _release_dedup_slot(email, "MANUAL", bkey, dry_run=False)
             _audit_write("task:MANUAL", email, False, "error", 502, "empty_gas_resp")
-            return jsonify({"ok": False, "msg": "Không nhận được phản hồi xác nhận từ Google Sheet."}), 502
+            return jsonify({"ok": False, "msg": "Không nhận được phản hồi xác nhận từ Data Base."}), 502
 
         if gas_res.get("expired") is True:
             for _, _, bkey in valid_entries:
@@ -988,7 +988,7 @@ def submit_task():
                 row_results[idx].update(
                     {
                         "ok": False,
-                        "msg": str(gr.get("msg") or "Yêu cầu bị hệ thống Google Sheet từ chối."),
+                        "msg": str(gr.get("msg") or "Yêu cầu bị hệ thống Data Base từ chối."),
                     }
                 )
 
@@ -1131,9 +1131,9 @@ def submit_task():
                 "id": sim_id,
                 "taskName": task_label,
                 "shd": display_shd,
-                "status": "Chế độ thử (chưa ghi Sheet)",
+                "status": "Chế độ thử (chưa ghi Data Base)",
                 "pending": False,
-                "msg": f"[CHẾ ĐỘ THỬ] Dữ liệu {task_label} hợp lệ — chưa đẩy lên Google Sheet thật.",
+                "msg": f"[CHẾ ĐỘ THỬ] Dữ liệu {task_label} hợp lệ — chưa đẩy lên Data Base thật.",
                 "preview": safe_preview,
             }
         )
@@ -1159,7 +1159,7 @@ def submit_task():
             jsonify(
                 {
                     "ok": False,
-                    "msg": "Không nhận được phản hồi xác nhận từ Google Sheet.",
+                    "msg": "Không nhận được phản hồi xác nhận từ Data Base.",
                 }
             ),
             502,
@@ -1174,7 +1174,7 @@ def submit_task():
 
     if gas_res.get("ok") is False:
         _release_dedup_slot(email, dedup_task_key, display_shd, dry_run=False)
-        gas_msg = str(gas_res.get("msg") or "Yêu cầu bị hệ thống Google Sheet từ chối.").strip()
+        gas_msg = str(gas_res.get("msg") or "Yêu cầu bị hệ thống Data Base từ chối.").strip()
         _audit_write(f"task:{task_type}", email, False, "gas_rejected", 400, f"shd={display_shd}")
         return jsonify({"ok": False, "msg": gas_msg}), 400
 
@@ -1255,7 +1255,7 @@ def check_task_status():
             {
                 "ok": True,
                 "dry_run": True,
-                "status": "Chế độ thử (chưa ghi Sheet)",
+                "status": "Chế độ thử (chưa ghi Data Base)",
                 "pending": False,
             }
         )
@@ -1507,7 +1507,7 @@ def schedule_register_off():
             {
                 "ok": True,
                 "dry_run": True,
-                "msg": f"[CHẾ ĐỘ THỬ] Đã kiểm tra hợp lệ đăng ký lịch ngày {date_tag} = '{value or 'Xóa Off'}' (chưa ghi Sheet).",
+                "msg": f"[CHẾ ĐỘ THỬ] Đã kiểm tra hợp lệ đăng ký lịch ngày {date_tag} = '{value or 'Xóa Off'}' (chưa ghi Data Base).",
             }
         )
 

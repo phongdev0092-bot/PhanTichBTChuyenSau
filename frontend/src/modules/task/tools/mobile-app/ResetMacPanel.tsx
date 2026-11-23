@@ -86,7 +86,7 @@ export const ResetMacPanel: React.FC<ResetMacPanelProps> = ({
       const reqId = res.id || `DRY-${String(now.timestamp).slice(-5)}`
       const taskName = res.taskName || 'Reset MAC'
       const statusText =
-        res.status || (isDryResp ? 'Chế độ thử (chưa ghi Sheet)' : 'Chưa cập nhật')
+        res.status || (isDryResp ? 'Chế độ thử (chưa ghi Data Base)' : 'Chưa cập nhật')
 
       onRequestCreated({
         id: reqId,

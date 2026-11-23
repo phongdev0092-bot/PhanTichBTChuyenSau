@@ -401,7 +401,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         taskType: activeTask,
         taskName,
         shd: res.shd || cleanShd,
-        status: res.status || (isDryResp ? 'Chế độ thử (chưa ghi Sheet)' : 'Chưa cập nhật'),
+        status: res.status || (isDryResp ? 'Chế độ thử (chưa ghi Data Base)' : 'Chưa cập nhật'),
         note: isDryResp ? res.msg : cause,
         pending: !isDryResp && Boolean(res.pending ?? true),
         dryRun: isDryResp,

@@ -244,7 +244,7 @@ export const ManualBatchPanel: React.FC<ManualBatchPanelProps> = ({
             taskType: 'MANUAL',
             taskName: item.taskName || `Phân Công Tay (${item.type})`,
             shd: item.shd,
-            status: item.status || (isDry ? 'Chế độ thử (chưa ghi Sheet)' : 'Chưa cập nhật'),
+            status: item.status || (isDry ? 'Chế độ thử (chưa ghi Data Base)' : 'Chưa cập nhật'),
             note: `${item.staff} (${item.partner} • ${item.block})`,
             pending: !isDry && Boolean(item.pending ?? true),
             dryRun: isDry,

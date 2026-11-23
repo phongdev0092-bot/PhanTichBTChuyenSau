@@ -170,7 +170,7 @@ export const RecallPortPanel: React.FC<RecallPortPanelProps> = ({
       const targetDisplay =
         res.shd || (searchBy === 'TAP_DIEM' ? `${cleanTapDiem} (P.${selectedPort})` : cleanShd)
       const statusText =
-        res.status || (isDryResp ? 'Chế độ thử (chưa ghi Sheet)' : 'Chưa cập nhật')
+        res.status || (isDryResp ? 'Chế độ thử (chưa ghi Data Base)' : 'Chưa cập nhật')
 
       onRequestCreated({
         id: reqId,

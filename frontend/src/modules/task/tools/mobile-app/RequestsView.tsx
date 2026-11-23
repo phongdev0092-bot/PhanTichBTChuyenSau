@@ -78,6 +78,7 @@ function statusVariantFor(req: TrackedRequest): 'warning' | 'success' | 'danger'
     s.includes('không thành công') ||
     s.includes('chưa gửi') ||
     s.includes('chưa vào sheet') ||
+    s.includes('chưa vào data base') ||
     s.includes('không tìm thấy') ||
     s.includes('không hợp lệ') ||
     s.includes('thất bại') ||
@@ -199,7 +200,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
         taskType: 'RESETMAC',
         taskName: res.taskName || 'Reset MAC',
         shd: res.shd || 'SGH000001',
-        status: res.status || 'Chế độ thử (chưa ghi Sheet)',
+        status: res.status || 'Chế độ thử (chưa ghi Data Base)',
         note: res.msg,
         pending: false,
         dryRun: true,

@@ -131,8 +131,8 @@ export function useRequestHistory(email: string) {
               item.id === req.id && item.taskType === req.taskType
                 ? {
                     ...item,
-                    status: 'Không tìm thấy trên Sheet',
-                    note: data.msg || `Không tìm thấy mã #${req.id} trên Google Sheet.`,
+                    status: 'Không tìm thấy trên Data Base',
+                    note: data.msg || `Không tìm thấy mã #${req.id} trên Data Base.`,
                     pending: false,
                     updatedAt: nowStr,
                   }
@@ -210,8 +210,8 @@ export function useRequestHistory(email: string) {
               }
               if (httpStatus === 404 || data.notFound) {
                 updates.set(`${req.taskType}:${req.id}`, {
-                  status: 'Không tìm thấy trên Sheet',
-                  note: data.msg || `Không tìm thấy mã #${req.id} trên Google Sheet.`,
+                  status: 'Không tìm thấy trên Data Base',
+                  note: data.msg || `Không tìm thấy mã #${req.id} trên Data Base.`,
                   pending: false,
                   notFound: true,
                 })

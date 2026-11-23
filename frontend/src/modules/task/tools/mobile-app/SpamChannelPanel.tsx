@@ -114,7 +114,7 @@ export const SpamChannelPanel: React.FC<SpamChannelPanelProps> = ({
         taskType: 'SPAM',
         taskName,
         shd: res.shd || cleanShd,
-        status: res.status || (isDryResp ? 'Chế độ thử (chưa ghi Sheet)' : 'Chưa cập nhật'),
+        status: res.status || (isDryResp ? 'Chế độ thử (chưa ghi Data Base)' : 'Chưa cập nhật'),
         note: cause === 'Khác' ? `Khác: ${trimmedOther}` : cause,
         pending: !isDryResp && Boolean(res.pending ?? true),
         dryRun: isDryResp,
@@ -126,7 +126,7 @@ export const SpamChannelPanel: React.FC<SpamChannelPanelProps> = ({
         id: reqId,
         taskName,
         shd: res.shd || cleanShd,
-        status: res.status || (isDryResp ? 'Chế độ thử (chưa ghi Sheet)' : 'Chưa cập nhật'),
+        status: res.status || (isDryResp ? 'Chế độ thử (chưa ghi Data Base)' : 'Chưa cập nhật'),
         dryRun: isDryResp,
         msg: res.msg || t('mobileApp.submitSuccessDefault'),
       })
