@@ -85,7 +85,6 @@ const TASK_CATALOG: TaskCatalogItem[] = [
     descKey: 'mobileApp.taskManualDesc',
     icon: Users,
     enabled: true,
-    groupBadge: 'Dry-run',
   },
   {
     id: 'SPAM',
@@ -93,7 +92,6 @@ const TASK_CATALOG: TaskCatalogItem[] = [
     descKey: 'mobileApp.taskSpamDesc',
     icon: Rocket,
     enabled: true,
-    groupBadge: 'Dry-run',
   },
   {
     id: 'RESETMAC',
@@ -101,7 +99,6 @@ const TASK_CATALOG: TaskCatalogItem[] = [
     descKey: 'mobileApp.taskResetMacDesc',
     icon: RefreshCw,
     enabled: true,
-    groupBadge: 'Dry-run',
   },
   {
     id: 'RECALL_PORT',
@@ -109,7 +106,6 @@ const TASK_CATALOG: TaskCatalogItem[] = [
     descKey: 'mobileApp.taskRecallPortDesc',
     icon: Network,
     enabled: true,
-    groupBadge: 'Dry-run',
   },
   {
     id: 'SEARCH_360',
@@ -478,16 +474,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
           {visibleCatalog.map((item) => {
             const Icon = item.icon
             const isSelected = item.id === activeTask
-            const isLockedDryRun = item.id !== 'SEARCH_360' && !liveTasks.includes(item.id)
+            const isLockedDryRun =
+              item.id !== 'SEARCH_360' && item.id !== 'OSP' && !liveTasks.includes(item.id)
             const badgeText =
               item.id === 'SEARCH_360'
                 ? item.groupBadge
-                : isLockedDryRun
-                  ? item.adminOnly
-                    ? 'Admin • Dry-run'
-                    : 'Dry-run'
-                  : item.adminOnly
-                    ? 'Admin'
+                : item.adminOnly
+                  ? 'Admin'
+                  : isLockedDryRun
+                    ? 'Dry-run'
                     : undefined
             return (
               <button

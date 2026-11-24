@@ -128,35 +128,16 @@ const MobileAppTool: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Nút bật/tắt Chế độ thử (Dry-run) — máy chủ quyết định mặc định & ép buộc */}
-          <button
-            type="button"
-            onClick={() => {
-              if (!meta?.dry_run_default) setDryRun((v) => !v)
-            }}
-            disabled={Boolean(meta?.dry_run_default)}
-            title={
-              meta?.dry_run_default
-                ? t('mobileApp.dryRunServerForcedTooltip')
-                : t('mobileApp.dryRunTooltip')
-            }
-            className={cn(
-              'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              dryRun
-                ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-              meta?.dry_run_default && 'cursor-not-allowed opacity-85'
-            )}
-          >
-            <FlaskConical className="h-3.5 w-3.5 shrink-0" />
-            <span>
-              {meta?.dry_run_default
-                ? t('mobileApp.modeDryRunForced')
-                : dryRun
-                  ? t('mobileApp.modeDryRun')
-                  : t('mobileApp.modeLive')}
+          {/* Chỉ hiển thị cảnh báo nếu máy chủ chủ động ép chế độ thử qua .env (MOBILE_APP_DRY_RUN=true) */}
+          {meta?.dry_run_default && (
+            <span
+              title={t('mobileApp.dryRunServerForcedTooltip')}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 text-[11.5px] font-semibold text-amber-700 dark:text-amber-300"
+            >
+              <FlaskConical className="h-3.5 w-3.5 shrink-0" />
+              <span>{t('mobileApp.modeDryRunForced')}</span>
             </span>
-          </button>
+          )}
 
           {/* Mở Cổng Web ở tab mới (thay thế PortalWebView) */}
           {meta?.web_portal_url && (

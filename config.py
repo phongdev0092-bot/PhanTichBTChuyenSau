@@ -94,12 +94,13 @@ MOBILE_APP_RESET_MAC_SHEET_ID = _env(
 )
 MOBILE_APP_RESET_MAC_SHEET_GID = _env("MOBILE_APP_RESET_MAC_SHEET_GID", "1100152201")
 MOBILE_APP_DRY_RUN = _env("MOBILE_APP_DRY_RUN", "false").lower() in ("1", "true", "yes")
-DEFAULT_MOBILE_APP_LIVE_TASKS = "BYPASS,CLEAR,MYBAE"
+DEFAULT_MOBILE_APP_LIVE_TASKS = "BYPASS,CLEAR,MYBAE,MANUAL,SPAM,RESETMAC,RECALL_PORT"
 
 
 def parse_mobile_app_live_tasks(raw: str | None = None) -> frozenset[str]:
     """Đọc danh sách tác vụ được phép gửi thật từ biến môi trường MOBILE_APP_LIVE_TASKS.
-    Mặc định chỉ mở Nhóm (1): BYPASS, CLEAR, MYBAE. Mọi tác vụ ngoài danh sách bị server ép Dry-run.
+    Mặc định bật chạy dữ liệu thật cho toàn bộ 7 tác vụ có GAS (BYPASS, CLEAR, MYBAE,
+    MANUAL, SPAM, RESETMAC, RECALL_PORT). Có thể thu hẹp qua .env khi cần bảo trì.
     """
     if raw is None:
         env_val = os.getenv("MOBILE_APP_LIVE_TASKS")

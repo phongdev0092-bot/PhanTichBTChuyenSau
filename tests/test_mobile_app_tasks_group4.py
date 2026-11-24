@@ -68,9 +68,12 @@ class MobileAppTasksGroup4OspTests(unittest.TestCase):
                 meta["options"]["ospActions"],
                 ["Điều chuyển OSP", "Khởi tạo OSP", "Hủy OSP"],
             )
-            self.assertEqual(meta["live_tasks"], ["BYPASS", "CLEAR", "MYBAE"])
-            self.assertTrue(meta["group2_dry_run_only"])
-            self.assertTrue(meta["group3_dry_run_only"])
+            self.assertEqual(
+                meta["live_tasks"],
+                ["BYPASS", "CLEAR", "MANUAL", "MYBAE", "RECALL_PORT", "RESETMAC", "SPAM"],
+            )
+            self.assertFalse(meta["group2_dry_run_only"])
+            self.assertFalse(meta["group3_dry_run_only"])
 
             # Mặc định OSP nằm ngoài MOBILE_APP_LIVE_TASKS -> kể cả Admin gửi dry_run=False vẫn bị ép Dry-run!
             r_locked = self.client.post(

@@ -44,10 +44,17 @@ class MobileAppTasksGroup3Tests(unittest.TestCase):
         config.MOBILE_APP_GAS_URL = self._orig_url
         config.MOBILE_APP_LIVE_TASKS = self._orig_live_tasks
 
-    def test_01_group3_forced_dry_run_by_default_outside_live_tasks(self) -> None:
-        # Mặc định MOBILE_APP_LIVE_TASKS chỉ gồm Nhóm 1 -> Nhóm 3 bị ép Dry-run, không gọi GAS!
-        self.assertNotIn("RESETMAC", config.MOBILE_APP_LIVE_TASKS)
-        self.assertNotIn("RECALL_PORT", config.MOBILE_APP_LIVE_TASKS)
+    def test_01_group3_live_by_default_and_locked_when_restricted_via_env(self) -> None:
+        # Mặc định MOBILE_APP_LIVE_TASKS đã bật đầy đủ 7 tác vụ kết nối GAS (gồm RESETMAC, RECALL_PORT)
+        self.assertIn("RESETMAC", config.MOBILE_APP_LIVE_TASKS)
+        self.assertIn("RECALL_PORT", config.MOBILE_APP_LIVE_TASKS)
+        with patch("modules.mobile_app_api._verify_current_session", return_value=(self.user, self.user["email"])):
+            r_meta_live = self.client.get("/api/task/mobile-app/meta")
+            self.assertEqual(r_meta_live.status_code, 200)
+            self.assertFalse(r_meta_live.get_json()["group3_dry_run_only"])
+
+        # Khi thu hẹp MOBILE_APP_LIVE_TASKS qua .env (chỉ giữ Nhóm 1) -> Nhóm 3 bị server ép Dry-run, không gọi GAS!
+        config.MOBILE_APP_LIVE_TASKS = frozenset({"BYPASS", "CLEAR", "MYBAE"})
         with patch("modules.mobile_app_api._verify_current_session", return_value=(self.user, self.user["email"])), \
              patch("modules.mobile_app_api._post_gas") as mock_gas:
             r_mac = self.client.post(
