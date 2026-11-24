@@ -47,6 +47,7 @@ _ALLOWED_ZALO_ENV_KEYS = (
     "ZALO_SIDECAR_PORT",
     "ZALO_LIVE_SEND",
     "ZALO_MAX_SEND_PER_SCAN",
+    "ZALO_MAX_SEND_PER_HOUR",
     "ZALO_AUTOSTART_SCHEDULE",
     "ZALO_IMAP_HOST",
     "ZALO_IMAP_PORT",
@@ -91,6 +92,14 @@ def get_max_send_per_scan() -> int:
         return 20
 
 
+def get_max_send_per_hour() -> int:
+    try:
+        val = int((os.getenv("ZALO_MAX_SEND_PER_HOUR") or "60").strip() or "60")
+        return max(1, val)
+    except ValueError:
+        return 60
+
+
 def resolve_node_binary() -> str | None:
     custom = (os.getenv("ZALO_NODE_BIN") or "").strip()
     if custom:
@@ -115,6 +124,7 @@ def build_sidecar_env(internal_token: str) -> dict[str, str]:
     env["ZALO_SIDECAR_TOKEN"] = internal_token
     env.setdefault("ZALO_LIVE_SEND", "true" if is_live_send_enabled() else "false")
     env.setdefault("ZALO_MAX_SEND_PER_SCAN", str(get_max_send_per_scan()))
+    env.setdefault("ZALO_MAX_SEND_PER_HOUR", str(get_max_send_per_hour()))
     env.setdefault("ZALO_AUTOSTART_SCHEDULE", (os.getenv("ZALO_AUTOSTART_SCHEDULE") or "false").strip())
 
     # Kế thừa FPT_EMAIL / FPT_EMAIL_PASSWORD nếu ZALO_MAIL_USER / ZALO_MAIL_PASS để trống
@@ -335,13 +345,23 @@ def stop_sidecar() -> None:
 atexit.register(stop_sidecar)
 
 
-def _proxy_sidecar(method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 30.0):
+def _mark_sidecar_dead_if_exited() -> bool:
+    global _sidecar_proc, _sidecar_port
+    with _sidecar_lock:
+        if _sidecar_proc is not None and _sidecar_proc.poll() is not None:
+            _sidecar_proc = None
+            _sidecar_port = None
+            return True
+    return False
+
+
+def _proxy_sidecar(method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 10.0, no_store: bool = False):
     try:
         port, token = _ensure_sidecar_running()
     except RuntimeError as exc:
         msg = str(exc)
         code = msg.split(":", 1)[0] if ":" in msg else "SIDECAR_ERROR"
-        return jsonify({"ok": False, "code": code, "error": msg}), 503
+        return jsonify({"ok": False, "code": code, "sidecarRunning": False, "error": msg}), 503
 
     url = f"http://127.0.0.1:{port}{path}"
     data_bytes = json.dumps(body).encode("utf-8") if body is not None else None
@@ -353,26 +373,56 @@ def _proxy_sidecar(method: str, path: str, body: dict[str, Any] | None = None, t
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8")
-            return jsonify(json.loads(raw)), resp.status
+            flask_resp = jsonify(json.loads(raw))
+            if no_store:
+                flask_resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+                flask_resp.headers["Pragma"] = "no-cache"
+            return flask_resp, resp.status
     except urllib.error.HTTPError as err:
         raw = err.read().decode("utf-8", errors="replace")
         try:
             return jsonify(json.loads(raw)), err.code
         except Exception:
-            return jsonify({"ok": False, "error": raw or "Sidecar error"}), err.code
+            return jsonify({"ok": False, "error": raw or "Lỗi phản hồi từ sidecar Node."}), err.code
+    except TimeoutError:
+        return jsonify({
+            "ok": False,
+            "code": "SIDECAR_TIMEOUT",
+            "error": "Sidecar Zalo xử lý quá thời gian cho phép. Vui lòng thử lại sau.",
+        }), 504
+    except urllib.error.URLError as exc:
+        if isinstance(getattr(exc, "reason", None), TimeoutError):
+            return jsonify({
+                "ok": False,
+                "code": "SIDECAR_TIMEOUT",
+                "error": "Sidecar Zalo xử lý quá thời gian cho phép. Vui lòng thử lại sau.",
+            }), 504
+        died = _mark_sidecar_dead_if_exited()
+        return jsonify({
+            "ok": False,
+            "code": "SIDECAR_NOT_RUNNING" if died else "SIDECAR_UNREACHABLE",
+            "sidecarRunning": False,
+            "error": "Sidecar Zalo không chạy hoặc đã dừng; hệ thống sẽ tự khởi động lại ở lượt gọi tiếp theo.",
+        }), 502
     except Exception as exc:
-        return jsonify({"ok": False, "error": f"Không kết nối được sidecar Node: {exc}"}), 502
+        _mark_sidecar_dead_if_exited()
+        return jsonify({
+            "ok": False,
+            "code": "SIDECAR_UNREACHABLE",
+            "sidecarRunning": False,
+            "error": f"Không kết nối được sidecar Zalo: {exc}",
+        }), 502
 
 
 @zalo_alert_bp.route("/status", methods=["GET"])
 def api_zalo_status():
-    return _proxy_sidecar("GET", "/internal/status")
+    return _proxy_sidecar("GET", "/internal/status", timeout=10.0)
 
 
 @zalo_alert_bp.route("/scan/dry-run", methods=["POST"])
 def api_zalo_scan_dry_run():
     body = request.get_json(silent=True) or {}
-    return _proxy_sidecar("POST", "/internal/scan/dry-run", body, timeout=60.0)
+    return _proxy_sidecar("POST", "/internal/scan/dry-run", body, timeout=120.0)
 
 
 @zalo_alert_bp.route("/scan/live", methods=["POST"])
@@ -390,23 +440,33 @@ def api_zalo_scan_live():
             "code": "CONFIRM_REQUIRED",
             "error": "Bắt buộc xác nhận gửi thật (confirm_live=true).",
         }), 400
-    return _proxy_sidecar("POST", "/internal/scan/live", {}, timeout=60.0)
+    return _proxy_sidecar(
+        "POST",
+        "/internal/scan/live",
+        {"confirmSentIdsRecovery": bool(body.get("confirm_sent_ids_recovery"))},
+        timeout=120.0,
+    )
 
 
 @zalo_alert_bp.route("/schedule/toggle", methods=["POST"])
 def api_zalo_schedule_toggle():
     body = request.get_json(silent=True) or {}
-    return _proxy_sidecar("POST", "/internal/schedule/toggle", {"enabled": bool(body.get("enabled"))})
+    return _proxy_sidecar("POST", "/internal/schedule/toggle", {"enabled": bool(body.get("enabled"))}, timeout=10.0)
 
 
 @zalo_alert_bp.route("/qr/start", methods=["POST"])
 def api_zalo_qr_start():
-    return _proxy_sidecar("POST", "/internal/qr/start", {})
+    return _proxy_sidecar("POST", "/internal/qr/start", {}, timeout=10.0)
 
 
 @zalo_alert_bp.route("/qr/status", methods=["GET"])
 def api_zalo_qr_status():
-    return _proxy_sidecar("GET", "/internal/qr/status")
+    return _proxy_sidecar("GET", "/internal/qr/status", timeout=10.0, no_store=True)
+
+
+@zalo_alert_bp.route("/disconnect", methods=["POST"])
+def api_zalo_disconnect():
+    return _proxy_sidecar("POST", "/internal/disconnect", {}, timeout=10.0)
 
 
 @zalo_alert_bp.route("/groups", methods=["GET"])
@@ -417,31 +477,31 @@ def api_zalo_groups():
 @zalo_alert_bp.route("/groups/select", methods=["POST"])
 def api_zalo_groups_select():
     body = request.get_json(silent=True) or {}
-    return _proxy_sidecar("POST", "/internal/groups/select", body)
+    return _proxy_sidecar("POST", "/internal/groups/select", body, timeout=10.0)
 
 
 @zalo_alert_bp.route("/sync/members", methods=["POST"])
 def api_zalo_sync_members():
-    return _proxy_sidecar("POST", "/internal/sync/members", {}, timeout=30.0)
+    return _proxy_sidecar("POST", "/internal/sync/members", {}, timeout=120.0)
 
 
 @zalo_alert_bp.route("/sync/sheet", methods=["POST"])
 def api_zalo_sync_sheet():
-    return _proxy_sidecar("POST", "/internal/sync/sheet", {}, timeout=30.0)
+    return _proxy_sidecar("POST", "/internal/sync/sheet", {}, timeout=120.0)
 
 
 @zalo_alert_bp.route("/ktv-map", methods=["GET", "PUT"])
 def api_zalo_ktv_map():
     if request.method == "PUT":
         body = request.get_json(silent=True) or {}
-        return _proxy_sidecar("PUT", "/internal/ktv-map", body)
-    return _proxy_sidecar("GET", "/internal/ktv-map")
+        return _proxy_sidecar("PUT", "/internal/ktv-map", body, timeout=10.0)
+    return _proxy_sidecar("GET", "/internal/ktv-map", timeout=10.0)
 
 
 @zalo_alert_bp.route("/matcher/test", methods=["POST"])
 def api_zalo_matcher_test():
     body = request.get_json(silent=True) or {}
-    return _proxy_sidecar("POST", "/internal/matcher/test", body)
+    return _proxy_sidecar("POST", "/internal/matcher/test", body, timeout=10.0)
 
 
 @zalo_alert_bp.route("/logs", methods=["GET"])
@@ -449,4 +509,4 @@ def api_zalo_logs():
     date = (request.args.get("date") or "").strip()
     page = request.args.get("page", "1")
     page_size = request.args.get("pageSize", "20")
-    return _proxy_sidecar("GET", f"/internal/logs?date={date}&page={page}&pageSize={page_size}")
+    return _proxy_sidecar("GET", f"/internal/logs?date={date}&page={page}&pageSize={page_size}", timeout=10.0)

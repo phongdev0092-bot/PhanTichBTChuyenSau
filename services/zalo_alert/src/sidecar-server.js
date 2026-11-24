@@ -22,6 +22,9 @@ const PORT = Number(process.env.ZALO_SIDECAR_PORT || 0);
 const LIVE_SEND_ALLOWED = (process.env.ZALO_LIVE_SEND || "false").trim().toLowerCase() === "true";
 const AUTOSTART_SCHEDULE = (process.env.ZALO_AUTOSTART_SCHEDULE || "false").trim().toLowerCase() === "true";
 const MAX_SEND_PER_SCAN = Math.max(1, Number(process.env.ZALO_MAX_SEND_PER_SCAN || 20) || 20);
+const MAX_SEND_PER_HOUR = Math.max(1, Number(process.env.ZALO_MAX_SEND_PER_HOUR || 60) || 60);
+const HOURLY_SENDS_PATH = path.join(RUNTIME_DIR, "hourly-sends.json");
+const MAX_JSON_BODY_BYTES = 64 * 1024;
 
 let activeZaloApi = null;
 let scanInProgress = false;
@@ -38,6 +41,65 @@ let qrState = {
 
 function ensureRuntimeDir() {
     fs.mkdirSync(RUNTIME_DIR, { recursive: true });
+}
+
+async function atomicWriteFile(targetPath, content) {
+    ensureRuntimeDir();
+    const dir = path.dirname(targetPath);
+    const tmpPath = path.join(dir, `.${path.basename(targetPath)}.tmp.${process.pid}.${Date.now()}`);
+    await fsp.writeFile(tmpPath, content, "utf8");
+    await fsp.rename(tmpPath, targetPath);
+}
+
+function loadHourlySendTimestamps() {
+    try {
+        const raw = fs.readFileSync(HOURLY_SENDS_PATH, "utf8");
+        const arr = JSON.parse(raw);
+        if (!Array.isArray(arr)) return [];
+        const cutoff = Date.now() - 60 * 60 * 1000;
+        return arr.filter((ts) => typeof ts === "number" && ts >= cutoff);
+    } catch {
+        return [];
+    }
+}
+
+async function recordHourlySends(count) {
+    if (!count || count <= 0) return;
+    const now = Date.now();
+    const list = loadHourlySendTimestamps();
+    for (let i = 0; i < count; i++) {
+        list.push(now);
+    }
+    await atomicWriteFile(HOURLY_SENDS_PATH, JSON.stringify(list));
+}
+
+function getHourlyQuotaState() {
+    const recent = loadHourlySendTimestamps();
+    return {
+        sentLastHour: recent.length,
+        maxSendPerHour: MAX_SEND_PER_HOUR,
+        hourlyLimitReached: recent.length >= MAX_SEND_PER_HOUR,
+    };
+}
+
+function checkSentIdsIntegrity() {
+    const overrides = loadRuntimeOverrides();
+    const hasLiveSentEver = Boolean(overrides.hasLiveSentEver);
+    const exists = fs.existsSync(config.storage.sentIdsPath);
+    if (!exists) {
+        return hasLiveSentEver
+            ? { ok: false, reason: "MISSING_SENT_IDS" }
+            : { ok: true, reason: "" };
+    }
+    try {
+        const parsed = JSON.parse(fs.readFileSync(config.storage.sentIdsPath, "utf8"));
+        if (!Array.isArray(parsed)) {
+            return { ok: false, reason: "CORRUPTED_SENT_IDS" };
+        }
+        return { ok: true, reason: "" };
+    } catch {
+        return { ok: false, reason: "CORRUPTED_SENT_IDS" };
+    }
 }
 
 function isPidAlive(pid) {
@@ -158,7 +220,13 @@ function summarizeMailTypes(previews = []) {
     return [...types][0];
 }
 
-async function executeScan({ dryRun = true, trigger = "manual", ignoreSentCache = false, maxAgeMinutes = 60 } = {}) {
+async function executeScan({
+    dryRun = true,
+    trigger = "manual",
+    ignoreSentCache = false,
+    maxAgeMinutes = 60,
+    confirmSentIdsRecovery = false,
+} = {}) {
     if (scanInProgress) {
         await appendMetadataLog({
             mode: dryRun ? "dry_run" : "live",
@@ -182,23 +250,49 @@ async function executeScan({ dryRun = true, trigger = "manual", ignoreSentCache 
         };
     }
 
+    let effectiveDryRun = Boolean(dryRun);
+    let forcedReason = "";
+
+    // Kiểm tra trần gửi theo giờ (ZALO_MAX_SEND_PER_HOUR): chạm trần -> tự chuyển về chế độ thử
+    const quota = getHourlyQuotaState();
+    if (!effectiveDryRun && quota.hourlyLimitReached) {
+        effectiveDryRun = true;
+        forcedReason = "MAX_SEND_PER_HOUR_REACHED";
+    }
+
+    // Kiểm tra sent-ids.json mất/hỏng: mặc định chỉ dry-run và yêu cầu Admin xác nhận
+    const sentIntegrity = checkSentIdsIntegrity();
+    if (!effectiveDryRun && !sentIntegrity.ok && !confirmSentIdsRecovery) {
+        effectiveDryRun = true;
+        forcedReason = sentIntegrity.reason;
+    }
+
     scanInProgress = true;
     try {
-        if (!dryRun && !activeZaloApi && (await hasSavedSession())) {
+        if (!effectiveDryRun && !activeZaloApi && (await hasSavedSession())) {
             activeZaloApi = await loginZaloFromSession();
         }
+        const remainingHourly = Math.max(1, MAX_SEND_PER_HOUR - quota.sentLastHour);
+        const effectiveMaxSend = effectiveDryRun
+            ? MAX_SEND_PER_SCAN
+            : Math.min(MAX_SEND_PER_SCAN, remainingHourly);
+
         const result = await runScanAndNotify({
-            dryRun,
-            maxSend: MAX_SEND_PER_SCAN,
+            dryRun: effectiveDryRun,
+            maxSend: effectiveMaxSend,
             apiOverride: activeZaloApi,
             ignoreSentCache,
             maxAgeMinutes,
         });
+        if (!effectiveDryRun && result.sent > 0) {
+            await recordHourlySends(result.sent);
+            saveRuntimeOverrides({ hasLiveSentEver: true });
+        }
         lastScanAt = new Date().toISOString();
         nextScanAt = computeNextCronIso();
         const caseCount = (result.previews || []).reduce((acc, p) => acc + Number(p.caseCount || 0), 0);
         await appendMetadataLog({
-            mode: dryRun ? "dry_run" : "live",
+            mode: effectiveDryRun ? "dry_run" : "live",
             trigger,
             mailType: summarizeMailTypes(result.previews),
             found: result.found,
@@ -206,7 +300,8 @@ async function executeScan({ dryRun = true, trigger = "manual", ignoreSentCache 
             sent: result.sent,
             caseCount,
             hasAtAll: result.hasAtAll,
-            status: "ok",
+            status: forcedReason ? "fallback_dry_run" : "ok",
+            errorCode: forcedReason,
         });
         return {
             ok: true,
@@ -215,7 +310,9 @@ async function executeScan({ dryRun = true, trigger = "manual", ignoreSentCache 
                 found: result.found,
                 processed: result.processed ?? result.found,
                 sent: result.sent,
-                dryRun: Boolean(dryRun),
+                dryRun: effectiveDryRun,
+                forcedDryRunReason: forcedReason || null,
+                sentIdsRecoveryRequired: !sentIntegrity.ok && !confirmSentIdsRecovery,
                 limited: Boolean(result.limited),
                 hasAtAll: Boolean(result.hasAtAll),
                 previews: result.previews || [],
@@ -225,7 +322,7 @@ async function executeScan({ dryRun = true, trigger = "manual", ignoreSentCache 
         lastScanAt = new Date().toISOString();
         nextScanAt = computeNextCronIso();
         await appendMetadataLog({
-            mode: dryRun ? "dry_run" : "live",
+            mode: effectiveDryRun ? "dry_run" : "live",
             trigger,
             status: "error",
             errorCode: err?.code || "SCAN_FAILED",
@@ -400,14 +497,74 @@ function sendJson(res, statusCode, payload) {
     res.end(body);
 }
 
-async function readJsonBody(req) {
+async function readJsonBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
     const chunks = [];
+    let total = 0;
     for await (const chunk of req) {
+        total += chunk.length;
+        if (total > maxBytes) {
+            const err = new Error(`Dữ liệu gửi lên vượt quá giới hạn (${maxBytes} bytes).`);
+            err.statusCode = 413;
+            throw err;
+        }
         chunks.push(chunk);
     }
     const raw = Buffer.concat(chunks).toString("utf8").trim();
     if (!raw) return {};
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        const err = new Error("JSON payload phải là một object.");
+        err.statusCode = 400;
+        throw err;
+    }
+    return parsed;
+}
+
+function assertAllowedKeys(obj, allowedKeys) {
+    const extra = Object.keys(obj).filter((k) => !allowedKeys.includes(k));
+    if (extra.length > 0) {
+        const err = new Error(`Trường không hợp lệ: ${extra.join(", ")}`);
+        err.statusCode = 400;
+        throw err;
+    }
+}
+
+function validateKtvMapPayload(body) {
+    assertAllowedKeys(body, ["manualMap"]);
+    const manualMap = body.manualMap;
+    if (!manualMap || typeof manualMap !== "object" || Array.isArray(manualMap)) {
+        const err = new Error("manualMap phải là object dạng { tên_KTV: uid_số }.");
+        err.statusCode = 400;
+        throw err;
+    }
+    const entries = Object.entries(manualMap);
+    if (entries.length > 500) {
+        const err = new Error("ktv-map vượt quá tối đa 500 dòng.");
+        err.statusCode = 400;
+        throw err;
+    }
+    const sanitized = {};
+    for (const [k, v] of entries) {
+        if (typeof k !== "string" || typeof v !== "string") {
+            const err = new Error("Tên KTV và UID Zalo phải là chuỗi.");
+            err.statusCode = 400;
+            throw err;
+        }
+        const name = k.trim();
+        const uid = v.trim();
+        if (!name || name.length > 80) {
+            const err = new Error("Tên KTV phải từ 1 đến 80 ký tự.");
+            err.statusCode = 400;
+            throw err;
+        }
+        if (!/^\d{5,30}$/.test(uid)) {
+            const err = new Error(`UID Zalo không hợp lệ cho "${name}": phải là chuỗi số 5–30 chữ số.`);
+            err.statusCode = 400;
+            throw err;
+        }
+        sanitized[name] = uid;
+    }
+    return sanitized;
 }
 
 async function ensureZaloApi() {
@@ -449,6 +606,8 @@ const server = http.createServer(async (req, res) => {
             } catch {
                 // chưa có cache sheet
             }
+            const quota = getHourlyQuotaState();
+            const sentIntegrity = checkSentIdsIntegrity();
             sendJson(res, 200, {
                 ok: true,
                 zalo,
@@ -462,7 +621,13 @@ const server = http.createServer(async (req, res) => {
                 },
                 mode: {
                     liveSendAllowed: LIVE_SEND_ALLOWED,
+                    effectiveMode: !LIVE_SEND_ALLOWED || quota.hourlyLimitReached || !sentIntegrity.ok ? "dry_run" : "live_ready",
                     maxSendPerScan: MAX_SEND_PER_SCAN,
+                    maxSendPerHour: quota.maxSendPerHour,
+                    sentLastHour: quota.sentLastHour,
+                    hourlyLimitReached: quota.hourlyLimitReached,
+                    sentIdsIntegrityOk: sentIntegrity.ok,
+                    sentIdsIntegrityReason: sentIntegrity.reason || null,
                 },
                 config: {
                     groupId: config.zalo.groupId,
@@ -496,7 +661,12 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (method === "POST" && pathname === "/internal/scan/live") {
-            const outcome = await executeScan({ dryRun: false, trigger: "manual" });
+            const body = await readJsonBody(req);
+            const outcome = await executeScan({
+                dryRun: false,
+                trigger: "manual",
+                confirmSentIdsRecovery: Boolean(body.confirmSentIdsRecovery),
+            });
             sendJson(res, outcome.statusCode, outcome.ok ? { ok: true, ...outcome.result } : { ok: false, busy: Boolean(outcome.busy), error: outcome.error });
             return;
         }
@@ -515,6 +685,15 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (method === "GET" && pathname === "/internal/qr/status") {
+            if (qrState.state === "qr_ready" && qrState.expiresAt && Date.now() > new Date(qrState.expiresAt).getTime()) {
+                await deleteQrFileSafe();
+                qrState = {
+                    state: "expired",
+                    expiresAt: null,
+                    displayName: "",
+                    error: "Mã QR đã hết hạn (60s).",
+                };
+            }
             let qrBase64 = "";
             if (qrState.state === "qr_ready") {
                 try {
@@ -524,7 +703,12 @@ const server = http.createServer(async (req, res) => {
                     qrBase64 = "";
                 }
             }
-            sendJson(res, 200, { ok: true, ...qrState, qrImage: qrBase64 });
+            res.writeHead(200, {
+                "Content-Type": "application/json; charset=utf-8",
+                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "Pragma": "no-cache",
+            });
+            res.end(JSON.stringify({ ok: true, ...qrState, qrImage: qrBase64 }));
             return;
         }
 
@@ -537,10 +721,15 @@ const server = http.createServer(async (req, res) => {
 
         if (method === "POST" && pathname === "/internal/groups/select") {
             const body = await readJsonBody(req);
-            const groupId = String(body.groupId || "").trim();
-            const groupName = String(body.groupName || "").trim();
-            if (!groupId) {
-                sendJson(res, 400, { ok: false, error: "Thiếu groupId" });
+            assertAllowedKeys(body, ["groupId", "groupName"]);
+            const groupId = typeof body.groupId === "string" ? body.groupId.trim() : "";
+            const groupName = typeof body.groupName === "string" ? body.groupName.trim() : "";
+            if (!/^\d{5,30}$/.test(groupId)) {
+                sendJson(res, 400, { ok: false, error: "groupId không hợp lệ (phải là chuỗi số 5–30 chữ số)." });
+                return;
+            }
+            if (groupName.length > 120) {
+                sendJson(res, 400, { ok: false, error: "groupName vượt quá 120 ký tự." });
                 return;
             }
             saveRuntimeOverrides({ groupId, groupName });
@@ -599,21 +788,39 @@ const server = http.createServer(async (req, res) => {
 
         if (method === "PUT" && pathname === "/internal/ktv-map") {
             const body = await readJsonBody(req);
-            const manualMap = body.manualMap && typeof body.manualMap === "object" && !Array.isArray(body.manualMap) ? body.manualMap : null;
-            if (!manualMap) {
-                sendJson(res, 400, { ok: false, error: "manualMap không hợp lệ" });
-                return;
-            }
-            ensureRuntimeDir();
-            await fsp.writeFile(config.storage.ktvMapPath, JSON.stringify(manualMap, null, 2), "utf8");
-            sendJson(res, 200, { ok: true, total: Object.keys(manualMap).length });
+            const sanitized = validateKtvMapPayload(body);
+            await atomicWriteFile(config.storage.ktvMapPath, JSON.stringify(sanitized, null, 2));
+            sendJson(res, 200, { ok: true, total: Object.keys(sanitized).length });
             return;
         }
 
         if (method === "POST" && pathname === "/internal/matcher/test") {
             const body = await readJsonBody(req);
-            const ktvName = String(body.ktvName || "").trim();
+            assertAllowedKeys(body, ["ktvName"]);
+            if (typeof body.ktvName !== "string") {
+                sendJson(res, 400, { ok: false, error: "ktvName phải là chuỗi." });
+                return;
+            }
+            const ktvName = body.ktvName.trim();
+            if (!ktvName || ktvName.length > 80) {
+                sendJson(res, 400, { ok: false, error: "ktvName phải từ 1 đến 80 ký tự." });
+                return;
+            }
             sendJson(res, 200, { ok: true, ...matchKtvWithTier(ktvName) });
+            return;
+        }
+
+        if (method === "POST" && pathname === "/internal/disconnect") {
+            setScheduleEnabled(false);
+            activeZaloApi = null;
+            qrState = { state: "idle", expiresAt: null, displayName: "", error: "" };
+            await deleteQrFileSafe();
+            try {
+                await fsp.unlink(config.zalo.sessionPath);
+            } catch {
+                // chưa có file session
+            }
+            sendJson(res, 200, { ok: true, disconnected: true });
             return;
         }
 
@@ -640,7 +847,8 @@ const server = http.createServer(async (req, res) => {
 
         sendJson(res, 404, { ok: false, error: "Not found" });
     } catch (err) {
-        sendJson(res, 500, { ok: false, error: err?.message || "Internal sidecar error" });
+        const code = err?.statusCode && Number.isInteger(err.statusCode) ? err.statusCode : (err instanceof SyntaxError ? 400 : 500);
+        sendJson(res, code, { ok: false, error: err?.message || "Internal sidecar error" });
     }
 });
 

@@ -295,6 +295,133 @@ class TestZaloAlertBackend(unittest.TestCase):
         self.assertIn("debug=False", src)
         self.assertNotIn("debug=True", src)
 
+    def test_06_ch1b_input_validation_hourly_quota_sent_ids_integrity_and_disconnect(self):
+        node_bin = zalo_alert_api.resolve_node_binary()
+        if not node_bin:
+            self.skipTest("Node.js chưa cài trên máy")
+
+        runtime_base = os.path.join(config.get_app_dir(), "runtime")
+        os.makedirs(runtime_base, exist_ok=True)
+        tmp_rt = tempfile.mkdtemp(prefix="zalo-rt-1b-", dir=runtime_base)
+        proc = None
+        try:
+            # Chuẩn bị hourly-sends.json chạm trần ZALO_MAX_SEND_PER_HOUR=2 và hasLiveSentEver=true nhưng thiếu sent-ids.json
+            now_ms = int(time.time() * 1000)
+            with open(os.path.join(tmp_rt, "hourly-sends.json"), "w", encoding="utf-8") as f:
+                json.dump([now_ms - 1000, now_ms - 2000], f)
+            with open(os.path.join(tmp_rt, "runtime-config.json"), "w", encoding="utf-8") as f:
+                json.dump({"hasLiveSentEver": True}, f)
+            with open(os.path.join(tmp_rt, "zalo-session.json"), "w", encoding="utf-8") as f:
+                json.dump({"cookie": "fake"}, f)
+            with open(os.path.join(tmp_rt, "qr.png"), "wb") as f:
+                f.write(b"fake_png")
+
+            service_dir = zalo_alert_api.get_zalo_service_dir()
+            entry_js = os.path.join(service_dir, "src", "sidecar-server.js")
+            token = "test_token_1b_xyz"
+            env = {
+                "PATH": os.environ.get("PATH", ""),
+                "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
+                "ZALO_RUNTIME_DIR": tmp_rt,
+                "ZALO_SIDECAR_TOKEN": token,
+                "ZALO_SIDECAR_PORT": "0",
+                "ZALO_LIVE_SEND": "true",
+                "ZALO_MAX_SEND_PER_HOUR": "2",
+                "ZALO_AUTOSTART_SCHEDULE": "false",
+            }
+            proc = subprocess.Popen(
+                [node_bin, entry_js],
+                cwd=service_dir,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            lock_path = os.path.join(tmp_rt, "sidecar.lock")
+            port = None
+            for _ in range(50):
+                if os.path.isfile(lock_path):
+                    with open(lock_path, "r", encoding="utf-8") as f:
+                        port = json.load(f).get("port")
+                    if port:
+                        break
+                time.sleep(0.1)
+            self.assertIsNotNone(port)
+
+            def call(method, path, payload=None):
+                data = json.dumps(payload).encode("utf-8") if payload is not None else None
+                headers = {"X-Internal-Token": token}
+                if data is not None:
+                    headers["Content-Type"] = "application/json"
+                req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method=method, headers=headers)
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, dict(resp.headers), json.loads(resp.read().decode("utf-8"))
+
+            # 1) Kiểm tra status báo chạm trần giờ và thiếu sent-ids.json
+            st_code, _, st_body = call("GET", "/internal/status")
+            self.assertEqual(st_code, 200)
+            self.assertTrue(st_body["mode"]["hourlyLimitReached"])
+            self.assertEqual(st_body["mode"]["effectiveMode"], "dry_run")
+            self.assertFalse(st_body["mode"]["sentIdsIntegrityOk"])
+            self.assertEqual(st_body["mode"]["sentIdsIntegrityReason"], "MISSING_SENT_IDS")
+
+            # 2) Kiểm tra Cache-Control: no-store trên /internal/qr/status
+            _, qr_hdrs, _ = call("GET", "/internal/qr/status")
+            self.assertIn("no-store", qr_hdrs.get("Cache-Control", ""))
+
+            # 3) Kiểm tra validation đầu vào sai / quá lớn trên ktv-map, groups/select, matcher/test
+            for bad_method, bad_path, bad_body, expected_code in [
+                ("PUT", "/internal/ktv-map", {"manualMap": {"KTV A": "not_digits"}}, 400),
+                ("PUT", "/internal/ktv-map", {"manualMap": {"KTV A": "123456"}, "extra": 1}, 400),
+                ("PUT", "/internal/ktv-map", {"manualMap": {"A" * 81: "123456"}}, 400),
+                ("PUT", "/internal/ktv-map", {"manualMap": {f"K{i}": "123456" for i in range(501)}}, 400),
+                ("POST", "/internal/groups/select", {"groupId": "abc", "groupName": "G"}, 400),
+                ("POST", "/internal/groups/select", {"groupId": "123456", "extra": 1}, 400),
+                ("POST", "/internal/matcher/test", {"ktvName": "A" * 81}, 400),
+                ("POST", "/internal/matcher/test", {"ktvName": "An", "extra": 1}, 400),
+            ]:
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    call(bad_method, bad_path, bad_body)
+                self.assertEqual(ctx.exception.code, expected_code, f"Failed validation for {bad_path} {bad_body}")
+
+            # Payload hợp lệ -> 200 & ghi atomic không sót .tmp
+            c_map, _, _ = call("PUT", "/internal/ktv-map", {"manualMap": {"KTV Hop Le": "123456789"}})
+            self.assertEqual(c_map, 200)
+            leftovers = [fn for fn in os.listdir(tmp_rt) if ".tmp." in fn]
+            self.assertEqual(leftovers, [])
+
+            # 4) Disconnect xóa zalo-session.json và qr.png
+            c_disc, _, disc_body = call("POST", "/internal/disconnect", {})
+            self.assertEqual(c_disc, 200)
+            self.assertTrue(disc_body["disconnected"])
+            self.assertFalse(os.path.exists(os.path.join(tmp_rt, "zalo-session.json")))
+            self.assertFalse(os.path.exists(os.path.join(tmp_rt, "qr.png")))
+
+            call("POST", "/internal/shutdown", {})
+            proc.wait(timeout=5)
+        finally:
+            if proc and proc.poll() is None:
+                proc.kill()
+            shutil.rmtree(tmp_rt, ignore_errors=True)
+
+    def test_07_flask_qr_status_no_store_and_disconnect_route(self):
+        admin_user = {"email": "admin@fpt.net", "role": "Admin", "name": "Admin"}
+        os.environ["PUBLIC_EDITION"] = "0"
+        with (
+            patch("modules.zalo_alert_api._verify_current_session", return_value=(admin_user, None)),
+            patch("modules.zalo_alert_api._ensure_sidecar_running", side_effect=RuntimeError("NODE_NOT_FOUND: missing")),
+        ):
+            r = self.client.get("/api/mail/zalo/status")
+            self.assertEqual(r.status_code, 503)
+            self.assertFalse((r.get_json() or {}).get("sidecarRunning", True))
+
+        with (
+            patch("modules.zalo_alert_api._verify_current_session", return_value=(admin_user, None)),
+            patch("modules.zalo_alert_api._proxy_sidecar") as mock_proxy,
+        ):
+            mock_proxy.return_value = (flask_app_module.app.response_class("{}", mimetype="application/json"), 200)
+            self.client.post("/api/mail/zalo/disconnect", json={}, headers={"Origin": "http://localhost"})
+            mock_proxy.assert_called_once_with("POST", "/internal/disconnect", {}, timeout=10.0)
+
 
 if __name__ == "__main__":
     unittest.main()

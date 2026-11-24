@@ -96,7 +96,9 @@ export function saveRuntimeOverrides(patch) {
         current = {};
     }
     const next = { ...current, ...patch, updatedAt: new Date().toISOString() };
-    fs.writeFileSync(config.storage.runtimeConfigPath, JSON.stringify(next, null, 2), "utf8");
+    const tmpPath = path.join(RUNTIME_DIR, `.runtime-config.json.tmp.${process.pid}.${Date.now()}`);
+    fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2), "utf8");
+    fs.renameSync(tmpPath, config.storage.runtimeConfigPath);
     loadRuntimeOverrides();
     return next;
 }
