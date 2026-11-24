@@ -5,18 +5,38 @@ debug_shots/
 scratch/
 .system_generated/
 *.log
+logs/
 build/
 dist/
 downloads/
+graphify-out/
+.vercel/
+
+# Binaries & archives
 *.zip
-user_config.json
-branch_tables.json
-accounts.json
+*.exe
+*.apk
+cloudflared.exe
+render.yaml
+
+# Secrets & credentials
 .env
 .env.*
 !.env.example
 service_account*.json
 *service-account*.json
-logs/
+session.pkl
+*.pkl
 
-
+# Runtime state & local configs
+*.zst
+*.json.zst
+user_config.json
+branch_tables.json
+accounts.json
+branches.json
+schedules.json
+q360_auto_state.json
+task_coordinator_state.json
+team_captains.json
+/*_*.png
