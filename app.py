@@ -9,7 +9,7 @@ from datetime import datetime
 from flask import Flask, render_template, request, jsonify, Response, stream_with_context, send_file, send_from_directory
 
 import config
-from config import FLASK_PORT, SECRET_KEY
+from config import APP_HOST, FLASK_PORT, SECRET_KEY
 from modules.auth import login, is_logged_in, close_driver, force_kill_driver, submit_manual_otp
 from modules.sheet_reader import get_employees, get_contracts, get_team_captains
 from modules.supabase_db import (
@@ -80,6 +80,32 @@ _PUBLIC_EDITION_ALLOWED_DASHBOARD_GET = frozenset({
     "/api/branches",
 })
 
+_ADMIN_ONLY_EXACT_PATHS = frozenset({
+    "/api/user_config",
+    "/api/login",
+    "/api/login_status",
+    "/api/login/submit_otp",
+    "/api/login/reset",
+    "/api/logout",
+    "/api/auto_note/test_totp",
+    "/api/auto_note/decode_qr",
+    "/api/team_captains/save",
+    "/api/team_captains/import",
+    "/api/schedules/run_now",
+})
+
+
+def _requires_admin_role(path: str, method: str) -> bool:
+    if path.startswith("/api/supabase/"):
+        return True
+    if path in _ADMIN_ONLY_EXACT_PATHS:
+        return True
+    if path == "/api/branches" and method == "DELETE":
+        return True
+    if path == "/api/schedules" and method in ("POST", "PUT", "PATCH", "DELETE"):
+        return True
+    return False
+
 
 @app.before_request
 def _enforce_api_auth_and_public_edition():
@@ -116,6 +142,9 @@ def _enforce_api_auth_and_public_edition():
 
     if not user:
         return jsonify({"success": False, "error": "Chưa đăng nhập"}), 401
+
+    if _requires_admin_role(path, request.method) and user.get("role") != "Admin":
+        return jsonify({"success": False, "error": "Chỉ Admin mới có quyền thực hiện thao tác này"}), 403
     return None
 
 
@@ -3528,10 +3557,11 @@ def api_overview():
 if __name__ == "__main__":
     config.validate_required_env()
     start_scheduler()
-    log.info(f"🚀 MYBAE AUTO Dashboard khởi động tại http://localhost:{FLASK_PORT}")
+    display_host = "localhost" if APP_HOST in ("127.0.0.1", "0.0.0.0") else APP_HOST
+    log.info(f"🚀 MYBAE AUTO Dashboard khởi động tại http://{display_host}:{FLASK_PORT} (bind {APP_HOST})")
     def open_browser():
         time.sleep(1.2)
         import webbrowser
-        webbrowser.open(f"http://localhost:{FLASK_PORT}")
+        webbrowser.open(f"http://{display_host}:{FLASK_PORT}")
     threading.Thread(target=open_browser, daemon=True).start()
-    app.run(host="0.0.0.0", port=FLASK_PORT, debug=False, threaded=True)
+    app.run(host=APP_HOST, port=FLASK_PORT, debug=False, threaded=True)
