@@ -177,12 +177,12 @@ def upsert_account(account_data: dict) -> tuple[bool, str]:
     }
 
     if idx >= 0:
-        # Cập nhật (nếu trường mật khẩu để trống thì giữ nguyên mật khẩu cũ)
-        if not cleaned_acc["email_password"]:
+        # Cập nhật (nếu trường mật khẩu để trống hoặc là chuỗi che "***" thì giữ nguyên mật khẩu cũ)
+        if not cleaned_acc["email_password"] or cleaned_acc["email_password"] == "***":
             cleaned_acc["email_password"] = accs[idx].get("email_password", "")
-        if not cleaned_acc["inside_password"]:
+        if not cleaned_acc["inside_password"] or cleaned_acc["inside_password"] == "***":
             cleaned_acc["inside_password"] = accs[idx].get("inside_password", "")
-        if not cleaned_acc["totp_secret"] and accs[idx].get("totp_secret"):
+        if (not cleaned_acc["totp_secret"] or cleaned_acc["totp_secret"] == "***") and accs[idx].get("totp_secret"):
             cleaned_acc["totp_secret"] = accs[idx].get("totp_secret", "")
         accs[idx] = cleaned_acc
         msg = f"Đã cập nhật thông tin tài khoản '{acc_id}'"

@@ -67,7 +67,6 @@ class TestMucASecurity(unittest.TestCase):
             ("POST", "/api/user_config"),
             ("DELETE", "/api/branches"),
             ("POST", "/api/login"),
-            ("GET", "/api/login_status"),
             ("POST", "/api/login/submit_otp"),
             ("POST", "/api/login/reset"),
             ("POST", "/api/logout"),

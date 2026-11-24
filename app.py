@@ -82,17 +82,43 @@ _PUBLIC_EDITION_ALLOWED_DASHBOARD_GET = frozenset({
 })
 
 _ADMIN_ONLY_EXACT_PATHS = frozenset({
+    "/api/accounts",
+    "/api/accounts/active",
+    "/api/accounts/save",
+    "/api/accounts/delete",
     "/api/user_config",
     "/api/login",
-    "/api/login_status",
     "/api/login/submit_otp",
     "/api/login/reset",
     "/api/logout",
-    "/api/auto_note/test_totp",
-    "/api/auto_note/decode_qr",
     "/api/team_captains/save",
     "/api/team_captains/import",
+    "/api/team_captains/export",
+    "/api/auto_import/start",
+    "/api/auto_import/cancel",
+    "/api/auto_note/start",
+    "/api/auto_note/cancel",
+    "/api/auto_note/test_totp",
+    "/api/auto_note/decode_qr",
+    "/api/cancel",
+    "/api/single_analyze",
+    "/api/single_analyze/delete",
+    "/api/filter",
+    "/api/maintenance-behavior",
     "/api/schedules/run_now",
+    "/api/bypass/start",
+    "/api/bypass/cancel",
+    "/api/bypass/check_single",
+    "/api/bypass/sync_sheet",
+    "/api/bypass/test_webhook",
+    "/api/bypass/template_script",
+    "/api/bypass/config",
+    "/api/bypass/auto_toggle",
+    "/api/bypass/auto_run_now",
+    "/api/bypass/review_failed_now",
+    "/api/q360/auto_config",
+    "/api/q360/run_now",
+    "/api/q360/cancel",
 })
 
 
@@ -101,9 +127,9 @@ def _requires_admin_role(path: str, method: str) -> bool:
         return True
     if path in _ADMIN_ONLY_EXACT_PATHS:
         return True
-    if path == "/api/branches" and method == "DELETE":
+    if path == "/api/branches" and method in ("POST", "PUT", "PATCH", "DELETE"):
         return True
-    if path == "/api/schedules" and method in ("POST", "PUT", "PATCH", "DELETE"):
+    if path in ("/api/schedules", "/api/history", "/api/note_history") and method in ("POST", "PUT", "PATCH", "DELETE"):
         return True
     return False
 
@@ -267,13 +293,32 @@ def save_user_config(cfg_data):
         log.error(f"Lỗi ghi user_config.json: {e}")
 
 
+_ACCOUNT_SECRET_FIELDS = (
+    "email_password",
+    "inside_password",
+    "totp_secret",
+)
+
+
+def _mask_account_secrets(acc: dict) -> dict:
+    masked = dict(acc or {})
+    for field in _ACCOUNT_SECRET_FIELDS:
+        val = str(masked.get(field) or "")
+        masked[field] = "***" if val else ""
+    return masked
+
+
+def _mask_accounts_list(accs: list) -> list:
+    return [_mask_account_secrets(a) for a in (accs or [])]
+
+
 @app.route("/api/accounts", methods=["GET"])
 def api_get_accounts():
     accs = account_manager.load_accounts()
     active = account_manager.get_active_account()
     return jsonify({
         "success": True,
-        "accounts": accs,
+        "accounts": _mask_accounts_list(accs),
         "active_id": active.get("id", "")
     })
 
@@ -301,14 +346,22 @@ def api_set_active_account():
 
 @app.route("/api/accounts/save", methods=["POST"])
 def api_save_account():
-    data = request.get_json() or {}
+    data = dict(request.get_json() or {})
+    for field in _ACCOUNT_SECRET_FIELDS:
+        if str(data.get(field) or "").strip() == "***":
+            data[field] = ""
     ok, msg = account_manager.upsert_account(data)
     if ok:
         if data.get("is_default"):
             account_manager.set_active_account(data.get("id"))
         cfg = load_user_config()
         save_user_config(cfg)
-    return jsonify({"success": ok, "message": msg, "saved_id": data.get("id"), "accounts": account_manager.load_accounts()})
+    return jsonify({
+        "success": ok,
+        "message": msg,
+        "saved_id": data.get("id"),
+        "accounts": _mask_accounts_list(account_manager.load_accounts()),
+    })
 
 
 @app.route("/api/accounts/delete", methods=["POST"])
@@ -319,7 +372,12 @@ def api_delete_account():
     if ok:
         cfg = load_user_config()
         save_user_config(cfg)
-    return jsonify({"success": ok, "message": msg, "saved_id": data.get("id"), "accounts": account_manager.load_accounts()})
+    return jsonify({
+        "success": ok,
+        "message": msg,
+        "saved_id": data.get("id"),
+        "accounts": _mask_accounts_list(account_manager.load_accounts()),
+    })
 
 
 _USER_CONFIG_SECRET_FIELDS = (
