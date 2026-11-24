@@ -443,9 +443,18 @@ def api_zalo_scan_live():
     return _proxy_sidecar(
         "POST",
         "/internal/scan/live",
-        {"confirmSentIdsRecovery": bool(body.get("confirm_sent_ids_recovery"))},
+        {
+            "confirmSentIdsRecovery": bool(body.get("confirm_sent_ids_recovery")),
+            "ignoreSentCache": False,
+            "maxAgeMinutes": 60,
+        },
         timeout=120.0,
     )
+
+
+@zalo_alert_bp.route("/groups/current", methods=["GET"])
+def api_zalo_groups_current():
+    return _proxy_sidecar("GET", "/internal/groups/current", timeout=10.0)
 
 
 @zalo_alert_bp.route("/schedule/toggle", methods=["POST"])

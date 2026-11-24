@@ -662,12 +662,45 @@ const server = http.createServer(async (req, res) => {
 
         if (method === "POST" && pathname === "/internal/scan/live") {
             const body = await readJsonBody(req);
+            // Ở chế độ gửi thật, luôn bỏ qua ignoreSentCache và giữ maxAgeMinutes=60
             const outcome = await executeScan({
                 dryRun: false,
                 trigger: "manual",
+                ignoreSentCache: false,
+                maxAgeMinutes: 60,
                 confirmSentIdsRecovery: Boolean(body.confirmSentIdsRecovery),
             });
             sendJson(res, outcome.statusCode, outcome.ok ? { ok: true, ...outcome.result } : { ok: false, busy: Boolean(outcome.busy), error: outcome.error });
+            return;
+        }
+
+        if (method === "GET" && pathname === "/internal/groups/current") {
+            const api = await ensureZaloApi();
+            const targetId = config.zalo.groupId;
+            if (!targetId) {
+                sendJson(res, 400, { ok: false, error: "Chưa chọn nhóm Zalo nhận cảnh báo" });
+                return;
+            }
+            const gInfo = await api.getGroupInfo(targetId);
+            const group = gInfo?.gridInfoMap?.[targetId];
+            if (!group) {
+                sendJson(res, 404, { ok: false, error: `Không tìm thấy thông tin nhóm ${targetId} từ phiên Zalo hiện tại` });
+                return;
+            }
+            const liveName = String(group.name || "").trim();
+            const memberCount = Array.isArray(group.memVerList)
+                ? group.memVerList.length
+                : Number(group.totalMember || 0);
+            const savedName = String(config.zalo.groupName || "").trim();
+            const nameMismatch = Boolean(savedName && liveName && savedName.normalize("NFC") !== liveName.normalize("NFC"));
+            sendJson(res, 200, {
+                ok: true,
+                groupId: targetId,
+                liveGroupName: liveName,
+                memberCount,
+                savedGroupName: savedName,
+                nameMismatch,
+            });
             return;
         }
 

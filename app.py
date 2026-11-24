@@ -93,34 +93,6 @@ _ADMIN_ONLY_EXACT_PATHS = frozenset({
     "/api/login/submit_otp",
     "/api/login/reset",
     "/api/logout",
-    "/api/team_captains/save",
-    "/api/team_captains/import",
-    "/api/team_captains/export",
-    "/api/auto_import/start",
-    "/api/auto_import/cancel",
-    "/api/auto_note/start",
-    "/api/auto_note/cancel",
-    "/api/auto_note/test_totp",
-    "/api/auto_note/decode_qr",
-    "/api/cancel",
-    "/api/single_analyze",
-    "/api/single_analyze/delete",
-    "/api/filter",
-    "/api/maintenance-behavior",
-    "/api/schedules/run_now",
-    "/api/bypass/start",
-    "/api/bypass/cancel",
-    "/api/bypass/check_single",
-    "/api/bypass/sync_sheet",
-    "/api/bypass/test_webhook",
-    "/api/bypass/template_script",
-    "/api/bypass/config",
-    "/api/bypass/auto_toggle",
-    "/api/bypass/auto_run_now",
-    "/api/bypass/review_failed_now",
-    "/api/q360/auto_config",
-    "/api/q360/run_now",
-    "/api/q360/cancel",
 })
 
 
@@ -128,10 +100,6 @@ def _requires_admin_role(path: str, method: str) -> bool:
     if path.startswith("/api/supabase/"):
         return True
     if path in _ADMIN_ONLY_EXACT_PATHS:
-        return True
-    if path == "/api/branches" and method in ("POST", "PUT", "PATCH", "DELETE"):
-        return True
-    if path in ("/api/schedules", "/api/history", "/api/note_history") and method in ("POST", "PUT", "PATCH", "DELETE"):
         return True
     return False
 

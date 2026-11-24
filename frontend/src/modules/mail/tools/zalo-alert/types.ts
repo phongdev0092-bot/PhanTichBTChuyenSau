@@ -98,6 +98,16 @@ export interface ZaloGroupItem {
   totalMember?: number
 }
 
+export interface ZaloCurrentGroupResponse {
+  ok: boolean
+  groupId?: string
+  liveGroupName?: string
+  memberCount?: number
+  savedGroupName?: string
+  nameMismatch?: boolean
+  error?: string
+}
+
 export interface ZaloMemberItem {
   id: string
   displayName: string

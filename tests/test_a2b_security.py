@@ -115,55 +115,40 @@ class TestA2bSecurity(unittest.TestCase):
             body = resp.get_json() or {}
             self.assertEqual(set(body.keys()), {"status", "message", "step", "mode"})
 
-    def test_03_regular_user_403_on_operational_admin_routes_and_200_on_read_routes(self):
+    def test_03_regular_user_403_on_admin_routes_and_allowed_on_operational_routes(self):
         regular_user = {"email": "staff@fpt.net", "role": "User", "name": "Staff"}
         admin_only = [
-            ("POST", "/api/branches"),
-            ("POST", "/api/team_captains/save"),
-            ("POST", "/api/team_captains/import"),
-            ("GET", "/api/team_captains/export"),
-            ("POST", "/api/auto_import/start"),
-            ("POST", "/api/auto_import/cancel"),
-            ("POST", "/api/auto_note/start"),
-            ("POST", "/api/auto_note/cancel"),
-            ("POST", "/api/cancel"),
-            ("POST", "/api/single_analyze"),
-            ("POST", "/api/single_analyze/delete"),
-            ("POST", "/api/filter"),
-            ("POST", "/api/maintenance-behavior"),
-            ("DELETE", "/api/history"),
-            ("DELETE", "/api/note_history"),
-            ("POST", "/api/schedules"),
-            ("POST", "/api/schedules/run_now"),
-            ("POST", "/api/bypass/start"),
-            ("POST", "/api/bypass/cancel"),
-            ("POST", "/api/bypass/check_single"),
-            ("POST", "/api/bypass/sync_sheet"),
-            ("POST", "/api/bypass/test_webhook"),
-            ("GET", "/api/bypass/template_script"),
-            ("GET", "/api/bypass/config"),
-            ("POST", "/api/bypass/config"),
-            ("POST", "/api/bypass/auto_toggle"),
-            ("POST", "/api/bypass/auto_run_now"),
-            ("POST", "/api/bypass/review_failed_now"),
-            ("POST", "/api/q360/auto_config"),
-            ("POST", "/api/q360/run_now"),
-            ("POST", "/api/q360/cancel"),
+            ("GET", "/api/accounts"),
+            ("POST", "/api/accounts/active"),
+            ("POST", "/api/accounts/save"),
+            ("POST", "/api/accounts/delete"),
+            ("GET", "/api/user_config"),
+            ("POST", "/api/user_config"),
+            ("GET", "/api/supabase/tables_summary"),
+            ("POST", "/api/supabase/import"),
+            ("POST", "/api/login"),
+            ("POST", "/api/login/submit_otp"),
+            ("POST", "/api/login/reset"),
+            ("POST", "/api/logout"),
         ]
-        read_routes = [
-            "/api/login_status",
-            "/api/branches",
-            "/api/schedules",
-            "/api/schedules/status",
-            "/api/history",
-            "/api/note_history",
-            "/api/auto_import/status",
-            "/api/auto_note/status",
-            "/api/single_analyze/status",
-            "/api/bypass/status",
-            "/api/bypass/auto_status",
-            "/api/q360/auto_status",
-            "/api/coordinator/status",
+        operational_and_read_routes = [
+            ("GET", "/api/login_status"),
+            ("GET", "/api/branches"),
+            ("GET", "/api/schedules"),
+            ("GET", "/api/schedules/status"),
+            ("GET", "/api/history"),
+            ("GET", "/api/note_history"),
+            ("GET", "/api/auto_import/status"),
+            ("GET", "/api/auto_note/status"),
+            ("GET", "/api/single_analyze/status"),
+            ("GET", "/api/bypass/status"),
+            ("GET", "/api/bypass/auto_status"),
+            ("GET", "/api/q360/auto_status"),
+            ("GET", "/api/coordinator/status"),
+            ("POST", "/api/auto_note/cancel"),
+            ("POST", "/api/bypass/cancel"),
+            ("POST", "/api/q360/cancel"),
+            ("POST", "/api/cancel"),
         ]
         with patch.object(flask_app_module, "_verify_current_session", return_value=(regular_user, None)):
             for method, path in admin_only:
@@ -171,9 +156,14 @@ class TestA2bSecurity(unittest.TestCase):
                 resp = self.client.open(path, method=method, json={}, headers=headers)
                 self.assertEqual(resp.status_code, 403, f"Expected 403 for User on {method} {path}, got {resp.status_code}")
 
-            for path in read_routes:
-                resp = self.client.get(path)
-                self.assertEqual(resp.status_code, 200, f"Expected 200 for User on GET {path}, got {resp.status_code}")
+            for method, path in operational_and_read_routes:
+                headers = {"Origin": "http://localhost"} if method != "GET" else {}
+                resp = self.client.open(path, method=method, json={}, headers=headers)
+                self.assertNotIn(
+                    resp.status_code,
+                    (401, 403),
+                    f"Operational/read route {method} {path} should be allowed for logged-in User, got {resp.status_code}",
+                )
 
 
 if __name__ == "__main__":

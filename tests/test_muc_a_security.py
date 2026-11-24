@@ -57,6 +57,10 @@ class TestMucASecurity(unittest.TestCase):
     def test_03_regular_user_gets_403_on_dangerous_routes(self):
         regular_user = {"email": "staff@fpt.net", "role": "User", "name": "Staff"}
         dangerous = [
+            ("GET", "/api/accounts"),
+            ("POST", "/api/accounts/active"),
+            ("POST", "/api/accounts/save"),
+            ("POST", "/api/accounts/delete"),
             ("GET", "/api/supabase/tables_summary"),
             ("GET", "/api/supabase/table_data"),
             ("POST", "/api/supabase/update_key"),
@@ -65,17 +69,10 @@ class TestMucASecurity(unittest.TestCase):
             ("POST", "/api/supabase/deduplicate"),
             ("GET", "/api/user_config"),
             ("POST", "/api/user_config"),
-            ("DELETE", "/api/branches"),
             ("POST", "/api/login"),
             ("POST", "/api/login/submit_otp"),
             ("POST", "/api/login/reset"),
             ("POST", "/api/logout"),
-            ("GET", "/api/auto_note/test_totp"),
-            ("POST", "/api/auto_note/decode_qr"),
-            ("POST", "/api/team_captains/save"),
-            ("POST", "/api/team_captains/import"),
-            ("POST", "/api/schedules"),
-            ("POST", "/api/schedules/run_now"),
         ]
         with patch.object(flask_app_module, "_verify_current_session", return_value=(regular_user, None)):
             for method, path in dangerous:

@@ -40,6 +40,7 @@ import { cn } from '@/lib/utils'
 import { zaloAlertApi } from './api'
 import { ZaloMessagePreview } from './ZaloMessagePreview'
 import type {
+  ZaloCurrentGroupResponse,
   ZaloGroupItem,
   ZaloLogItem,
   ZaloMatcherTestResponse,
@@ -84,6 +85,7 @@ export const ZaloAlertTool: React.FC = () => {
   const [scanResult, setScanResult] = useState<ZaloScanResponse | null>(null)
   const [liveConfirmOpen, setLiveConfirmOpen] = useState(false)
   const [confirmSentIdsRecovery, setConfirmSentIdsRecovery] = useState(false)
+  const [liveGroupInfo, setLiveGroupInfo] = useState<ZaloCurrentGroupResponse | null>(null)
 
   // Tab 2: Kết nối Zalo & Nhóm
   const [qrStatus, setQrStatus] = useState<ZaloQrStatusResponse | null>(null)
@@ -231,6 +233,8 @@ export const ZaloAlertTool: React.FC = () => {
         return
       }
     }
+    const grp = await zaloAlertApi.getCurrentGroup()
+    setLiveGroupInfo(grp)
     setConfirmSentIdsRecovery(false)
     setLiveConfirmOpen(true)
   }
@@ -1002,7 +1006,19 @@ export const ZaloAlertTool: React.FC = () => {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-xs">
-            <p>Nhóm nhận: <strong>{status?.config?.groupName || status?.config?.groupId || 'Chưa chọn'}</strong></p>
+            {liveGroupInfo?.ok ? (
+              <p>
+                Nhóm nhận (phiên Zalo): <strong>{liveGroupInfo.liveGroupName || liveGroupInfo.groupId}</strong>{' '}
+                <span className="text-muted-foreground">({liveGroupInfo.memberCount ?? 0} thành viên)</span>
+              </p>
+            ) : (
+              <p>
+                Nhóm nhận: <strong>{status?.config?.groupName || status?.config?.groupId || 'Chưa chọn'}</strong>
+                {liveGroupInfo?.error ? (
+                  <span className="ml-1 text-amber-600 dark:text-amber-400">({liveGroupInfo.error})</span>
+                ) : null}
+              </p>
+            )}
             <p>Số tin dự kiến gửi: <strong>{scanResult?.processed ?? scanResult?.found ?? 0}</strong></p>
             {scanResult?.hasAtAll && (
               <p className="font-semibold text-red-600 dark:text-red-400">

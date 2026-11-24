@@ -1,4 +1,5 @@
 import type {
+  ZaloCurrentGroupResponse,
   ZaloGroupItem,
   ZaloKtvMapResponse,
   ZaloLogsResponse,
@@ -73,6 +74,8 @@ export const zaloAlertApi = {
 
   getGroups: () =>
     requestJson<{ ok: boolean; groups?: ZaloGroupItem[]; error?: string }>(`${BASE}/groups`),
+
+  getCurrentGroup: () => requestJson<import('./types').ZaloCurrentGroupResponse>(`${BASE}/groups/current`),
 
   selectGroup: (groupId: string, groupName: string) =>
     requestJson<{ ok: boolean; groupId?: string; groupName?: string; error?: string }>(
