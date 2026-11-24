@@ -53,6 +53,7 @@ else:
 app.secret_key = SECRET_KEY
 
 from modules.auth_app import (
+    _check_origin_csrf,
     _is_public_edition,
     _verify_current_session,
     apply_sliding_session_cookie,
@@ -107,6 +108,17 @@ def _requires_admin_role(path: str, method: str) -> bool:
     return False
 
 
+def _check_app_write_csrf() -> bool:
+    """Cùng quy tắc Origin/Referer với mobile_app_api cho POST/PUT/PATCH/DELETE trên /api/*."""
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    using_bearer = auth_header.lower().startswith("bearer ")
+    origin = (request.headers.get("Origin") or "").strip()
+    referer = (request.headers.get("Referer") or "").strip()
+    if not using_bearer and not origin and not referer:
+        return False
+    return _check_origin_csrf()
+
+
 @app.before_request
 def _enforce_api_auth_and_public_edition():
     path = (request.path or "").rstrip("/") or "/"
@@ -142,6 +154,9 @@ def _enforce_api_auth_and_public_edition():
 
     if not user:
         return jsonify({"success": False, "error": "Chưa đăng nhập"}), 401
+
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and not _check_app_write_csrf():
+        return jsonify({"success": False, "error": "Yêu cầu bị từ chối do thiếu hoặc sai Origin/Referer (CSRF)."}), 403
 
     if _requires_admin_role(path, request.method) and user.get("role") != "Admin":
         return jsonify({"success": False, "error": "Chỉ Admin mới có quyền thực hiện thao tác này"}), 403
@@ -307,6 +322,22 @@ def api_delete_account():
     return jsonify({"success": ok, "message": msg, "saved_id": data.get("id"), "accounts": account_manager.load_accounts()})
 
 
+_USER_CONFIG_SECRET_FIELDS = (
+    "email_password",
+    "inside_password",
+    "totp_secret",
+    "bypass_webhook_url",
+)
+
+
+def _mask_user_config_secrets(cfg: dict) -> dict:
+    masked = dict(cfg or {})
+    for field in _USER_CONFIG_SECRET_FIELDS:
+        val = str(masked.get(field) or "")
+        masked[field] = "***" if val else ""
+    return masked
+
+
 @app.route("/api/user_config", methods=["GET", "POST"])
 def api_user_config():
     if request.method == "POST":
@@ -315,14 +346,18 @@ def api_user_config():
         if "mode" in data: cfg["mode"] = data["mode"]
         if "active_account_id" in data: cfg["active_account_id"] = data["active_account_id"].strip()
         if "email" in data: cfg["email"] = data["email"].strip()
-        if "email_password" in data: cfg["email_password"] = data["email_password"].strip()
+        if "email_password" in data and str(data["email_password"]).strip() != "***":
+            cfg["email_password"] = data["email_password"].strip()
         if "inside_account" in data: cfg["inside_account"] = data["inside_account"].strip()
-        if "inside_password" in data: cfg["inside_password"] = data["inside_password"].strip()
+        if "inside_password" in data and str(data["inside_password"]).strip() != "***":
+            cfg["inside_password"] = data["inside_password"].strip()
         if "use_inside_otp" in data: cfg["use_inside_otp"] = bool(data["use_inside_otp"])
-        if "totp_secret" in data: cfg["totp_secret"] = data["totp_secret"].strip()
+        if "totp_secret" in data and str(data["totp_secret"]).strip() != "***":
+            cfg["totp_secret"] = data["totp_secret"].strip()
         if "bypass_sheet_id" in data: cfg["bypass_sheet_id"] = data["bypass_sheet_id"].strip()
         if "bypass_sheet_gid" in data: cfg["bypass_sheet_gid"] = data["bypass_sheet_gid"].strip()
-        if "bypass_webhook_url" in data: cfg["bypass_webhook_url"] = data["bypass_webhook_url"].strip()
+        if "bypass_webhook_url" in data and str(data["bypass_webhook_url"]).strip() != "***":
+            cfg["bypass_webhook_url"] = data["bypass_webhook_url"].strip()
         if "bypass_auto_enabled" in data: cfg["bypass_auto_enabled"] = bool(data["bypass_auto_enabled"])
         if "bypass_auto_interval" in data: cfg["bypass_auto_interval"] = int(data["bypass_auto_interval"])
         save_user_config(cfg)
@@ -341,9 +376,9 @@ def api_user_config():
                 "is_default": True
             })
 
-        return jsonify({"success": True, "config": cfg})
+        return jsonify({"success": True, "config": _mask_user_config_secrets(cfg)})
     else:
-        return jsonify({"success": True, "config": load_user_config()})
+        return jsonify({"success": True, "config": _mask_user_config_secrets(load_user_config())})
 
 
 @app.route("/api/login", methods=["POST"])

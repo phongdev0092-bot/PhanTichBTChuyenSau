@@ -46,7 +46,8 @@ class TestMucASecurity(unittest.TestCase):
         ]
         with patch.object(flask_app_module, "_verify_current_session", return_value=(None, None)):
             for method, path in protected:
-                resp = self.client.open(path, method=method, json={})
+                headers = {"Origin": "http://localhost"} if method != "GET" else {}
+                resp = self.client.open(path, method=method, json={}, headers=headers)
                 self.assertEqual(resp.status_code, 401, f"Expected 401 for {method} {path}, got {resp.status_code}")
 
             # Allowlist công khai: /api/app/version không bị chặn 401
@@ -79,7 +80,8 @@ class TestMucASecurity(unittest.TestCase):
         ]
         with patch.object(flask_app_module, "_verify_current_session", return_value=(regular_user, None)):
             for method, path in dangerous:
-                resp = self.client.open(path, method=method, json={})
+                headers = {"Origin": "http://localhost"} if method != "GET" else {}
+                resp = self.client.open(path, method=method, json={}, headers=headers)
                 self.assertEqual(
                     resp.status_code,
                     403,
@@ -115,7 +117,8 @@ class TestMucASecurity(unittest.TestCase):
                 ("POST", "/api/team_captains/save"),
                 ("DELETE", "/api/branches"),
             ]:
-                resp = self.client.open(path, method=method, json={})
+                headers = {"Origin": "http://localhost"} if method != "GET" else {}
+                resp = self.client.open(path, method=method, json={}, headers=headers)
                 self.assertNotIn(
                     resp.status_code,
                     (401, 403),
