@@ -20,13 +20,9 @@ export function useAppAuth() {
         if (d.authenticated && d.user) {
           setUser(d.user)
         } else {
-          clearMobileRequestHistories()
           setUser(null)
         }
       } else {
-        if (r.status === 401) {
-          clearMobileRequestHistories()
-        }
         setUser(null)
       }
     } catch (err) {

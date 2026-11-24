@@ -70,12 +70,21 @@ const MobileAppTool: React.FC = () => {
     void loadMeta()
   }, [loadMeta])
 
-  // Tự động kiểm tra ngay khi người dùng mở/chuyển sang tab Yêu cầu nếu có yêu cầu đang chờ
+  // Tự động đồng bộ lịch sử từ Data Base và kiểm tra trạng thái khi mở/chuyển sang tab Yêu cầu
   useEffect(() => {
-    if (activeSection === 'requests' && meta && requestHistory.pendingLiveCount > 0) {
-      void requestHistory.refreshAllPending({ silent: true })
+    if (activeSection === 'requests' && meta) {
+      void requestHistory.syncFromServer({ force: false, silent: true })
+      if (requestHistory.pendingLiveCount > 0) {
+        void requestHistory.refreshAllPending({ silent: true })
+      }
     }
-  }, [activeSection, meta, requestHistory.pendingLiveCount, requestHistory.refreshAllPending])
+  }, [
+    activeSection,
+    meta,
+    requestHistory.pendingLiveCount,
+    requestHistory.syncFromServer,
+    requestHistory.refreshAllPending,
+  ])
 
   return (
     <div className="space-y-3">
@@ -220,6 +229,7 @@ const MobileAppTool: React.FC = () => {
           userEmail={meta.user.email}
           dryRun={dryRun}
           items={requestHistory.items}
+          loadingHistory={requestHistory.loadingHistory}
           refreshingId={requestHistory.refreshingId}
           refreshingAll={requestHistory.refreshingAll}
           lastError={requestHistory.lastError}
@@ -227,7 +237,7 @@ const MobileAppTool: React.FC = () => {
           onSetError={requestHistory.setLastError}
           onAddRequest={requestHistory.addRequest}
           onRefreshOne={requestHistory.refreshOne}
-          onRefreshAll={() => requestHistory.refreshAllPending()}
+          onRefreshAll={() => requestHistory.refreshAll()}
           onRemoveOne={requestHistory.removeRequest}
           onClearAll={requestHistory.clearAll}
           onLookupById={requestHistory.lookupExistingById}

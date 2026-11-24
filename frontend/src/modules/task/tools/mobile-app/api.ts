@@ -1,9 +1,9 @@
-import { clearMobileRequestHistories } from '@/lib/mobileHistoryStorage'
 import type {
   ManualBatchRowResult,
   MobileAppMeta,
   MobileTaskType,
   StaffOption,
+  TrackedRequest,
 } from './types'
 
 const BASE = '/api/task/mobile-app'
@@ -23,9 +23,6 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     msg?: string
   }
   if (!res.ok) {
-    if (res.status === 401) {
-      clearMobileRequestHistories()
-    }
     throw new Error(data.msg || data.error || `HTTP ${res.status}`)
   }
   return data
@@ -42,6 +39,18 @@ export const mobileAppApi = {
 
   getTapDiem(): Promise<{ ok: boolean; items: string[]; msg?: string }> {
     return requestJson(`${BASE}/tap-diem`)
+  },
+
+  getTaskHistory(force = false): Promise<{
+    ok: boolean
+    items: TrackedRequest[]
+    total?: number
+    warnings?: string[]
+    synced_at?: string
+    msg?: string
+  }> {
+    const qs = force ? '?force=1' : ''
+    return requestJson(`${BASE}/tasks/history${qs}`)
   },
 
   submitTask(payload: {
@@ -92,9 +101,6 @@ export const mobileAppApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ taskType: 'MANUAL', ...payload }),
     })
-    if (res.status === 401) {
-      clearMobileRequestHistories()
-    }
     const data = (await res.json().catch(() => ({}))) as {
       ok: boolean
       dry_run?: boolean
@@ -139,9 +145,6 @@ export const mobileAppApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ taskType, id }),
     })
-    if (res.status === 401) {
-      clearMobileRequestHistories()
-    }
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean
       status?: string

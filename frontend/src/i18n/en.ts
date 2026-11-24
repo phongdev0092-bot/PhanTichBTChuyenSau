@@ -1045,7 +1045,7 @@ export const en = {
     reqLastSynced: 'Synced at {time}',
     reqCreateDrySample: 'Create Dry-run sample',
     reqDrySampleCreated: 'Created 1 Dry-run sample (not written to live Data Base).',
-    reqRefreshPending: 'Refresh pending',
+    reqRefreshPending: 'Sync history',
     reqClearAll: 'Clear history',
     reqLookupLabel: 'Lookup existing request ID',
     reqLookupTypeAria: 'Select task type to lookup',

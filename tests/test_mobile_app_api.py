@@ -32,6 +32,8 @@ class MobileAppApiSecurityTests(unittest.TestCase):
         self._orig_dry_run = config.MOBILE_APP_DRY_RUN
         with mobile_api._dedup_lock:
             mobile_api._recent_task_submits.clear()
+        with mobile_api._csv_cache_lock:
+            mobile_api._csv_cache.clear()
 
     def tearDown(self) -> None:
         config.MOBILE_APP_DRY_RUN = self._orig_dry_run
@@ -41,6 +43,7 @@ class MobileAppApiSecurityTests(unittest.TestCase):
             ("GET", "/api/task/mobile-app/meta"),
             ("GET", "/api/task/mobile-app/staff-list"),
             ("GET", "/api/task/mobile-app/tap-diem"),
+            ("GET", "/api/task/mobile-app/tasks/history"),
             ("POST", "/api/task/mobile-app/tasks/submit"),
             ("POST", "/api/task/mobile-app/tasks/status"),
         ]
@@ -336,6 +339,67 @@ class MobileAppApiSecurityTests(unittest.TestCase):
                 self.assertEqual(d_exp["msg"], "Phiên GAS hết hạn")
         finally:
             config.MOBILE_APP_GAS_URL = orig_url
+
+    def test_14_task_history_filters_by_session_owner_blocks_spoof_and_handles_partial_errors(self) -> None:
+        session_user = {"email": "me@fpt.net", "name": "Me", "branch": "SG01", "role": "User"}
+
+        def fake_fetch_rows(sheet_id: str, gid: str, force: bool = False):
+            if gid == "0":  # BYPASS
+                return [
+                    ["ID", "Tác Vụ", "Email", "MSNV", "Account Inside", "SHD", "Nguyên Nhân 1", "Nguyên Nhân 2", "Ngày Cập Nhật", "Thao Tác", "Hậu kiểm", "Suy Hao Hậu Kiểm"],
+                    ["101", "Bypass", "me@fpt.net", "NV01", "acc1", "SGH100001", "Bo Gong", "Kh di day am tuong", "23/11/2026 09:15:00", "Đã xử lý", "ĐẠT", "-18.5 dBm"],
+                    ["102", "Bypass", "other@fpt.net", "NV02", "acc2", "SGH999999", "Bo Gong", "Ha tang doi tac", "23/11/2026 10:00:00", "Chưa cập nhật", "", ""],
+                ]
+            if gid == "1795923064":  # MYBAE (phải KHÔNG trả cột Hình ảnh)
+                return [
+                    ["ID", "Tác Vụ", "Email", "MSNV", "Account Inside", "SHD", "Nguyên Nhân 1", "Hình ảnh", "Ngày Cập Nhật", "Kết Quả", "Thao Tác"],
+                    ["205", "Bypass MyBAE", "ME@FPT.NET", "NV01", "acc1", "SGH200002", "Không đăng nhập được MobiX", "SECRET_IMAGE_BLOB", "23/11/2026 14:30:00", "Chưa cập nhật", "Chưa cập nhật"],
+                ]
+            if gid == "1100152201":  # RESETMAC (id lấy từ số dòng 2-based)
+                return [
+                    ["ID", "Ho va Ten", "Mail", "SHD", "Ket Qua", "Ngay Cap Nhat", "Nguon"],
+                    ["", "Other", "other@fpt.net", "SGH888888", "Hoàn tất", "22/11/2026 08:00:00", "App"],
+                    ["", "Me", "me@fpt.net", "SGH300003", "Hoàn tất", "23/11/2026 16:45:00", "Web"],
+                ]
+            if gid == "966043489":  # RECALL_PORT mô phỏng lỗi mạng 1 tab
+                raise RuntimeError("transient network error")
+            return [["ID", "Email", "SHD", "Ngày Cập Nhật", "Kết Quả", "Thao Tác"]]
+
+        with patch("modules.mobile_app_api._verify_current_session", return_value=(session_user, "me@fpt.net")), \
+             patch("modules.mobile_app_api._fetch_sheet_rows", side_effect=fake_fetch_rows):
+            # 1) Cố truyền ?email=other@fpt.net phải bị chặn 403
+            r_spoof = self.client.get("/api/task/mobile-app/tasks/history?email=other@fpt.net")
+            self.assertEqual(r_spoof.status_code, 403)
+
+            # 2) Tải lịch sử hợp lệ: chỉ có 3 dòng của me@fpt.net, sắp xếp mới nhất trước, không lộ dữ liệu other@fpt.net hay cột nhạy cảm
+            r_ok = self.client.get("/api/task/mobile-app/tasks/history?force=1")
+            self.assertEqual(r_ok.status_code, 200)
+            body = r_ok.get_json()
+            self.assertTrue(body["ok"])
+            items = body["items"]
+            self.assertEqual(len(items), 3)
+
+            # Mới nhất trước: RESETMAC (16:45) -> MYBAE (14:30) -> BYPASS (09:15)
+            self.assertEqual([it["shd"] for it in items], ["SGH300003", "SGH200002", "SGH100001"])
+            self.assertEqual(items[0]["id"], "3")  # dòng 3 trên sheet Reset MAC
+            self.assertFalse(items[0]["pending"])
+            self.assertEqual(items[1]["taskType"], "MYBAE")
+            self.assertTrue(items[1]["pending"])
+            self.assertEqual(items[2]["taskName"], "Bypass Công Suất")
+            self.assertIn("Hậu kiểm: ĐẠT", items[2]["note"])
+            self.assertEqual(items[2]["dateStr"], "23/11/2026")
+            self.assertGreater(items[2]["timestamp"], 0)
+
+            # Tuyệt đối không lộ ảnh / email người khác / MSNV
+            raw_json = r_ok.get_data(as_text=True)
+            self.assertNotIn("other@fpt.net", raw_json)
+            self.assertNotIn("SGH999999", raw_json)
+            self.assertNotIn("SECRET_IMAGE_BLOB", raw_json)
+            self.assertNotIn("NV01", raw_json)
+
+            # Tab Thu Hồi Port lỗi mạng được báo qua warnings nhưng không làm sập toàn bộ
+            self.assertEqual(len(body["warnings"]), 1)
+            self.assertIn("Thu Hồi Port", body["warnings"][0])
 
 
 if __name__ == "__main__":

@@ -85,6 +85,7 @@ export interface TrackedRequest {
   updatedAt?: string
   timestamp: number
   dateStr: string
+  source?: 'server' | 'local'
 }
 
 export interface Search360Result {

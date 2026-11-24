@@ -38,6 +38,53 @@ function isPollablePending(item: TrackedRequest): boolean {
   return true
 }
 
+function itemKey(item: Pick<TrackedRequest, 'taskType' | 'id' | 'shd'>): string {
+  return `${item.taskType}:${item.id}:${(item.shd || '').trim().toUpperCase()}`
+}
+
+function mergeServerAndLocalHistory(
+  serverItems: TrackedRequest[],
+  localItems: TrackedRequest[],
+  hasPartialWarnings: boolean
+): TrackedRequest[] {
+  const byFullKey = new Map<string, TrackedRequest>()
+  const serverTypeIdKeys = new Set<string>()
+
+  for (const s of serverItems) {
+    const normalized: TrackedRequest = { ...s, source: 'server' }
+    byFullKey.set(itemKey(normalized), normalized)
+    serverTypeIdKeys.add(`${normalized.taskType}:${normalized.id}`)
+  }
+
+  const nowMs = Date.now()
+  for (const loc of localItems) {
+    const k = itemKey(loc)
+    if (byFullKey.has(k)) continue
+    const typeId = `${loc.taskType}:${loc.id}`
+    if (serverTypeIdKeys.has(typeId) && loc.shd === loc.id) continue
+
+    const isLocalOnly =
+      Boolean(loc.dryRun) ||
+      loc.id.startsWith('DRY-') ||
+      loc.taskType === 'OSP' ||
+      loc.taskType === 'SEARCH_360'
+    const isFreshSubmit = loc.source !== 'server' && nowMs - (loc.timestamp || 0) < 180_000
+
+    if (isLocalOnly || isFreshSubmit || hasPartialWarnings) {
+      byFullKey.set(k, loc)
+    }
+  }
+
+  return Array.from(byFullKey.values()).sort((a, b) => {
+    const dt = (b.timestamp || 0) - (a.timestamp || 0)
+    if (dt !== 0) return dt
+    const ai = Number.parseInt(a.id, 10)
+    const bi = Number.parseInt(b.id, 10)
+    if (!Number.isNaN(ai) && !Number.isNaN(bi)) return bi - ai
+    return b.id.localeCompare(a.id)
+  })
+}
+
 export function formatNowStrings(date = new Date()): {
   createdAt: string
   dateStr: string
@@ -65,6 +112,7 @@ function formatTimeShort(date = new Date()): string {
 
 export function useRequestHistory(email: string) {
   const [items, setItems] = useState<TrackedRequest[]>([])
+  const [loadingHistory, setLoadingHistory] = useState(false)
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
   const [refreshingAll, setRefreshingAll] = useState(false)
   const [lastError, setLastError] = useState<string | null>(null)
@@ -73,14 +121,7 @@ export function useRequestHistory(email: string) {
   const itemsRef = useRef<TrackedRequest[]>([])
   itemsRef.current = items
   const inFlightRef = useRef(false)
-
-  useEffect(() => {
-    const loaded = readStoredHistory(email)
-    itemsRef.current = loaded
-    setItems(loaded)
-    setLastError(null)
-    setLastSyncedAt(null)
-  }, [email])
+  const historySyncInFlightRef = useRef(false)
 
   const pendingLiveCount = useMemo(
     () => items.filter(isPollablePending).length,
@@ -99,9 +140,61 @@ export function useRequestHistory(email: string) {
     [email]
   )
 
+  const syncFromServer = useCallback(
+    async (options?: { force?: boolean; silent?: boolean }) => {
+      const force = Boolean(options?.force)
+      const silent = Boolean(options?.silent)
+      if (!email || historySyncInFlightRef.current) return
+
+      historySyncInFlightRef.current = true
+      if (!silent) {
+        setRefreshingAll(true)
+        setLastError(null)
+      }
+      if (itemsRef.current.length === 0) {
+        setLoadingHistory(true)
+      }
+
+      try {
+        const res = await mobileAppApi.getTaskHistory(force)
+        if (res.ok && Array.isArray(res.items)) {
+          const warnings = Array.isArray(res.warnings) ? res.warnings : []
+          persist((prev) => mergeServerAndLocalHistory(res.items, prev, warnings.length > 0))
+          setLastSyncedAt(res.synced_at || formatTimeShort())
+          if (warnings.length > 0 && !silent) {
+            setLastError(warnings[0])
+          }
+        }
+      } catch (err) {
+        if (!silent) {
+          setLastError(err instanceof Error ? err.message : 'Không thể tải lịch sử yêu cầu từ Data Base')
+        }
+      } finally {
+        historySyncInFlightRef.current = false
+        setLoadingHistory(false)
+        if (!silent) {
+          setRefreshingAll(false)
+        }
+      }
+    },
+    [email, persist]
+  )
+
+  useEffect(() => {
+    const loaded = readStoredHistory(email)
+    itemsRef.current = loaded
+    setItems(loaded)
+    setLastError(null)
+    setLastSyncedAt(null)
+    if (email) {
+      void syncFromServer({ force: false, silent: true })
+    }
+  }, [email, syncFromServer])
+
   const addRequest = useCallback(
     (req: TrackedRequest) => {
-      persist((prev) => [req, ...prev.filter((p) => !(p.id === req.id && p.taskType === req.taskType))])
+      const key = itemKey(req)
+      persist((prev) => [req, ...prev.filter((p) => itemKey(p) !== key)])
     },
     [persist]
   )
@@ -340,8 +433,17 @@ export function useRequestHistory(email: string) {
     [addRequest]
   )
 
+  const refreshAll = useCallback(async () => {
+    if (!email) return
+    await syncFromServer({ force: true, silent: false })
+    if (itemsRef.current.some(isPollablePending)) {
+      await refreshAllPending({ silent: true })
+    }
+  }, [email, syncFromServer, refreshAllPending])
+
   return {
     items,
+    loadingHistory,
     pendingLiveCount,
     refreshingId,
     refreshingAll,
@@ -352,7 +454,9 @@ export function useRequestHistory(email: string) {
     removeRequest,
     clearAll,
     refreshOne,
+    refreshAll,
     refreshAllPending,
+    syncFromServer,
     lookupExistingById,
   }
 }

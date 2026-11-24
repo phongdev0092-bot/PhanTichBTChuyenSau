@@ -16,6 +16,7 @@ Bảo mật:
 """
 from __future__ import annotations
 
+import concurrent.futures
 import csv
 import io
 import logging
@@ -24,7 +25,8 @@ import os
 import re
 import threading
 import time
-from datetime import datetime
+import unicodedata
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import requests as http_requests
@@ -169,9 +171,99 @@ _VI_DIACRITICS_RE = re.compile(
 )
 MANUAL_MAX_BATCH = 30
 
-# Cache nhẹ CSV trong RAM (60s) để tránh spam Google Sheets
+# Cache nhẹ bảng tính trong RAM (60s) để tránh spam Google Sheets
+_csv_cache_lock = threading.Lock()
 _csv_cache: dict[str, tuple[float, list[list[str]]]] = {}
 _CSV_CACHE_TTL = 60.0
+_VN_TZ = timezone(timedelta(hours=7))
+
+# Danh mục 8 tab Task trên Data Base phục vụ đồng bộ lịch sử yêu cầu của chính người đăng nhập
+_TASK_HISTORY_TABS: tuple[dict[str, Any], ...] = (
+    {
+        "taskType": "BYPASS",
+        "defaultLabel": "Bypass Công Suất",
+        "sheet_attr": "BYPASS_SHEET_ID",
+        "gid": "0",
+        "status_col": "Thao Tác",
+        "note_mode": "bypass",
+        "email_col": "Email",
+        "date_col": "Ngày Cập Nhật",
+    },
+    {
+        "taskType": "CLEAR",
+        "defaultLabel": "Clear Cls có SR",
+        "sheet_attr": "BYPASS_SHEET_ID",
+        "gid": "987552880",
+        "status_col": "Kết Quả",
+        "note_col": "Thao Tác",
+        "email_col": "Email",
+        "date_col": "Ngày Cập Nhật",
+    },
+    {
+        "taskType": "MYBAE",
+        "defaultLabel": "Bypass NT Mỹ Bảo",
+        "sheet_attr": "BYPASS_SHEET_ID",
+        "gid": "1795923064",
+        "status_col": "Kết Quả",
+        "note_col": "Thao Tác",
+        "email_col": "Email",
+        "date_col": "Ngày Cập Nhật",
+    },
+    {
+        "taskType": "MANUAL",
+        "defaultLabel": "Phân Công Tay",
+        "sheet_attr": "BYPASS_SHEET_ID",
+        "gid": "909147347",
+        "status_col": "Thao Tác",
+        "note_mode": "manual",
+        "email_col": "Email",
+        "date_col": "Ngày Cập Nhật",
+    },
+    {
+        "taskType": "SPAM",
+        "defaultLabel": "Spampool Ưu Tiên",
+        "sheet_attr": "BYPASS_SHEET_ID",
+        "gid": "2070394876",
+        "status_col": "Kết Quả",
+        "note_col": "Thao Tác",
+        "email_col": "Email",
+        "date_col": "Ngày Cập Nhật",
+        "use_sheet_task_label": True,
+    },
+    {
+        "taskType": "SPAM",
+        "defaultLabel": "Bypass IPNAT",
+        "sheet_attr": "BYPASS_SHEET_ID",
+        "gid": "1907537423",
+        "status_col": "Kết Quả",
+        "note_col": "Thao Tác",
+        "email_col": "Email",
+        "date_col": "Ngày Cập Nhật",
+        "use_sheet_task_label": True,
+    },
+    {
+        "taskType": "RECALL_PORT",
+        "defaultLabel": "Thu Hồi Port",
+        "sheet_attr": "BYPASS_SHEET_ID",
+        "gid": "966043489",
+        "status_col": "Kết Quả",
+        "note_col": "Thao Tác",
+        "email_col": "Email",
+        "date_col": "Ngày Cập Nhật",
+        "recall_port_shd": True,
+    },
+    {
+        "taskType": "RESETMAC",
+        "defaultLabel": "Reset MAC",
+        "sheet_attr": "MOBILE_APP_RESET_MAC_SHEET_ID",
+        "gid_attr": "MOBILE_APP_RESET_MAC_SHEET_GID",
+        "gid": "1100152201",
+        "status_col": "Ket Qua",
+        "email_col": "Mail",
+        "date_col": "Ngay Cap Nhat",
+        "id_from_row_num": True,
+    },
+)
 
 # Chống gửi trùng cùng (email, task_type, shd, mode) trong 10 giây
 TASK_DEDUP_WINDOW_SEC = 10.0
@@ -338,10 +430,11 @@ def _post_gas(payload: dict[str, Any], timeout: int = 25) -> dict[str, Any]:
 def _fetch_sheet_csv(sheet_id: str, gid: str, force: bool = False) -> list[list[str]]:
     cache_key = f"{sheet_id}:{gid}"
     now = time.time()
-    if not force and cache_key in _csv_cache:
-        ts, rows = _csv_cache[cache_key]
-        if now - ts < _CSV_CACHE_TTL:
-            return rows
+    if not force:
+        with _csv_cache_lock:
+            cached = _csv_cache.get(cache_key)
+            if cached and (now - cached[0] < _CSV_CACHE_TTL):
+                return cached[1]
 
     url = (
         f"https://docs.google.com/spreadsheets/d/{sheet_id}"
@@ -352,8 +445,207 @@ def _fetch_sheet_csv(sheet_id: str, gid: str, force: bool = False) -> list[list[
     res.encoding = "utf-8"
     reader = csv.reader(io.StringIO(res.text))
     rows = [[cell.strip() for cell in row] for row in reader]
-    _csv_cache[cache_key] = (now, rows)
+    with _csv_cache_lock:
+        _csv_cache[cache_key] = (now, rows)
     return rows
+
+
+def _resolve_service_account_path() -> str | None:
+    sa_file = (os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE") or "service_account.json").strip()
+    if not sa_file:
+        return None
+    if not os.path.isabs(sa_file):
+        sa_file = os.path.join(config.get_app_dir(), sa_file)
+    return sa_file if os.path.isfile(sa_file) else None
+
+
+def _fetch_sheet_rows(sheet_id: str, gid: str, force: bool = False) -> list[list[str]]:
+    """Đọc bảng tính ưu tiên Service Account (nếu có file JSON) và fallback sang _fetch_sheet_csv."""
+    cache_key = f"{sheet_id}:{gid}"
+    now = time.time()
+    if not force:
+        with _csv_cache_lock:
+            cached = _csv_cache.get(cache_key)
+            if cached and (now - cached[0] < _CSV_CACHE_TTL):
+                return cached[1]
+
+    sa_path = _resolve_service_account_path()
+    if sa_path:
+        try:
+            import gspread
+            from google.oauth2.service_account import Credentials
+
+            creds = Credentials.from_service_account_file(
+                sa_path,
+                scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
+            )
+            client = gspread.authorize(creds)
+            ss = client.open_by_key(sheet_id)
+            target_gid = int(gid)
+            ws = next((w for w in ss.worksheets() if w.id == target_gid), None)
+            if ws is not None:
+                raw_rows = ws.get_all_values()
+                rows = [[str(c or "").strip() for c in r] for r in raw_rows]
+                with _csv_cache_lock:
+                    _csv_cache[cache_key] = (now, rows)
+                return rows
+        except Exception as exc:
+            log.warning("Service Account read failed (gid=%s, err=%s); falling back to CSV", gid, type(exc).__name__)
+
+    return _fetch_sheet_csv(sheet_id, gid, force=force)
+
+
+def _invalidate_task_history_cache() -> None:
+    """Xóa cache các tab Task sau khi gửi lệnh thật thành công để lịch sử phản ánh tức thì."""
+    task_keys = set()
+    for tab in _TASK_HISTORY_TABS:
+        sid = str(getattr(config, tab["sheet_attr"], "") or "").strip()
+        gid = str(getattr(config, tab.get("gid_attr", ""), "") or tab["gid"]).strip()
+        if sid and gid:
+            task_keys.add(f"{sid}:{gid}")
+    with _csv_cache_lock:
+        for k in task_keys:
+            _csv_cache.pop(k, None)
+
+
+def _norm_header(val: str) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(val or "").strip())).lower()
+
+
+def _is_pending_status(val: str) -> bool:
+    norm = _norm_header(val)
+    return norm in ("", "chưa cập nhật", "chưa xử lý", "chua cap nhat", "chua xu ly")
+
+
+def _parse_vn_datetime(raw: str) -> tuple[int, str, str]:
+    """Chuyển chuỗi ngày giờ trên Data Base sang (timestamp_ms UTC+7, createdAt, dateStr)."""
+    s = unicodedata.normalize("NFC", str(raw or "").strip())
+    if not s:
+        return 0, "", ""
+    for fmt in (
+        "%d/%m/%Y %H:%M:%S",
+        "%d/%m/%Y %H:%M",
+        "%d/%m/%Y",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d",
+    ):
+        try:
+            dt = datetime.strptime(s, fmt).replace(tzinfo=_VN_TZ)
+            ts_ms = int(dt.timestamp() * 1000)
+            date_str = dt.strftime("%d/%m/%Y")
+            created_at = f"{dt.strftime('%H:%M')} • {date_str}" if "%H" in fmt else date_str
+            return ts_ms, created_at, date_str
+        except ValueError:
+            continue
+    return 0, s, ""
+
+
+def _extract_user_history_from_tab(
+    tab: dict[str, Any],
+    session_email: str,
+    force: bool = False,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Đọc 1 tab Task, chỉ lọc các dòng thuộc session_email và tuyệt đối không trả cột nhạy cảm/ảnh."""
+    sheet_id = str(getattr(config, tab["sheet_attr"], "") or "").strip()
+    gid = str(getattr(config, tab.get("gid_attr", ""), "") or tab["gid"]).strip()
+    if not sheet_id or not gid:
+        return [], None
+
+    try:
+        rows = _fetch_sheet_rows(sheet_id, gid, force=force)
+    except Exception as exc:
+        log.warning("Failed to load task history tab=%s gid=%s err=%s", tab["taskType"], gid, type(exc).__name__)
+        return [], f"Không tải được lịch sử {tab['defaultLabel']}"
+
+    if len(rows) <= 1:
+        return [], None
+
+    headers = [_norm_header(h) for h in rows[0]]
+    col_map = {h: i for i, h in enumerate(headers) if h}
+
+    def _cell(row: list[str], col_name: str) -> str:
+        idx = col_map.get(_norm_header(col_name))
+        if idx is None or idx >= len(row):
+            return ""
+        return unicodedata.normalize("NFC", str(row[idx] or "").strip())
+
+    email_col = tab["email_col"]
+    if _norm_header(email_col) not in col_map:
+        return [], None
+
+    norm_session = session_email.strip().lower()
+    out: list[dict[str, Any]] = []
+
+    for row_idx, row in enumerate(rows[1:], start=2):
+        row_email = _cell(row, email_col).lower()
+        if not row_email or row_email != norm_session:
+            continue
+
+        req_id = str(row_idx) if tab.get("id_from_row_num") else _cell(row, "ID")
+        if not req_id:
+            req_id = str(row_idx)
+
+        shd = _cell(row, "SHD").upper()
+        if tab.get("recall_port_shd") and not shd:
+            td = _cell(row, "Tập Điểm").upper()
+            port = _cell(row, "Port")
+            shd = f"{td} [Port {port}]" if (td and port) else (td or req_id)
+        if not shd:
+            shd = req_id
+
+        raw_status = _cell(row, tab["status_col"])
+        pending = _is_pending_status(raw_status)
+        status_display = raw_status or "Chưa cập nhật"
+
+        note_parts: list[str] = []
+        note_mode = tab.get("note_mode")
+        if note_mode == "bypass":
+            cause2 = _cell(row, "Nguyên Nhân 2")
+            hk = _cell(row, "Hậu kiểm")
+            suy_hao = _cell(row, "Suy Hao Hậu Kiểm")
+            if hk:
+                note_parts.append(f"Hậu kiểm: {hk}" + (f" ({suy_hao})" if suy_hao else ""))
+            elif cause2:
+                note_parts.append(cause2)
+        elif note_mode == "manual":
+            m_type = _cell(row, "Loại Tác Vụ")
+            m_staff = _cell(row, "Nhân Viên Đến")
+            m_block = _cell(row, "Block Đến")
+            summary = " • ".join(p for p in (m_type, m_staff, m_block) if p)
+            if summary:
+                note_parts.append(summary)
+        elif tab.get("note_col"):
+            n_val = _cell(row, tab["note_col"])
+            if n_val and not _is_pending_status(n_val):
+                note_parts.append(n_val)
+
+        task_name = tab["defaultLabel"]
+        if tab.get("use_sheet_task_label"):
+            sheet_task = _cell(row, "Tác Vụ")
+            if sheet_task:
+                task_name = sheet_task
+
+        ts_ms, created_at, date_str = _parse_vn_datetime(_cell(row, tab["date_col"]))
+
+        item: dict[str, Any] = {
+            "id": req_id,
+            "taskType": tab["taskType"],
+            "taskName": task_name,
+            "shd": shd,
+            "status": status_display,
+            "pending": pending,
+            "dryRun": False,
+            "createdAt": created_at or "—",
+            "timestamp": ts_ms,
+            "dateStr": date_str,
+            "source": "server",
+        }
+        if note_parts:
+            item["note"] = " | ".join(note_parts)
+        out.append(item)
+
+    return out, None
 
 
 def _validate_base64_image(image_val: Any) -> tuple[bool, str]:
@@ -812,6 +1104,8 @@ def submit_task():
                 )
 
         fail_cnt = len(row_results) - ok_cnt
+        if ok_cnt > 0:
+            _invalidate_task_history_cache()
         _audit_write("task:MANUAL", email, False, "ok" if ok_cnt > 0 else "rejected", 200 if ok_cnt > 0 else 400, f"ok={ok_cnt} fail={fail_cnt}")
         return (
             jsonify(
@@ -999,6 +1293,7 @@ def submit_task():
             _audit_write(f"task:{task_type}", email, False, "rejected", 400, f"shd={display_shd}")
             return jsonify({"ok": False, "msg": first.get("msg") or "Yêu cầu bị hệ thống từ chối."}), 400
         req_id = str(first.get("id") or "")
+        _invalidate_task_history_cache()
         _audit_write(f"task:{task_type}", email, False, "ok", 200, f"id={req_id} shd={display_shd}")
         return jsonify(
             {
@@ -1016,6 +1311,7 @@ def submit_task():
 
     req_id = str(gas_res.get("id") or "")
     resumed = bool(gas_res.get("resumed", False))
+    _invalidate_task_history_cache()
     _audit_write(
         f"task:{task_type}",
         email,
@@ -1133,5 +1429,66 @@ def check_task_status():
             "pending": bool(gas_res.get("pending", False)),
             "note": str(gas_res.get("note") or ""),
             "msg": str(gas_res.get("msg") or ""),
+        }
+    )
+
+
+@mobile_app_bp.route("/tasks/history", methods=["GET", "OPTIONS"])
+def get_task_history():
+    """Tải lại toàn bộ lịch sử yêu cầu từ Data Base của đúng tài khoản đang đăng nhập."""
+    email = g.mobile_app_user["email"]
+    if _has_other_email_override(dict(request.args), email):
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "items": [],
+                    "msg": "Chỉ được xem lịch sử yêu cầu thuộc tài khoản đang đăng nhập.",
+                }
+            ),
+            403,
+        )
+
+    force = str(request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
+    try:
+        limit = max(1, min(500, int(request.args.get("limit") or "200")))
+    except ValueError:
+        limit = 200
+
+    all_items: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(_TASK_HISTORY_TABS)) as executor:
+        futures = [
+            executor.submit(_extract_user_history_from_tab, tab, email, force)
+            for tab in _TASK_HISTORY_TABS
+        ]
+        for fut in futures:
+            try:
+                tab_items, tab_warn = fut.result()
+                all_items.extend(tab_items)
+                if tab_warn:
+                    warnings.append(tab_warn)
+            except Exception as exc:
+                log.warning("Task history worker failed: %s", type(exc).__name__)
+                warnings.append("Một phần lịch sử tạm thời chưa tải được.")
+
+    def _sort_key(it: dict[str, Any]) -> tuple[int, int]:
+        try:
+            id_num = int(str(it.get("id") or "0"))
+        except ValueError:
+            id_num = 0
+        return (int(it.get("timestamp") or 0), id_num)
+
+    all_items.sort(key=_sort_key, reverse=True)
+    trimmed = all_items[:limit]
+
+    return jsonify(
+        {
+            "ok": True,
+            "items": trimmed,
+            "total": len(all_items),
+            "warnings": warnings,
+            "synced_at": datetime.now(_VN_TZ).strftime("%H:%M:%S"),
         }
     )

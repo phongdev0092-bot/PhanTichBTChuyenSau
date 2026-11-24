@@ -1045,7 +1045,7 @@ export const vi = {
     reqLastSynced: 'Đồng bộ lúc {time}',
     reqCreateDrySample: 'Tạo bản ghi thử (Dry-run)',
     reqDrySampleCreated: 'Đã tạo 1 bản ghi thử (chưa ghi lên Data Base thật).',
-    reqRefreshPending: 'Làm mới trạng thái',
+    reqRefreshPending: 'Đồng bộ lịch sử',
     reqClearAll: 'Xóa lịch sử',
     reqLookupLabel: 'Tra cứu mã yêu cầu có sẵn',
     reqLookupTypeAria: 'Chọn loại tác vụ tra cứu',

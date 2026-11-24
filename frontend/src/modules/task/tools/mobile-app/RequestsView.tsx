@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/common/EmptyState'
 import { StatusBadge } from '@/components/common/StatusBadge'
 import { useLanguage } from '@/contexts/LanguageContext'
@@ -48,6 +49,7 @@ interface RequestsViewProps {
   userEmail: string
   dryRun: boolean
   items: TrackedRequest[]
+  loadingHistory?: boolean
   refreshingId: string | null
   refreshingAll: boolean
   lastError: string | null
@@ -107,6 +109,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
   userEmail,
   dryRun,
   items,
+  loadingHistory = false,
   refreshingId,
   refreshingAll,
   lastError,
@@ -281,10 +284,10 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
             variant="outline"
             size="sm"
             className="h-7 gap-1.5 px-2.5 text-xs"
-            disabled={refreshingAll || pendingCount === 0}
+            disabled={refreshingAll || loadingHistory}
             onClick={() => void onRefreshAll()}
           >
-            <RefreshCw className={cn('h-3.5 w-3.5', refreshingAll && 'animate-spin')} />
+            <RefreshCw className={cn('h-3.5 w-3.5', (refreshingAll || loadingHistory) && 'animate-spin')} />
             <span>{t('mobileApp.reqRefreshPending')}</span>
           </Button>
           <Button
@@ -431,7 +434,13 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
 
       {/* Bảng lịch sử yêu cầu mật độ cao */}
       <div className="overflow-hidden rounded-xl border border-border bg-card">
-        {pageItems.length === 0 ? (
+        {loadingHistory && items.length === 0 ? (
+          <div className="space-y-2 p-4" role="status" aria-busy="true">
+            <Skeleton className="h-8 w-full rounded-md" />
+            <Skeleton className="h-8 w-full rounded-md" />
+            <Skeleton className="h-8 w-full rounded-md" />
+          </div>
+        ) : pageItems.length === 0 ? (
           <div className="p-6">
             <EmptyState
               title={items.length === 0 ? t('mobileApp.reqEmptyTitle') : t('mobileApp.reqNoMatchTitle')}
@@ -458,7 +467,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
                     const isDry = Boolean(req.dryRun || req.id.startsWith('DRY-'))
                     return (
                       <tr
-                        key={`${req.taskType}-${req.id}`}
+                        key={`${req.taskType}-${req.id}-${req.shd}`}
                         className="transition-colors hover:bg-muted/35"
                       >
                         <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold text-foreground">
