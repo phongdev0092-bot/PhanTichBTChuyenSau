@@ -29,6 +29,15 @@ session.pkl
 *.pkl
 
 # Runtime state & local configs
+runtime/
+services/zalo_alert/node_modules/
+zalo-session.json
+qr.png
+group-members.json
+ktv-map.json
+sheet-contracts.json
+sent-ids.json
+sidecar.lock
 *.zst
 *.json.zst
 user_config.json

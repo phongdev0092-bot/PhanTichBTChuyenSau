@@ -62,9 +62,11 @@ from modules.auth_app import (
 from modules.auth_state import AuthStateUnavailableError
 from modules.app_meta_api import app_meta_bp
 from modules.mobile_app_api import mobile_app_bp
+from modules.zalo_alert_api import zalo_alert_bp
 app.register_blueprint(auth_bp)
 app.register_blueprint(mobile_app_bp)
 app.register_blueprint(app_meta_bp)
+app.register_blueprint(zalo_alert_bp)
 
 _PUBLIC_UNAUTH_API_PATHS = frozenset({
     "/api/auth/check_email",
@@ -169,8 +171,8 @@ def _enforce_api_auth_and_public_edition():
     if path in _PUBLIC_UNAUTH_API_PATHS:
         return None
 
-    # Các route dưới /api/auth/* và /api/task/mobile-app/* tự xử lý định dạng phản hồi 401 riêng
-    if path.startswith("/api/auth/") or path.startswith("/api/task/mobile-app/"):
+    # Các route dưới /api/auth/*, /api/task/mobile-app/* và /api/mail/zalo/* tự xử lý định dạng phản hồi 401/403 riêng
+    if path.startswith("/api/auth/") or path.startswith("/api/task/mobile-app/") or path.startswith("/api/mail/zalo/"):
         return None
 
     try:

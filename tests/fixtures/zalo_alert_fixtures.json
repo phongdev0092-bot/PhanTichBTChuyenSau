@@ -1,0 +1,50 @@
+{
+  "members": [
+    { "id": "9000001", "displayName": "Nguyen Van An", "zaloName": "An NV" },
+    { "id": "9000002", "displayName": "Tran Minh Binh", "zaloName": "Binh TM" },
+    { "id": "9000003", "displayName": "Le Hoang Cuong", "zaloName": "Cuong LH" },
+    { "id": "9000004", "displayName": "Dung Pham", "zaloName": "Dung PQ" },
+    { "id": "9000005", "displayName": "Vo Thanh Giang", "zaloName": "Giang VT" }
+  ],
+  "manualMap": {
+    "KTV Map Thu Cong": "9000001"
+  },
+  "contracts": {
+    "TESTHD001": "9000002",
+    "TESTHD002": "9000003"
+  },
+  "mails": [
+    {
+      "uid": 101,
+      "messageId": "<fake-inside-01@example.local>",
+      "subject": "[Inside New V5] CẢNH BÁO CA VỤ TRỄ HẸN - Khu vực Test",
+      "date": "2026-11-24T08:15:00.000Z",
+      "html": "<html><body><p>Tổng cộng 5 ca vụ trễ hẹn cần xử lý ngay.</p><table><tr><th>SỐ HỢP ĐỒNG</th><th>KỸ THUẬT VIÊN</th></tr><tr><td>TESTHD101</td><td>KTV Map Thu Cong</td></tr><tr><td>TESTHD102</td><td>Tran Minh Binh</td></tr><tr><td>TESTHD103</td><td>Hoang Cuong</td></tr><tr><td>TESTHD104</td><td>Pham Quoc Dung</td></tr><tr><td>TESTHD105</td><td>Giang</td></tr><tr><td>TESTHD106</td><td>KTV Khong Ton Tai</td></tr></table></body></html>",
+      "text": ""
+    },
+    {
+      "uid": 102,
+      "messageId": "<fake-soc-02@example.local>",
+      "subject": "[SOC - SR] TESTHD001 Lần 2 - Bảo trì",
+      "date": "2026-11-24T08:20:00.000Z",
+      "html": "",
+      "text": "Số hợp đồng: TESTHD001\nLoại yêu cầu: Bảo trì\nThời hạn: 10:30 24/11/2026\nMã SR: SR-TEST-002\nThời gian tạo: 08:00 24/11/2026\nNội dung YC: Kiểm tra tín hiệu đường truyền test."
+    },
+    {
+      "uid": 103,
+      "messageId": "<fake-soc-04@example.local>",
+      "subject": "[SOC - SR] TESTHD002 Lần 4 - Triển khai",
+      "date": "2026-11-24T08:25:00.000Z",
+      "html": "",
+      "text": "Số hợp đồng: TESTHD002\nLoại yêu cầu: Triển khai\nThời hạn: 11:00 24/11/2026\nMã SR: SR-TEST-004\nThời gian tạo: 08:05 24/11/2026\nNội dung YC: Hỗ trợ cấu hình thiết bị test."
+    },
+    {
+      "uid": 104,
+      "messageId": "<fake-soc-05@example.local>",
+      "subject": "[SOC - SR] TESTHD999 Lần 5 - Sự cố",
+      "date": "2026-11-24T08:30:00.000Z",
+      "html": "",
+      "text": "Số hợp đồng: TESTHD999\nLoại yêu cầu: Sự cố\nThời hạn: 09:30 24/11/2026\nMã SR: SR-TEST-005\nThời gian tạo: 08:10 24/11/2026\nNội dung YC: Xử lý khẩn cấp test."
+    }
+  ]
+}
