@@ -5,6 +5,9 @@ import type {
   ZaloLogsResponse,
   ZaloMatcherTestResponse,
   ZaloQrStatusResponse,
+  ZaloQuickSendPayload,
+  ZaloRulesConfig,
+  ZaloSampleItem,
   ZaloScanResponse,
   ZaloStatusResponse,
 } from './types'
@@ -33,6 +36,24 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const zaloAlertApi = {
   getStatus: () => requestJson<ZaloStatusResponse>(`${BASE}/status`),
+
+  getSamples: () =>
+    requestJson<{ ok: boolean; samples?: ZaloSampleItem[]; error?: string }>(`${BASE}/samples`),
+
+  getRules: () =>
+    requestJson<{ ok: boolean; rules?: ZaloRulesConfig; error?: string }>(`${BASE}/rules`),
+
+  saveRules: (patch: Partial<ZaloRulesConfig>) =>
+    requestJson<{ ok: boolean; rules?: ZaloRulesConfig; error?: string }>(`${BASE}/rules`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  sendQuick: (payload: ZaloQuickSendPayload) =>
+    requestJson<{ ok: boolean; sent?: number; groupId?: string; error?: string }>(`${BASE}/send-quick`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   runDryRun: (opts?: { ignoreSentCache?: boolean; maxAgeMinutes?: number }) =>
     requestJson<ZaloScanResponse>(`${BASE}/scan/dry-run`, {
@@ -75,7 +96,7 @@ export const zaloAlertApi = {
   getGroups: () =>
     requestJson<{ ok: boolean; groups?: ZaloGroupItem[]; error?: string }>(`${BASE}/groups`),
 
-  getCurrentGroup: () => requestJson<import('./types').ZaloCurrentGroupResponse>(`${BASE}/groups/current`),
+  getCurrentGroup: () => requestJson<ZaloCurrentGroupResponse>(`${BASE}/groups/current`),
 
   selectGroup: (groupId: string, groupName: string) =>
     requestJson<{ ok: boolean; groupId?: string; groupName?: string; error?: string }>(

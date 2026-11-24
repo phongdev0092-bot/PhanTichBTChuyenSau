@@ -35,6 +35,11 @@ export interface ZaloStatusResponse {
     subjectPrefix: string
     subjectPatterns: string[]
     assigneeKeywordsCount: number
+    insideV5Enabled?: boolean
+    socSrEnabled?: boolean
+    maxAgeMinutes?: number
+    customRulesCount?: number
+    activeCustomRulesCount?: number
   }
   counts?: {
     members: number
@@ -58,6 +63,8 @@ export interface ZaloMention {
 
 export interface ZaloPreviewItem {
   mailType: string
+  ruleName?: string
+  targetGroupName?: string
   date: string
   msg: string
   styles: ZaloTextStyle[]
@@ -65,6 +72,52 @@ export interface ZaloPreviewItem {
   urgency: number
   hasAtAll: boolean
   caseCount: number
+}
+
+export interface ZaloSampleItem extends ZaloPreviewItem {
+  id: string
+  label: string
+}
+
+export interface ZaloMentionTarget {
+  uid: string
+  displayName: string
+}
+
+export interface ZaloCustomRule {
+  id: string
+  name: string
+  enabled: boolean
+  subjectContains: string
+  bodyContains: string
+  groupId: string
+  groupName: string
+  mentionMode: 'none' | 'all' | 'uids'
+  mentionUids: ZaloMentionTarget[]
+  urgency: 0 | 1 | 2
+  template: string
+}
+
+export interface ZaloRulesConfig {
+  insideV5Enabled: boolean
+  subjectPrefix: string
+  subjectPatterns: string[]
+  socSrEnabled: boolean
+  socSrPrefix: string
+  socSrMinCount: number
+  assigneeKeywords: string[]
+  maxAgeMinutes: number
+  customRules: ZaloCustomRule[]
+}
+
+export interface ZaloQuickSendPayload {
+  title: string
+  body: string
+  groupId?: string
+  mentionMode: 'none' | 'all' | 'uids'
+  mentionUids?: ZaloMentionTarget[]
+  urgency: 0 | 1 | 2
+  confirm_send: boolean
 }
 
 export interface ZaloScanResponse {

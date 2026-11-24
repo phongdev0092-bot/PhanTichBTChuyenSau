@@ -536,3 +536,34 @@ def api_zalo_logs():
     page = request.args.get("page", "1")
     page_size = request.args.get("pageSize", "20")
     return _proxy_sidecar("GET", f"/internal/logs?date={date}&page={page}&pageSize={page_size}", timeout=10.0)
+
+
+@zalo_alert_bp.route("/rules", methods=["GET", "PUT"])
+def api_zalo_rules():
+    if request.method == "PUT":
+        body = request.get_json(silent=True) or {}
+        return _proxy_sidecar("PUT", "/internal/rules", body, timeout=10.0)
+    return _proxy_sidecar("GET", "/internal/rules", timeout=10.0)
+
+
+@zalo_alert_bp.route("/samples", methods=["GET"])
+def api_zalo_samples():
+    return _proxy_sidecar("GET", "/internal/samples", timeout=10.0)
+
+
+@zalo_alert_bp.route("/send-quick", methods=["POST"])
+def api_zalo_send_quick():
+    if not is_live_send_enabled():
+        return jsonify({
+            "ok": False,
+            "code": "LIVE_SEND_DISABLED",
+            "error": "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+        }), 403
+    body = dict(request.get_json(silent=True) or {})
+    if body.pop("confirm_send", None) is not True:
+        return jsonify({
+            "ok": False,
+            "code": "CONFIRM_REQUIRED",
+            "error": "Bắt buộc xác nhận gửi tin nhắn (confirm_send=true).",
+        }), 400
+    return _proxy_sidecar("POST", "/internal/send-quick", body, timeout=30.0)

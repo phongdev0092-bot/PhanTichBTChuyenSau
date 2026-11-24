@@ -398,6 +398,53 @@ class TestZaloAlertBackend(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(tmp_rt, "zalo-session.json")))
             self.assertFalse(os.path.exists(os.path.join(tmp_rt, "qr.png")))
 
+            # 5) Rules GET/PUT + validation + Samples GET
+            c_rules, _, rules_body = call("GET", "/internal/rules")
+            self.assertEqual(c_rules, 200)
+            self.assertTrue(rules_body["rules"]["insideV5Enabled"])
+
+            c_put_rules, _, put_rules_body = call(
+                "PUT",
+                "/internal/rules",
+                {
+                    "insideV5Enabled": True,
+                    "socSrEnabled": False,
+                    "socSrMinCount": 3,
+                    "maxAgeMinutes": 45,
+                    "assigneeKeywords": ["Tester A"],
+                    "customRules": [
+                        {
+                            "id": "r1",
+                            "name": "Canh bao test",
+                            "enabled": True,
+                            "subjectContains": "[VIP]",
+                            "bodyContains": "",
+                            "groupId": "",
+                            "groupName": "",
+                            "mentionMode": "all",
+                            "mentionUids": [],
+                            "urgency": 2,
+                            "template": "Tieu de: {tieu_de}",
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(c_put_rules, 200)
+            self.assertFalse(put_rules_body["rules"]["socSrEnabled"])
+            self.assertEqual(put_rules_body["rules"]["socSrMinCount"], 3)
+            self.assertEqual(put_rules_body["rules"]["maxAgeMinutes"], 45)
+            self.assertEqual(len(put_rules_body["rules"]["customRules"]), 1)
+
+            # Invalid custom rule bị từ chối 400
+            with self.assertRaises(urllib.error.HTTPError) as ctx_bad_rule:
+                call("PUT", "/internal/rules", {"maxAgeMinutes": 2})
+            self.assertEqual(ctx_bad_rule.exception.code, 400)
+
+            c_samp, _, samp_body = call("GET", "/internal/samples")
+            self.assertEqual(c_samp, 200)
+            # 2 mẫu gốc (inside_v5, soc_sr) + 1 mẫu luồng tùy chỉnh r1
+            self.assertEqual(len(samp_body["samples"]), 3)
+
             call("POST", "/internal/shutdown", {})
             proc.wait(timeout=5)
         finally:
@@ -423,6 +470,25 @@ class TestZaloAlertBackend(unittest.TestCase):
             mock_proxy.return_value = (flask_app_module.app.response_class("{}", mimetype="application/json"), 200)
             self.client.post("/api/mail/zalo/disconnect", json={}, headers={"Origin": "http://localhost"})
             mock_proxy.assert_called_once_with("POST", "/internal/disconnect", {}, timeout=10.0)
+
+        # send-quick bị chặn 403 khi ZALO_LIVE_SEND=false và 400 khi thiếu confirm_send=true
+        os.environ["ZALO_LIVE_SEND"] = "false"
+        with patch("modules.zalo_alert_api._verify_current_session", return_value=(admin_user, None)):
+            r_locked = self.client.post(
+                "/api/mail/zalo/send-quick",
+                json={"body": "hi", "confirm_send": True},
+                headers={"Origin": "http://localhost"},
+            )
+            self.assertEqual(r_locked.status_code, 403)
+
+        os.environ["ZALO_LIVE_SEND"] = "true"
+        with patch("modules.zalo_alert_api._verify_current_session", return_value=(admin_user, None)):
+            r_noconfirm = self.client.post(
+                "/api/mail/zalo/send-quick",
+                json={"body": "hi"},
+                headers={"Origin": "http://localhost"},
+            )
+            self.assertEqual(r_noconfirm.status_code, 400)
 
 
 if __name__ == "__main__":

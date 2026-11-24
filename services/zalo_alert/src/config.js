@@ -54,6 +54,12 @@ export const config = {
         "CẢNH BÁO NGUY CƠ TRỄ HẸN CAO",
         "CẢNH BÁO NGUY CƠ TRỄ HẸN",
     ],
+    rules: {
+        insideV5Enabled: true,
+        socSrEnabled: true,
+        maxAgeMinutes: 60,
+        customRules: [],
+    },
     socSr: {
         prefix: "[SOC - SR]",
         minCount: Number(process.env.ZALO_SOC_SR_MIN_COUNT || 2),
@@ -73,11 +79,30 @@ export function loadRuntimeOverrides() {
         if (parsed && typeof parsed === "object") {
             if (typeof parsed.groupId === "string") config.zalo.groupId = parsed.groupId;
             if (typeof parsed.groupName === "string") config.zalo.groupName = parsed.groupName;
+            if (typeof parsed.insideV5Enabled === "boolean") {
+                config.rules.insideV5Enabled = parsed.insideV5Enabled;
+            }
+            if (typeof parsed.socSrEnabled === "boolean") {
+                config.rules.socSrEnabled = parsed.socSrEnabled;
+            }
+            if (typeof parsed.maxAgeMinutes === "number" && parsed.maxAgeMinutes >= 5 && parsed.maxAgeMinutes <= 1440) {
+                config.rules.maxAgeMinutes = Math.floor(parsed.maxAgeMinutes);
+            }
+            if (Array.isArray(parsed.subjectPatterns) && parsed.subjectPatterns.length > 0) {
+                config.subjectPatterns = parsed.subjectPatterns
+                    .map((s) => String(s || "").trim())
+                    .filter(Boolean);
+            }
             if (typeof parsed.socSrMinCount === "number" && parsed.socSrMinCount >= 1) {
                 config.socSr.minCount = parsed.socSrMinCount;
             }
             if (Array.isArray(parsed.assigneeKeywords)) {
-                config.socSr.assigneeKeywords = parsed.assigneeKeywords.filter(Boolean);
+                config.socSr.assigneeKeywords = parsed.assigneeKeywords
+                    .map((s) => String(s || "").trim())
+                    .filter(Boolean);
+            }
+            if (Array.isArray(parsed.customRules)) {
+                config.rules.customRules = parsed.customRules;
             }
             return parsed;
         }

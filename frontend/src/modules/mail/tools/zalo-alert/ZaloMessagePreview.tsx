@@ -1,12 +1,13 @@
 import React from 'react'
-import { AlertTriangle, BellRing, Info } from 'lucide-react'
+import { AlertTriangle, BellRing, Info, Sparkles } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import type { ZaloPreviewItem } from './types'
 
 interface ZaloMessagePreviewProps {
   item: ZaloPreviewItem
-  index: number
+  index?: number
+  isDemo?: boolean
 }
 
 function getUrgencyMeta(urgency: number) {
@@ -31,11 +32,18 @@ function getUrgencyMeta(urgency: number) {
   }
 }
 
-export const ZaloMessagePreview: React.FC<ZaloMessagePreviewProps> = ({ item, index }) => {
+function getTypeLabel(item: ZaloPreviewItem) {
+  if (item.mailType === 'soc_sr') return 'SOC - SR'
+  if (item.mailType === 'custom') return item.ruleName ? `Luồng: ${item.ruleName}` : 'Luồng tùy chỉnh'
+  if (item.mailType === 'quick_send') return 'Tin nhắn nhanh'
+  return 'Inside New V5'
+}
+
+export const ZaloMessagePreview: React.FC<ZaloMessagePreviewProps> = ({ item, index, isDemo }) => {
   const urgencyMeta = getUrgencyMeta(item.urgency)
   const UrgencyIcon = urgencyMeta.icon
 
-  // Chia chuỗi thành các đoạn nhỏ theo biên styles + mentions để render chính xác
+  // Chia chuỗi thành các đoạn nhỏ theo biên styles + mentions (render thuần JSX text, không dangerouslySetInnerHTML)
   const text = item.msg || ''
   const boundaries = new Set<number>([0, text.length])
 
@@ -104,15 +112,27 @@ export const ZaloMessagePreview: React.FC<ZaloMessagePreviewProps> = ({ item, in
   }
 
   return (
-    <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
+    <div className="rounded-xl border border-border bg-card p-3 shadow-xs">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
         <div className="flex flex-wrap items-center gap-1.5">
+          {isDemo && (
+            <Badge variant="outline" className="inline-flex items-center gap-1 border-primary/40 bg-primary/10 text-[10.5px] text-primary">
+              <Sparkles className="h-3 w-3" />
+              Tin mẫu minh họa
+            </Badge>
+          )}
           <Badge variant="outline" className="font-mono text-[11px]">
-            #{index + 1} · {item.mailType === 'soc_sr' ? 'SOC - SR' : 'Inside New V5'}
+            {typeof index === 'number' ? `#${index + 1} · ` : ''}
+            {getTypeLabel(item)}
           </Badge>
-          <Badge variant="secondary" className="text-[11px]">
-            {item.caseCount} ca vụ
-          </Badge>
+          {item.caseCount > 0 && item.mailType !== 'quick_send' && (
+            <Badge variant="secondary" className="text-[11px]">
+              {item.caseCount} ca vụ
+            </Badge>
+          )}
+          {item.targetGroupName && (
+            <span className="text-[11px] text-muted-foreground">→ {item.targetGroupName}</span>
+          )}
           {item.hasAtAll && (
             <Badge className="border-red-500/40 bg-red-500/15 text-[11px] text-red-700 dark:text-red-300" variant="outline">
               Có @All
@@ -125,7 +145,8 @@ export const ZaloMessagePreview: React.FC<ZaloMessagePreviewProps> = ({ item, in
         </Badge>
       </div>
 
-      <div className="whitespace-pre-wrap break-words rounded-md bg-muted/40 p-2.5 font-sans text-[12.5px] leading-relaxed text-foreground">
+      {/* Mô phỏng khung bong bóng tin nhắn Zalo */}
+      <div className="whitespace-pre-wrap break-words rounded-lg border border-sky-500/20 bg-sky-50/50 p-3 font-sans text-[12.5px] leading-relaxed text-foreground dark:bg-sky-950/20">
         {segments}
       </div>
     </div>

@@ -10,6 +10,7 @@ import {
     findGroupByName,
     sendAlertToGroup,
 } from "./zalo-client.js";
+import { runCustomRulesScan } from "./custom-rules.js";
 
 function nowLabel() {
     return new Date().toLocaleString("vi-VN", { timeZone: config.schedule.timezone });
@@ -36,30 +37,42 @@ export async function runScanAndNotify({
     maxSend = 20,
     apiOverride = null,
     ignoreSentCache = false,
-    maxAgeMinutes = 60,
+    maxAgeMinutes = undefined,
 } = {}) {
-    console.log(`\n[${nowLabel()}] 🔍 Bắt đầu quét mail cảnh báo Inside New V5 (${dryRun ? "DRY-RUN" : "LIVE"})...`);
-    const emails = await fetchPendingWarningEmails({ ignoreSentCache, maxAgeMinutes });
+    const effectiveMaxAge =
+        typeof maxAgeMinutes === "number" ? maxAgeMinutes : (config.rules?.maxAgeMinutes ?? 60);
+    const insideEnabled = config.rules?.insideV5Enabled !== false;
+    const socSrEnabled = config.rules?.socSrEnabled !== false;
+    const activeCustomRules = (config.rules?.customRules || []).filter((r) => r && r.enabled && r.subjectContains);
 
-    if (emails.length === 0) {
-        console.log(`[${nowLabel()}] 📭 Không có email cảnh báo mới.`);
-        return { found: 0, sent: 0, dryRun, subjects: [], previews: [], hasAtAll: false, limited: false };
+    console.log(`\n[${nowLabel()}] 🔍 Bắt đầu quét mail cảnh báo (${dryRun ? "DRY-RUN" : "LIVE"})...`);
+
+    let rawEmails = [];
+    if (insideEnabled || socSrEnabled) {
+        rawEmails = await fetchPendingWarningEmails({ ignoreSentCache, maxAgeMinutes: effectiveMaxAge });
     }
+    const emails = rawEmails.filter((m) => {
+        const isSoc = /\[SOC\s*-\s*SR\]/i.test(m.subject || "");
+        return isSoc ? socSrEnabled : insideEnabled;
+    });
 
-    console.log(`[${nowLabel()}] 📬 Phát hiện ${emails.length} email cảnh báo mới!`);
-
+    const safeMax = Number.isFinite(Number(maxSend)) && Number(maxSend) > 0 ? Number(maxSend) : 20;
     let api = apiOverride;
     let groupId = config.zalo.groupId || "";
-    if (!dryRun) {
+
+    const needZaloSession = !dryRun && (emails.length > 0 || activeCustomRules.length > 0);
+    if (needZaloSession) {
         if (!api) {
             if (!(await hasSavedSession())) {
                 throw new Error(
-                    'Chưa có phiên đăng nhập Zalo. Vui lòng quét QR đăng nhập trên giao diện trước.'
+                    "Chưa có phiên đăng nhập Zalo. Vui lòng quét QR đăng nhập trên giao diện trước."
                 );
             }
             api = await loginZaloFromSession();
         }
-        groupId = await resolveTargetGroupId(api);
+        if (emails.length > 0 || activeCustomRules.some((r) => !r.groupId)) {
+            groupId = await resolveTargetGroupId(api);
+        }
     }
 
     const memberContext = loadMemberContext();
@@ -73,8 +86,7 @@ export async function runScanAndNotify({
         }
     }
 
-    const safeMax = Number.isFinite(Number(maxSend)) && Number(maxSend) > 0 ? Number(maxSend) : 20;
-    const limited = emails.length > safeMax;
+    const limitedMain = emails.length > safeMax;
     const batch = emails.slice(0, safeMax);
 
     const processedUids = [];
@@ -98,6 +110,7 @@ export async function runScanAndNotify({
 
         previews.push({
             mailType: normalizedType,
+            targetGroupName: config.zalo.groupName || "",
             date: mail.date,
             msg: zaloMsg.msg,
             styles: zaloMsg.styles || [],
@@ -120,14 +133,40 @@ export async function runScanAndNotify({
         await markEmailsSeen(processedUids);
     }
 
+    const remainingBudget = Math.max(0, safeMax - batch.length);
+    const customRes =
+        activeCustomRules.length > 0
+            ? await runCustomRulesScan({
+                  rules: activeCustomRules,
+                  dryRun,
+                  maxSend: remainingBudget,
+                  api,
+                  defaultGroupId: groupId,
+                  ignoreSentCache,
+                  maxAgeMinutes: effectiveMaxAge,
+              })
+            : { found: 0, processed: 0, sent: 0, limited: false, hasAtAll: false, previews: [] };
+
+    const totalFound = emails.length + customRes.found;
+    const totalProcessed = batch.length + customRes.processed;
+    const totalSent = (dryRun ? 0 : sentSubjects.length) + customRes.sent;
+    if (customRes.hasAtAll) hasAtAll = true;
+    const allPreviews = [...previews, ...customRes.previews];
+
+    if (totalFound === 0) {
+        console.log(`[${nowLabel()}] 📭 Không có email cảnh báo mới.`);
+    } else {
+        console.log(`[${nowLabel()}] 📬 Phát hiện ${totalFound} email cảnh báo mới!`);
+    }
+
     return {
-        found: emails.length,
-        processed: batch.length,
-        sent: dryRun ? 0 : sentSubjects.length,
+        found: totalFound,
+        processed: totalProcessed,
+        sent: totalSent,
         dryRun,
-        limited,
+        limited: limitedMain || customRes.limited,
         hasAtAll,
         subjects: sentSubjects,
-        previews,
+        previews: allPreviews,
     };
 }

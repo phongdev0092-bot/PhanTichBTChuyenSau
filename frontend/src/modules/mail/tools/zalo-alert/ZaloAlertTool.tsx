@@ -4,14 +4,18 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  Eye,
   FileSpreadsheet,
   Link2Off,
   Loader2,
+  MailSearch,
+  MessageSquarePlus,
   Play,
   QrCode,
   RefreshCw,
   Search,
   Send,
+  Settings2,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -31,14 +35,12 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-
-const PanelCard: React.FC<{ className?: string; children: React.ReactNode }> = ({ className, children }) => (
-  <section className={cn('rounded-xl border border-border bg-card p-3.5 shadow-xs', className)}>{children}</section>
-)
 import { useLanguage } from '@/contexts/LanguageContext'
 import { cn } from '@/lib/utils'
 import { zaloAlertApi } from './api'
 import { ZaloMessagePreview } from './ZaloMessagePreview'
+import { ZaloQuickSendTab } from './ZaloQuickSendTab'
+import { ZaloRulesTab } from './ZaloRulesTab'
 import type {
   ZaloCurrentGroupResponse,
   ZaloGroupItem,
@@ -46,11 +48,17 @@ import type {
   ZaloMatcherTestResponse,
   ZaloMemberItem,
   ZaloQrStatusResponse,
+  ZaloRulesConfig,
+  ZaloSampleItem,
   ZaloScanResponse,
   ZaloStatusResponse,
 } from './types'
 
-type SubTabId = 'control' | 'connect' | 'matcher' | 'logs'
+type SubTabId = 'control' | 'rules' | 'quick_send' | 'setup' | 'logs'
+
+const PanelCard: React.FC<{ className?: string; children: React.ReactNode }> = ({ className, children }) => (
+  <section className={cn('rounded-xl border border-border bg-card p-3.5 shadow-xs', className)}>{children}</section>
+)
 
 function fmtTime(iso?: string | null): string {
   if (!iso) return '—'
@@ -68,6 +76,15 @@ function fmtTime(iso?: string | null): string {
   }
 }
 
+function fmtMailTypeLabel(mailType: string): string {
+  if (mailType === 'inside_v5') return 'Inside New V5'
+  if (mailType === 'soc_sr') return 'SOC - SR'
+  if (mailType === 'custom') return 'Luồng tùy chỉnh'
+  if (mailType === 'quick_send') return 'Gửi nhanh'
+  if (mailType === 'mixed') return 'Nhiều loại'
+  return 'Không có'
+}
+
 export const ZaloAlertTool: React.FC = () => {
   const { lang } = useLanguage()
   const isEn = lang === 'en'
@@ -77,17 +94,24 @@ export const ZaloAlertTool: React.FC = () => {
   const [statusLoading, setStatusLoading] = useState(true)
   const [statusError, setStatusError] = useState('')
 
+  // Quy tắc & Mẫu minh họa (nạp sớm để người mới thấy ngay)
+  const [rules, setRules] = useState<ZaloRulesConfig | null>(null)
+  const [rulesLoading, setRulesLoading] = useState(false)
+  const [samples, setSamples] = useState<ZaloSampleItem[]>([])
+  const [selectedSampleId, setSelectedSampleId] = useState<string>('inside_v5')
+  const [previewPane, setPreviewPane] = useState<'sample' | 'scan'>('sample')
+
   // Tab 1: Điều khiển & Quét thử
   const [scanningDry, setScanningDry] = useState(false)
+  const [scanningToday, setScanningToday] = useState(false)
   const [scanningLive, setScanningLive] = useState(false)
   const [togglingSchedule, setTogglingSchedule] = useState(false)
-  const [ignoreSentCache, setIgnoreSentCache] = useState(false)
   const [scanResult, setScanResult] = useState<ZaloScanResponse | null>(null)
   const [liveConfirmOpen, setLiveConfirmOpen] = useState(false)
   const [confirmSentIdsRecovery, setConfirmSentIdsRecovery] = useState(false)
   const [liveGroupInfo, setLiveGroupInfo] = useState<ZaloCurrentGroupResponse | null>(null)
 
-  // Tab 2: Kết nối Zalo & Nhóm
+  // Tab Kết nối & Ánh xạ KTV
   const [qrStatus, setQrStatus] = useState<ZaloQrStatusResponse | null>(null)
   const [qrCountdown, setQrCountdown] = useState(0)
   const [startingQr, setStartingQr] = useState(false)
@@ -101,7 +125,6 @@ export const ZaloAlertTool: React.FC = () => {
   const [syncingSheet, setSyncingSheet] = useState(false)
   const qrPollRef = useRef<number | null>(null)
 
-  // Tab 3: Ánh xạ KTV & Quy tắc
   const [manualMap, setManualMap] = useState<Record<string, string>>({})
   const [members, setMembers] = useState<ZaloMemberItem[]>([])
   const [loadingMap, setLoadingMap] = useState(false)
@@ -113,12 +136,25 @@ export const ZaloAlertTool: React.FC = () => {
   const [testingMatcher, setTestingMatcher] = useState(false)
   const [matcherResult, setMatcherResult] = useState<ZaloMatcherTestResponse | null>(null)
 
-  // Tab 4: Nhật ký quét
+  // Tab Nhật ký quét
   const [logs, setLogs] = useState<ZaloLogItem[]>([])
   const [logsTotal, setLogsTotal] = useState(0)
   const [logsPage, setLogsPage] = useState(1)
   const [logsDate, setLogsDate] = useState('')
   const [loadingLogs, setLoadingLogs] = useState(false)
+
+  const loadRulesAndSamples = useCallback(async () => {
+    setRulesLoading(true)
+    const [rRes, sRes] = await Promise.all([zaloAlertApi.getRules(), zaloAlertApi.getSamples()])
+    if (rRes.ok && rRes.rules) setRules(rRes.rules)
+    if (sRes.ok && sRes.samples) {
+      setSamples(sRes.samples)
+      setSelectedSampleId((prev) =>
+        sRes.samples!.some((s) => s.id === prev) ? prev : sRes.samples![0]?.id || 'inside_v5'
+      )
+    }
+    setRulesLoading(false)
+  }, [])
 
   const loadStatus = useCallback(async (silent = false) => {
     if (!silent) setStatusLoading(true)
@@ -135,32 +171,6 @@ export const ZaloAlertTool: React.FC = () => {
     }
     setStatusLoading(false)
   }, [])
-
-  useEffect(() => {
-    void loadStatus()
-  }, [loadStatus])
-
-  // Dừng poll QR khi unmount
-  useEffect(() => {
-    return () => {
-      if (qrPollRef.current) window.clearInterval(qrPollRef.current)
-    }
-  }, [])
-
-  // Đếm ngược QR 60s
-  useEffect(() => {
-    if (qrStatus?.state !== 'qr_ready' || !qrStatus.expiresAt) {
-      setQrCountdown(0)
-      return
-    }
-    const tick = () => {
-      const rem = Math.max(0, Math.ceil((new Date(qrStatus.expiresAt!).getTime() - Date.now()) / 1000))
-      setQrCountdown(rem)
-    }
-    tick()
-    const id = window.setInterval(tick, 1000)
-    return () => window.clearInterval(id)
-  }, [qrStatus?.state, qrStatus?.expiresAt])
 
   const loadKtvMap = useCallback(async () => {
     setLoadingMap(true)
@@ -188,9 +198,34 @@ export const ZaloAlertTool: React.FC = () => {
   }, [])
 
   useEffect(() => {
-    if (activeTab === 'matcher') void loadKtvMap()
+    void loadStatus()
+    void loadRulesAndSamples()
+    void loadKtvMap()
+  }, [loadStatus, loadRulesAndSamples, loadKtvMap])
+
+  useEffect(() => {
+    return () => {
+      if (qrPollRef.current) window.clearInterval(qrPollRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (qrStatus?.state !== 'qr_ready' || !qrStatus.expiresAt) {
+      setQrCountdown(0)
+      return
+    }
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((new Date(qrStatus.expiresAt!).getTime() - Date.now()) / 1000))
+      setQrCountdown(rem)
+    }
+    tick()
+    const id = window.setInterval(tick, 1000)
+    return () => window.clearInterval(id)
+  }, [qrStatus?.state, qrStatus?.expiresAt])
+
+  useEffect(() => {
     if (activeTab === 'logs') void loadLogs(1, logsDate)
-  }, [activeTab, loadKtvMap, loadLogs, logsDate])
+  }, [activeTab, loadLogs, logsDate])
 
   const handleToggleSchedule = async () => {
     const next = !status?.schedule?.enabled
@@ -205,33 +240,36 @@ export const ZaloAlertTool: React.FC = () => {
     }
   }
 
-  const handleDryRun = async () => {
-    setScanningDry(true)
-    const res = await zaloAlertApi.runDryRun({
-      ignoreSentCache,
-      maxAgeMinutes: ignoreSentCache ? 0 : 60,
-    })
+  const handleDryRun = async (todayAll = false) => {
+    if (todayAll) setScanningToday(true)
+    else setScanningDry(true)
+    const res = await zaloAlertApi.runDryRun(
+      todayAll ? { ignoreSentCache: true, maxAgeMinutes: 0 } : {}
+    )
     setScanningDry(false)
+    setScanningToday(false)
     setScanResult(res)
+    setPreviewPane('scan')
     if (!res.ok) {
       toast.error(res.error || 'Quét thử thất bại')
     } else {
-      toast.success(`Quét thử xong: tìm thấy ${res.found ?? 0} email cảnh báo`)
+      toast.success(
+        todayAll
+          ? `Đã quét mail hôm nay: tìm thấy ${res.found ?? 0} email phù hợp (chỉ xem trước, chưa gửi Zalo)`
+          : `Quét thử xong: tìm thấy ${res.found ?? 0} email mới trong ${status?.config?.maxAgeMinutes ?? 60} phút gần nhất`
+      )
       void loadStatus(true)
     }
   }
 
   const handleOpenLiveConfirm = async () => {
-    // Luôn chạy dry-run trước nếu chưa có kết quả để hiển thị chính xác số tin & @All
-    if (!scanResult?.ok) {
-      setScanningDry(true)
-      const dry = await zaloAlertApi.runDryRun({})
-      setScanningDry(false)
-      setScanResult(dry)
-      if (!dry.ok) {
-        toast.error(dry.error || 'Không thể kiểm tra trước khi gửi thật')
-        return
-      }
+    setScanningDry(true)
+    const dry = await zaloAlertApi.runDryRun({})
+    setScanningDry(false)
+    setScanResult(dry)
+    if (!dry.ok) {
+      toast.error(dry.error || 'Không thể kiểm tra trước khi gửi thật')
+      return
     }
     const grp = await zaloAlertApi.getCurrentGroup()
     setLiveGroupInfo(grp)
@@ -245,6 +283,7 @@ export const ZaloAlertTool: React.FC = () => {
     setScanningLive(false)
     setLiveConfirmOpen(false)
     setScanResult(res)
+    setPreviewPane('scan')
     if (res.ok) {
       if (res.forcedDryRunReason) {
         toast.warning(`Server đã chuyển về chế độ THỬ (${res.forcedDryRunReason})`)
@@ -269,12 +308,7 @@ export const ZaloAlertTool: React.FC = () => {
     const poll = async () => {
       const q = await zaloAlertApi.getQrStatus()
       setQrStatus(q)
-      if (
-        q.state === 'connected' ||
-        q.state === 'expired' ||
-        q.state === 'declined' ||
-        q.state === 'error'
-      ) {
+      if (q.state === 'connected' || q.state === 'expired' || q.state === 'declined' || q.state === 'error') {
         if (qrPollRef.current) {
           window.clearInterval(qrPollRef.current)
           qrPollRef.current = null
@@ -335,6 +369,7 @@ export const ZaloAlertTool: React.FC = () => {
     if (res.ok) {
       toast.success(`Đã đồng bộ ${res.total ?? 0} thành viên nhóm`)
       void loadStatus(true)
+      void loadKtvMap()
     } else {
       toast.error(res.error || 'Đồng bộ thành viên thất bại')
     }
@@ -419,12 +454,14 @@ export const ZaloAlertTool: React.FC = () => {
   const zaloConnected = Boolean(status?.zalo?.connected)
   const scheduleOn = Boolean(status?.schedule?.enabled)
   const sidecarDown = Boolean(statusError) || status?.sidecarRunning === false
+  const selectedSample = samples.find((s) => s.id === selectedSampleId) || samples[0]
 
-  const subTabs: { id: SubTabId; label: string }[] = [
-    { id: 'control', label: isEn ? 'Control & Dry-Run' : 'Điều khiển & Quét thử' },
-    { id: 'connect', label: isEn ? 'Zalo QR & Group' : 'Kết nối Zalo & Nhóm' },
-    { id: 'matcher', label: isEn ? 'KTV Mapping & Rules' : 'Ánh xạ KTV & Quy tắc' },
-    { id: 'logs', label: isEn ? 'Scan Logs' : 'Nhật ký quét' },
+  const subTabs: { id: SubTabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'control', label: isEn ? 'Overview & Preview' : 'Tổng quan & Quét thử', icon: Eye },
+    { id: 'rules', label: isEn ? 'Rules & New Flows' : 'Quy tắc & Luồng mới', icon: Settings2 },
+    { id: 'quick_send', label: isEn ? 'Quick Send' : 'Gửi tin nhanh', icon: MessageSquarePlus },
+    { id: 'setup', label: isEn ? 'Zalo QR & KTV Map' : 'Kết nối Zalo & Ánh xạ KTV', icon: QrCode },
+    { id: 'logs', label: isEn ? 'Scan Logs' : 'Nhật ký quét', icon: CalendarClock },
   ]
 
   return (
@@ -432,7 +469,6 @@ export const ZaloAlertTool: React.FC = () => {
       {/* Thanh trạng thái trên cùng — luôn hiển thị */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 shadow-xs">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Chip phiên Zalo */}
           <Badge
             variant="outline"
             className={cn(
@@ -448,20 +484,13 @@ export const ZaloAlertTool: React.FC = () => {
             <span>
               Zalo:{' '}
               {zaloConnected
-                ? isEn
-                  ? 'Connected'
-                  : 'Đã kết nối'
+                ? isEn ? 'Connected' : 'Đã kết nối'
                 : qrStatus?.state === 'qr_ready'
-                  ? isEn
-                    ? 'Waiting QR scan'
-                    : 'Chờ quét QR'
-                  : isEn
-                    ? 'Not signed in'
-                    : 'Chưa đăng nhập'}
+                  ? isEn ? 'Waiting QR' : 'Chờ quét QR'
+                  : isEn ? 'Not signed in' : 'Chưa đăng nhập'}
             </span>
           </Badge>
 
-          {/* Chip lịch quét */}
           <Badge
             variant="outline"
             className={cn(
@@ -481,7 +510,6 @@ export const ZaloAlertTool: React.FC = () => {
             </span>
           </Badge>
 
-          {/* Badge chế độ THỬ / GỬI THẬT */}
           <Badge
             variant="outline"
             className={cn(
@@ -506,7 +534,10 @@ export const ZaloAlertTool: React.FC = () => {
           size="sm"
           variant="ghost"
           className="h-7 px-2 text-xs"
-          onClick={() => void loadStatus()}
+          onClick={() => {
+            void loadStatus()
+            void loadRulesAndSamples()
+          }}
           disabled={statusLoading}
         >
           <RefreshCw className={cn('mr-1 h-3.5 w-3.5', statusLoading && 'animate-spin')} />
@@ -543,38 +574,126 @@ export const ZaloAlertTool: React.FC = () => {
 
       {/* Tab cấp 2 */}
       <div className="flex flex-wrap gap-1.5 border-b border-border pb-2">
-        {subTabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            className={cn(
-              'rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors',
-              activeTab === tab.id
-                ? 'border-primary/40 bg-primary text-primary-foreground'
-                : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
+        {subTabs.map((tab) => {
+          const Icon = tab.icon
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors',
+                activeTab === tab.id
+                  ? 'border-primary/40 bg-primary text-primary-foreground'
+                  : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          )
+        })}
       </div>
 
-      {/* KHU 1: ĐIỀU KHIỂN & QUÉT THỬ */}
+      {/* TAB 1: TỔNG QUAN & QUÉT THỬ (rõ ràng cho người mới) */}
       {activeTab === 'control' && (
         <div className="space-y-3">
-          <PanelCard className="space-y-2.5">
-            <div>
-              <h3 className="text-sm font-bold text-foreground">Điều khiển quét hòm thư &amp; gửi cảnh báo</h3>
-              <p className="text-xs text-muted-foreground">
-                Nhóm nhận hiện tại:{' '}
-                <span className="font-semibold text-foreground">
-                  {status?.config?.groupName || status?.config?.groupId || 'Chưa chọn nhóm'}
-                </span>
-                {' · '}Trần an toàn: {status?.mode?.maxSendPerScan ?? 20} tin/lần ·{' '}
-                {status?.mode?.sentLastHour ?? 0}/{status?.mode?.maxSendPerHour ?? 60} tin/giờ
-              </p>
+          {/* 1. Tóm tắt trực quan: Hệ thống đang tự động canh & gửi gì? */}
+          <PanelCard className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-foreground">Hệ thống đang tự động canh &amp; gửi gì?</h3>
+                <p className="text-xs text-muted-foreground">
+                  Nhóm nhận chính:{' '}
+                  <strong className="text-foreground">
+                    {status?.config?.groupName || status?.config?.groupId || 'Chưa chọn nhóm'}
+                  </strong>
+                  {' · '}Quét mỗi 5 phút, chỉ lấy mail trong{' '}
+                  <strong>{rules?.maxAgeMinutes ?? status?.config?.maxAgeMinutes ?? 60} phút</strong> gần nhất, chống gửi trùng.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setActiveTab('rules')}>
+                  <Settings2 className="mr-1 h-3.5 w-3.5" />
+                  Chỉnh quy tắc / Thêm luồng mới
+                </Button>
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setActiveTab('quick_send')}>
+                  <MessageSquarePlus className="mr-1 h-3.5 w-3.5" />
+                  Soạn gửi ngay
+                </Button>
+              </div>
             </div>
+
+            <div className="grid gap-2.5 md:grid-cols-3">
+              {/* Luồng 1: Inside New V5 */}
+              <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-xs">
+                <div className="mb-1 flex items-center justify-between gap-1">
+                  <span className="font-bold text-foreground">1. Email [Inside New V5]</span>
+                  <Badge variant={rules?.insideV5Enabled !== false ? 'default' : 'secondary'} className="h-4 px-1.5 text-[10px]">
+                    {rules?.insideV5Enabled !== false ? 'Đang bật' : 'Tắt'}
+                  </Badge>
+                </div>
+                <p className="text-[11.5px] text-muted-foreground">
+                  <strong>Canh tiêu đề:</strong> {(rules?.subjectPatterns ?? status?.config?.subjectPatterns ?? []).join(' · ')}
+                </p>
+                <p className="mt-1 text-[11.5px] text-muted-foreground">
+                  <strong>Gửi gì:</strong> Tách danh sách Số HĐ + KTV → tự động <strong>@tag từng KTV</strong> (không khớp thì @All).
+                </p>
+              </div>
+
+              {/* Luồng 2: SOC - SR */}
+              <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-xs">
+                <div className="mb-1 flex items-center justify-between gap-1">
+                  <span className="font-bold text-foreground">2. Email [SOC - SR]</span>
+                  <Badge variant={rules?.socSrEnabled !== false ? 'default' : 'secondary'} className="h-4 px-1.5 text-[10px]">
+                    {rules?.socSrEnabled !== false ? 'Đang bật' : 'Tắt'}
+                  </Badge>
+                </div>
+                <p className="text-[11.5px] text-muted-foreground">
+                  <strong>Canh:</strong> Từ <strong>Lần &gt;= {rules?.socSrMinCount ?? status?.config?.socSrMinCount ?? 2}</strong> + khớp{' '}
+                  {rules?.assigneeKeywords.length ?? status?.config?.assigneeKeywordsCount ?? 0} từ khóa phụ trách.
+                </p>
+                <p className="mt-1 text-[11.5px] text-muted-foreground">
+                  <strong>Gửi gì:</strong> Tra Số HĐ trên Sheet ({status?.counts?.sheetContracts ?? 0} HĐ) → gắn mức{' '}
+                  <strong>BÌNH THƯỜNG / CAO / KHẨN CẤP</strong> &amp; @tag người phụ trách.
+                </p>
+              </div>
+
+              {/* Luồng 3: Tùy chỉnh */}
+              <div className="rounded-lg border border-dashed border-primary/30 bg-primary/5 p-2.5 text-xs">
+                <div className="mb-1 flex items-center justify-between gap-1">
+                  <span className="font-bold text-foreground">3. Luồng bạn tự tạo thêm</span>
+                  <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                    {(rules?.customRules ?? []).filter((r) => r.enabled).length}/{(rules?.customRules ?? []).length} bật
+                  </Badge>
+                </div>
+                {(rules?.customRules ?? []).length === 0 ? (
+                  <p className="text-[11.5px] text-muted-foreground">
+                    Chưa có luồng tùy chỉnh. Khi cần canh thêm loại mail mới, bấm{' '}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('rules')}
+                      className="font-semibold text-primary underline"
+                    >
+                      Quy tắc &amp; Luồng mới
+                    </button>{' '}
+                    để tạo trực tiếp.
+                  </p>
+                ) : (
+                  <ul className="space-y-0.5 text-[11.5px] text-muted-foreground">
+                    {(rules?.customRules ?? []).slice(0, 3).map((r) => (
+                      <li key={r.id} className="truncate">
+                        • <strong className="text-foreground">{r.name}</strong> (tiêu đề: {r.subjectContains})
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </PanelCard>
+
+          {/* 2. Thanh điều khiển quét */}
+          <PanelCard className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
@@ -589,61 +708,131 @@ export const ZaloAlertTool: React.FC = () => {
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() => void handleDryRun()}
-                disabled={scanningDry || scanningLive || sidecarDown}
+                onClick={() => void handleDryRun(false)}
+                disabled={scanningDry || scanningToday || scanningLive || sidecarDown}
               >
                 {scanningDry ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Play className="mr-1.5 h-3.5 w-3.5" />}
-                Quét thử (Dry-run)
+                Quét thử ({rules?.maxAgeMinutes ?? 60}p gần nhất)
               </Button>
 
               <Button
                 size="sm"
-                variant="default"
-                className={cn(liveEnabled && 'bg-amber-600 hover:bg-amber-700 text-white')}
+                variant="outline"
+                onClick={() => void handleDryRun(true)}
+                disabled={scanningDry || scanningToday || scanningLive || sidecarDown}
+                title="Đọc toàn bộ mail phù hợp trong hôm nay (kể cả đã đọc) để xem trước tin nhắn, KHÔNG gửi Zalo"
+              >
+                {scanningToday ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <MailSearch className="mr-1.5 h-3.5 w-3.5" />}
+                Xem thử mail hôm nay
+              </Button>
+
+              <Button
+                size="sm"
+                className={cn(liveEnabled && 'bg-amber-600 text-white hover:bg-amber-700')}
                 onClick={() => void handleOpenLiveConfirm()}
-                disabled={!liveEnabled || scanningLive || scanningDry || sidecarDown}
+                disabled={!liveEnabled || scanningLive || scanningDry || scanningToday || sidecarDown}
                 title={!liveEnabled ? 'Server đang khóa ZALO_LIVE_SEND=false' : 'Quét và gửi thật lên nhóm Zalo'}
               >
                 {scanningLive ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}
                 Quét &amp; Gửi thật
               </Button>
-
-              <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={ignoreSentCache}
-                  onChange={(e) => setIgnoreSentCache(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-border"
-                />
-                Quét lại cả mail đã đọc hôm nay (chỉ dùng cho Quét thử)
-              </label>
             </div>
+
+            <span className="text-[11.5px] text-muted-foreground">
+              Trần an toàn: {status?.mode?.maxSendPerScan ?? 20} tin/lần · {status?.mode?.sentLastHour ?? 0}/{status?.mode?.maxSendPerHour ?? 60} tin/giờ
+            </span>
           </PanelCard>
 
-          {!liveEnabled && (
-            <p className="text-[11.5px] text-muted-foreground">
-              Chế độ gửi thật đang bị khóa ở máy chủ (<code className="rounded bg-muted px-1">ZALO_LIVE_SEND=false</code>). Bạn chỉ có thể chạy Quét thử để đối chiếu tin nhắn.
-            </p>
-          )}
+          {/* 3. Khu Xem trước: Chuyển qua lại giữa Mẫu minh họa & Kết quả quét thực tế */}
+          <PanelCard className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewPane('sample')}
+                  className={cn(
+                    'rounded-md px-2.5 py-1 text-xs font-semibold',
+                    previewPane === 'sample'
+                      ? 'bg-primary/10 text-primary ring-1 ring-primary/30'
+                      : 'text-muted-foreground hover:bg-muted'
+                  )}
+                >
+                  Mẫu tin nhắn Zalo sẽ gửi ({samples.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPane('scan')}
+                  className={cn(
+                    'rounded-md px-2.5 py-1 text-xs font-semibold',
+                    previewPane === 'scan'
+                      ? 'bg-primary/10 text-primary ring-1 ring-primary/30'
+                      : 'text-muted-foreground hover:bg-muted'
+                  )}
+                >
+                  Kết quả quét thực tế
+                  {scanResult?.ok ? ` (${scanResult.found ?? 0} mail)` : ''}
+                </button>
+              </div>
 
-          {/* Xem trước tin nhắn */}
-          {scanningDry ? (
-            <div className="space-y-2">
-              <Skeleton className="h-28 w-full rounded-xl" />
-              <Skeleton className="h-28 w-full rounded-xl" />
-            </div>
-          ) : scanResult ? (
-            scanResult.ok ? (
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-foreground">
-                    Kết quả {scanResult.dryRun ? 'Quét thử' : 'Gửi thật'}: phát hiện {scanResult.found ?? 0} email
-                    {scanResult.limited ? ` (giới hạn xử lý ${scanResult.processed} tin/lần)` : ''}
-                  </span>
+              {previewPane === 'sample' && samples.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {samples.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setSelectedSampleId(s.id)}
+                      className={cn(
+                        'rounded border px-2 py-0.5 text-[11px] font-medium',
+                        selectedSample?.id === s.id
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-border bg-muted/50 text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
                 </div>
-                {(scanResult.previews || []).length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-border bg-card p-6 text-center text-xs text-muted-foreground">
-                    Không có email cảnh báo mới phù hợp trong khoảng thời gian quét.
+              )}
+            </div>
+
+            {previewPane === 'sample' ? (
+              selectedSample ? (
+                <div className="space-y-2">
+                  <ZaloMessagePreview item={selectedSample} isDemo />
+                  <p className="text-[11.5px] text-muted-foreground">
+                    Đây là hình thức tin nhắn thật sẽ gửi lên nhóm Zalo (gồm màu chữ, in đậm, chip <strong>@tag KTV</strong> và mức khẩn cấp). Bấm{' '}
+                    <button
+                      type="button"
+                      onClick={() => void handleDryRun(true)}
+                      className="font-semibold text-primary underline"
+                    >
+                      Xem thử mail hôm nay
+                    </button>{' '}
+                    để xem tin nhắn sinh ra từ các email thực tế trong hòm thư hôm nay.
+                  </p>
+                </div>
+              ) : (
+                <Skeleton className="h-36 w-full" />
+              )
+            ) : scanningDry || scanningToday ? (
+              <div className="space-y-2">
+                <Skeleton className="h-28 w-full rounded-xl" />
+                <Skeleton className="h-28 w-full rounded-xl" />
+              </div>
+            ) : scanResult ? (
+              scanResult.ok ? (
+                (scanResult.previews || []).length === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 p-6 text-center text-xs text-muted-foreground">
+                    <p>Không có email cảnh báo mới phù hợp trong khoảng thời gian quét vừa rồi.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void handleDryRun(true)}>
+                        <MailSearch className="mr-1 h-3.5 w-3.5" />
+                        Xem thử toàn bộ mail hôm nay
+                      </Button>
+                      <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setPreviewPane('sample')}>
+                        Xem mẫu tin nhắn minh họa
+                      </Button>
+                    </div>
                   </div>
                 ) : (
                   <div className="grid gap-2.5 md:grid-cols-2">
@@ -651,32 +840,68 @@ export const ZaloAlertTool: React.FC = () => {
                       <ZaloMessagePreview key={idx} item={item} index={idx} />
                     ))}
                   </div>
-                )}
-              </div>
+                )
+              ) : (
+                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
+                  {scanResult.error || 'Quét email thất bại'}
+                </div>
+              )
             ) : (
-              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
-                {scanResult.error || 'Quét email thất bại'}
+              <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 p-6 text-center text-xs text-muted-foreground">
+                <p>Chưa chạy lượt quét nào trong phiên này.</p>
+                <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => void handleDryRun(true)}>
+                  <MailSearch className="mr-1 h-3.5 w-3.5" />
+                  Xem thử mail hôm nay (không gửi Zalo)
+                </Button>
               </div>
-            )
-          ) : (
-            <div className="rounded-xl border border-dashed border-border bg-card/50 p-6 text-center text-xs text-muted-foreground">
-              Bấm <strong>Quét thử (Dry-run)</strong> để xem trước chính xác định dạng tin nhắn Zalo và danh sách ca vụ mà không gửi tin thật.
-            </div>
-          )}
+            )}
+          </PanelCard>
         </div>
       )}
 
-      {/* KHU 2: KẾT NỐI ZALO & NHÓM */}
-      {activeTab === 'connect' && (
-        <div className="grid gap-3 md:grid-cols-2">
-          <PanelCard className="space-y-3">
-            <div>
-              <h3 className="text-sm font-bold text-foreground">Đăng nhập Zalo bằng mã QR</h3>
-              <p className="text-xs text-muted-foreground">
-                Chỉ Admin thao tác. Ảnh QR tự động hết hạn và bị xóa sau 60 giây hoặc ngay khi quét xong.
-              </p>
-            </div>
-            <div className="space-y-3">
+      {/* TAB 2: QUY TẮC & LUỒNG MỚI */}
+      {activeTab === 'rules' && (
+        <ZaloRulesTab
+          rules={rules}
+          loading={rulesLoading}
+          members={members}
+          groups={groups}
+          defaultGroupName={status?.config?.groupName || ''}
+          sidecarDown={sidecarDown}
+          onRulesSaved={(updated) => {
+            setRules(updated)
+            void loadStatus(true)
+            void loadRulesAndSamples()
+          }}
+          onLoadGroups={() => void handleFetchGroups()}
+        />
+      )}
+
+      {/* TAB 3: GỬI TIN NHANH */}
+      {activeTab === 'quick_send' && (
+        <ZaloQuickSendTab
+          liveEnabled={liveEnabled}
+          sidecarDown={sidecarDown}
+          defaultGroupId={status?.config?.groupId || ''}
+          defaultGroupName={status?.config?.groupName || ''}
+          groups={groups}
+          members={members}
+          onLoadGroups={() => void handleFetchGroups()}
+          onSent={() => void loadStatus(true)}
+        />
+      )}
+
+      {/* TAB 4: KẾT NỐI ZALO & ÁNH XẠ KTV */}
+      {activeTab === 'setup' && (
+        <div className="space-y-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <PanelCard className="space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-foreground">Đăng nhập Zalo bằng mã QR</h3>
+                <p className="text-xs text-muted-foreground">
+                  Chỉ Admin thao tác. Ảnh QR tự động hết hạn và bị xóa sau 60 giây hoặc ngay khi quét xong.
+                </p>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" onClick={() => void handleStartQr()} disabled={startingQr || sidecarDown}>
                   {startingQr ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <QrCode className="mr-1.5 h-3.5 w-3.5" />}
@@ -709,17 +934,15 @@ export const ZaloAlertTool: React.FC = () => {
                   {qrStatus.error}
                 </div>
               ) : null}
-            </div>
-          </PanelCard>
+            </PanelCard>
 
-          <PanelCard className="space-y-3">
-            <div>
-              <h3 className="text-sm font-bold text-foreground">Nhóm nhận cảnh báo &amp; Đồng bộ dữ liệu</h3>
-              <p className="text-xs text-muted-foreground">
-                Thành viên đã lưu: {status?.counts?.members ?? 0} · Hợp đồng Sheet: {status?.counts?.sheetContracts ?? 0}
-              </p>
-            </div>
-            <div className="space-y-3">
+            <PanelCard className="space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-foreground">Nhóm nhận cảnh báo chính &amp; Đồng bộ dữ liệu</h3>
+                <p className="text-xs text-muted-foreground">
+                  Thành viên đã lưu: {status?.counts?.members ?? 0} · Hợp đồng Sheet: {status?.counts?.sheetContracts ?? 0}
+                </p>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" onClick={() => void handleFetchGroups()} disabled={loadingGroups || sidecarDown}>
                   {loadingGroups ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Users className="mr-1.5 h-3.5 w-3.5" />}
@@ -736,7 +959,7 @@ export const ZaloAlertTool: React.FC = () => {
               </div>
 
               {groups.length > 0 && (
-                <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-border p-2">
+                <div className="max-h-52 space-y-1 overflow-y-auto rounded-lg border border-border p-2">
                   {groups.map((g) => (
                     <div
                       key={g.id}
@@ -761,22 +984,17 @@ export const ZaloAlertTool: React.FC = () => {
                   ))}
                 </div>
               )}
-            </div>
-          </PanelCard>
-        </div>
-      )}
+            </PanelCard>
+          </div>
 
-      {/* KHU 3: ÁNH XẠ KTV & QUY TẮC */}
-      {activeTab === 'matcher' && (
-        <div className="grid gap-3 lg:grid-cols-3">
-          <PanelCard className="space-y-3 lg:col-span-2">
-            <div>
-              <h3 className="text-sm font-bold text-foreground">Ánh xạ thủ công KTV → UID Zalo (ktv-map.json)</h3>
-              <p className="text-xs text-muted-foreground">
-                Ưu tiên Bậc 1 trước khi dò tự động theo tên trong nhóm ({Object.keys(manualMap).length} mục).
-              </p>
-            </div>
-            <div className="space-y-3">
+          <div className="grid gap-3 lg:grid-cols-3">
+            <PanelCard className="space-y-3 lg:col-span-2">
+              <div>
+                <h3 className="text-sm font-bold text-foreground">Ánh xạ thủ công KTV → UID Zalo (ktv-map.json)</h3>
+                <p className="text-xs text-muted-foreground">
+                  Ưu tiên Bậc 1 trước khi dò tự động theo tên trong nhóm ({Object.keys(manualMap).length} mục).
+                </p>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <Input
                   placeholder="Tên KTV trong mail Inside..."
@@ -796,13 +1014,13 @@ export const ZaloAlertTool: React.FC = () => {
               </div>
 
               {loadingMap ? (
-                <Skeleton className="h-32 w-full" />
+                <Skeleton className="h-28 w-full" />
               ) : Object.keys(manualMap).length === 0 ? (
                 <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
                   Chưa có ánh xạ thủ công nào.
                 </div>
               ) : (
-                <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
+                <div className="max-h-56 overflow-y-auto rounded-lg border border-border">
                   <table className="w-full text-xs">
                     <thead className="sticky top-0 bg-muted/80 text-left">
                       <tr>
@@ -834,7 +1052,6 @@ export const ZaloAlertTool: React.FC = () => {
                 </div>
               )}
 
-              {/* Kiểm tra thử khớp 1 tên KTV */}
               <div className="rounded-lg border border-border bg-muted/20 p-2.5">
                 <p className="mb-1.5 text-xs font-semibold">Kiểm tra thử thuật toán khớp 5 bậc</p>
                 <div className="flex gap-2">
@@ -851,8 +1068,7 @@ export const ZaloAlertTool: React.FC = () => {
                 </div>
                 {matcherResult?.ok && (
                   <p className="mt-2 text-xs">
-                    Kết quả:{' '}
-                    <span className="font-semibold text-primary">{matcherResult.tierLabel}</span>
+                    Kết quả: <span className="font-semibold text-primary">{matcherResult.tierLabel}</span>
                     {matcherResult.matched && (
                       <span className="ml-1.5 text-muted-foreground">
                         → {matcherResult.matched.displayName} (<code className="font-mono">{matcherResult.matched.id}</code>)
@@ -861,54 +1077,39 @@ export const ZaloAlertTool: React.FC = () => {
                   </p>
                 )}
               </div>
-            </div>
-          </PanelCard>
-
-          <div className="space-y-3">
-            <PanelCard className="space-y-2">
-              <h3 className="text-sm font-bold text-foreground">Ngưỡng lọc (Chỉ đọc)</h3>
-              <div className="space-y-1.5 text-xs text-muted-foreground">
-                <p>Tiền tố Inside: <strong className="text-foreground">{status?.config?.subjectPrefix || '[Inside New V5]'}</strong></p>
-                <p>SOC-SR tối thiểu: <strong className="text-foreground">Lần &gt;= {status?.config?.socSrMinCount ?? 2}</strong></p>
-                <p>Từ khóa phụ trách: <strong className="text-foreground">{status?.config?.assigneeKeywordsCount ?? 0} mục</strong></p>
-                <p>Trần gửi/lần: <strong className="text-foreground">{status?.mode?.maxSendPerScan ?? 20}</strong></p>
-                <p>Trần gửi/giờ: <strong className="text-foreground">{status?.mode?.maxSendPerHour ?? 60}</strong></p>
-              </div>
             </PanelCard>
 
             <PanelCard className="space-y-2">
               <h3 className="text-sm font-bold text-foreground">Thành viên đã đồng bộ ({members.length})</h3>
-              <div className="space-y-2">
-                <Input
-                  placeholder="Tìm tên hoặc UID..."
-                  value={memberFilter}
-                  onChange={(e) => setMemberFilter(e.target.value)}
-                  className="h-7 text-xs"
-                />
-                <div className="max-h-52 space-y-1 overflow-y-auto text-xs">
-                  {filteredMembers.length === 0 ? (
-                    <p className="py-3 text-center text-muted-foreground">Không có dữ liệu</p>
-                  ) : (
-                    filteredMembers.map((m) => (
-                      <div key={m.id} className="flex items-center justify-between rounded px-1.5 py-1 hover:bg-muted">
-                        <span className="truncate">{m.displayName || m.zaloName}</span>
-                        <code className="font-mono text-[10.5px] text-muted-foreground">{m.id}</code>
-                      </div>
-                    ))
-                  )}
-                </div>
+              <Input
+                placeholder="Tìm tên hoặc UID..."
+                value={memberFilter}
+                onChange={(e) => setMemberFilter(e.target.value)}
+                className="h-7 text-xs"
+              />
+              <div className="max-h-72 space-y-1 overflow-y-auto text-xs">
+                {filteredMembers.length === 0 ? (
+                  <p className="py-3 text-center text-muted-foreground">Không có dữ liệu</p>
+                ) : (
+                  filteredMembers.map((m) => (
+                    <div key={m.id} className="flex items-center justify-between rounded px-1.5 py-1 hover:bg-muted">
+                      <span className="truncate">{m.displayName || m.zaloName}</span>
+                      <code className="font-mono text-[10.5px] text-muted-foreground">{m.id}</code>
+                    </div>
+                  ))
+                )}
               </div>
             </PanelCard>
           </div>
         </div>
       )}
 
-      {/* KHU 4: NHẬT KÝ QUÉT (METADATA) */}
+      {/* TAB 5: NHẬT KÝ QUÉT */}
       {activeTab === 'logs' && (
         <PanelCard className="space-y-3">
           <div className="flex flex-row flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold text-foreground">Nhật ký quét (chỉ lưu metadata)</h3>
+              <h3 className="text-sm font-bold text-foreground">Nhật ký quét &amp; gửi (chỉ lưu metadata)</h3>
               <p className="text-xs text-muted-foreground">Tổng {logsTotal} bản ghi — không lưu nội dung mail hay tên khách hàng.</p>
             </div>
             <div className="flex items-center gap-2">
@@ -925,74 +1126,73 @@ export const ZaloAlertTool: React.FC = () => {
               )}
             </div>
           </div>
-          <div>
-            {loadingLogs ? (
-              <Skeleton className="h-40 w-full" />
-            ) : logs.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                Chưa có nhật ký quét nào.
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <div className="overflow-x-auto rounded-lg border border-border">
-                  <table className="w-full text-xs">
-                    <thead className="bg-muted/60 text-left">
-                      <tr>
-                        <th className="px-2.5 py-1.5 font-semibold">Thời gian</th>
-                        <th className="px-2.5 py-1.5 font-semibold">Loại mail</th>
-                        <th className="px-2.5 py-1.5 font-semibold">Chế độ</th>
-                        <th className="px-2.5 py-1.5 font-semibold">Email</th>
-                        <th className="px-2.5 py-1.5 font-semibold">Số ca</th>
-                        <th className="px-2.5 py-1.5 font-semibold">Đã gửi</th>
-                        <th className="px-2.5 py-1.5 font-semibold">Trạng thái</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border">
-                      {logs.map((row) => (
-                        <tr key={row.id} className="hover:bg-muted/30">
-                          <td className="px-2.5 py-1.5 whitespace-nowrap">{fmtTime(row.timestamp)}</td>
-                          <td className="px-2.5 py-1.5">{row.mailType}</td>
-                          <td className="px-2.5 py-1.5">{row.mode === 'live' ? 'Gửi thật' : 'Quét thử'}</td>
-                          <td className="px-2.5 py-1.5">{row.found}</td>
-                          <td className="px-2.5 py-1.5">{row.caseCount}</td>
-                          <td className="px-2.5 py-1.5">{row.sent}</td>
-                          <td className="px-2.5 py-1.5">
-                            <Badge variant={row.status === 'ok' ? 'secondary' : 'destructive'} className="text-[10.5px]">
-                              {row.status}{row.errorCode ? ` (${row.errorCode})` : ''}
-                            </Badge>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
 
-                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Trang {logsPage}</span>
-                  <div className="flex gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs"
-                      disabled={logsPage <= 1}
-                      onClick={() => void loadLogs(logsPage - 1, logsDate)}
-                    >
-                      Trang trước
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs"
-                      disabled={logsPage * 15 >= logsTotal}
-                      onClick={() => void loadLogs(logsPage + 1, logsDate)}
-                    >
-                      Trang sau
-                    </Button>
-                  </div>
+          {loadingLogs ? (
+            <Skeleton className="h-40 w-full" />
+          ) : logs.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+              Chưa có nhật ký quét nào.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full text-xs">
+                  <thead className="bg-muted/60 text-left">
+                    <tr>
+                      <th className="px-2.5 py-1.5 font-semibold">Thời gian</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Loại</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Chế độ</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Email</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Số ca</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Đã gửi</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {logs.map((row) => (
+                      <tr key={row.id} className="hover:bg-muted/30">
+                        <td className="px-2.5 py-1.5 whitespace-nowrap">{fmtTime(row.timestamp)}</td>
+                        <td className="px-2.5 py-1.5">{fmtMailTypeLabel(row.mailType)}</td>
+                        <td className="px-2.5 py-1.5">{row.mode === 'live' ? 'Gửi thật' : 'Quét thử'}</td>
+                        <td className="px-2.5 py-1.5">{row.found}</td>
+                        <td className="px-2.5 py-1.5">{row.caseCount}</td>
+                        <td className="px-2.5 py-1.5">{row.sent}</td>
+                        <td className="px-2.5 py-1.5">
+                          <Badge variant={row.status === 'ok' ? 'secondary' : 'destructive'} className="text-[10.5px]">
+                            {row.status}{row.errorCode ? ` (${row.errorCode})` : ''}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Trang {logsPage}</span>
+                <div className="flex gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    disabled={logsPage <= 1}
+                    onClick={() => void loadLogs(logsPage - 1, logsDate)}
+                  >
+                    Trang trước
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    disabled={logsPage * 15 >= logsTotal}
+                    onClick={() => void loadLogs(logsPage + 1, logsDate)}
+                  >
+                    Trang sau
+                  </Button>
                 </div>
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </PanelCard>
       )}
 

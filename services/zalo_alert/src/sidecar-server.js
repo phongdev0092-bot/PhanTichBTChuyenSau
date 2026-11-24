@@ -7,9 +7,12 @@ import cron from "node-cron";
 import { Zalo, LoginQRCallbackEventType } from "zca-js";
 import { config, RUNTIME_DIR, saveRuntimeOverrides, loadRuntimeOverrides } from "./config.js";
 import { runScanAndNotify } from "./scanner.js";
-import { hasSavedSession, loginZaloFromSession, findGroupByName } from "./zalo-client.js";
+import { hasSavedSession, loginZaloFromSession, findGroupByName, sendAlertToGroup } from "./zalo-client.js";
 import { syncSheetToCache } from "./sheet-lookup.js";
 import { loadMemberContext, findMemberForKtv } from "./member-matcher.js";
+import { parseWarningEmail } from "./mail-parser.js";
+import { buildZaloAlertMessage } from "./formatter.js";
+import { buildFormattedZaloText, buildCustomRuleMessage } from "./custom-rules.js";
 
 const SIDECAR_TOKEN = process.env.ZALO_SIDECAR_TOKEN || "";
 if (!SIDECAR_TOKEN) {
@@ -529,6 +532,326 @@ function assertAllowedKeys(obj, allowedKeys) {
     }
 }
 
+function validateMentionUids(rawList) {
+    if (rawList === undefined) return [];
+    if (!Array.isArray(rawList) || rawList.length > 20) {
+        const err = new Error("mentionUids tối đa 20 thành viên.");
+        err.statusCode = 400;
+        throw err;
+    }
+    return rawList.map((item) => {
+        if (!item || typeof item !== "object") {
+            const err = new Error("Phần tử mentionUids không hợp lệ.");
+            err.statusCode = 400;
+            throw err;
+        }
+        const uid = String(item.uid || "").trim();
+        const displayName = String(item.displayName || uid).trim().slice(0, 80);
+        if (!/^\d{5,30}$/.test(uid)) {
+            const err = new Error(`UID thành viên không hợp lệ: ${uid}`);
+            err.statusCode = 400;
+            throw err;
+        }
+        return { uid, displayName };
+    });
+}
+
+function validateRulesPayload(body) {
+    assertAllowedKeys(body, [
+        "insideV5Enabled",
+        "subjectPatterns",
+        "socSrEnabled",
+        "socSrMinCount",
+        "assigneeKeywords",
+        "maxAgeMinutes",
+        "customRules",
+    ]);
+
+    const patch = {};
+
+    if (body.insideV5Enabled !== undefined) {
+        if (typeof body.insideV5Enabled !== "boolean") {
+            const err = new Error("insideV5Enabled phải là boolean.");
+            err.statusCode = 400;
+            throw err;
+        }
+        patch.insideV5Enabled = body.insideV5Enabled;
+    }
+
+    if (body.socSrEnabled !== undefined) {
+        if (typeof body.socSrEnabled !== "boolean") {
+            const err = new Error("socSrEnabled phải là boolean.");
+            err.statusCode = 400;
+            throw err;
+        }
+        patch.socSrEnabled = body.socSrEnabled;
+    }
+
+    if (body.maxAgeMinutes !== undefined) {
+        const n = Number(body.maxAgeMinutes);
+        if (!Number.isInteger(n) || n < 5 || n > 1440) {
+            const err = new Error("maxAgeMinutes phải là số nguyên từ 5 đến 1440 phút.");
+            err.statusCode = 400;
+            throw err;
+        }
+        patch.maxAgeMinutes = n;
+    }
+
+    if (body.socSrMinCount !== undefined) {
+        const n = Number(body.socSrMinCount);
+        if (!Number.isInteger(n) || n < 1 || n > 20) {
+            const err = new Error("socSrMinCount phải là số nguyên từ 1 đến 20.");
+            err.statusCode = 400;
+            throw err;
+        }
+        patch.socSrMinCount = n;
+    }
+
+    if (body.subjectPatterns !== undefined) {
+        if (!Array.isArray(body.subjectPatterns) || body.subjectPatterns.length === 0 || body.subjectPatterns.length > 20) {
+            const err = new Error("subjectPatterns phải có từ 1 đến 20 cụm tiêu đề.");
+            err.statusCode = 400;
+            throw err;
+        }
+        const cleaned = body.subjectPatterns.map((s) => String(s || "").trim()).filter(Boolean);
+        if (cleaned.length === 0 || cleaned.some((s) => s.length > 120)) {
+            const err = new Error("Mỗi cụm tiêu đề phải từ 1 đến 120 ký tự.");
+            err.statusCode = 400;
+            throw err;
+        }
+        patch.subjectPatterns = cleaned;
+    }
+
+    if (body.assigneeKeywords !== undefined) {
+        if (!Array.isArray(body.assigneeKeywords) || body.assigneeKeywords.length > 30) {
+            const err = new Error("assigneeKeywords tối đa 30 từ khóa.");
+            err.statusCode = 400;
+            throw err;
+        }
+        const cleaned = body.assigneeKeywords.map((s) => String(s || "").trim()).filter(Boolean);
+        if (cleaned.some((s) => s.length > 80)) {
+            const err = new Error("Mỗi từ khóa phụ trách tối đa 80 ký tự.");
+            err.statusCode = 400;
+            throw err;
+        }
+        patch.assigneeKeywords = cleaned;
+    }
+
+    if (body.customRules !== undefined) {
+        if (!Array.isArray(body.customRules) || body.customRules.length > 30) {
+            const err = new Error("Tối đa 30 luồng cảnh báo tùy chỉnh.");
+            err.statusCode = 400;
+            throw err;
+        }
+        patch.customRules = body.customRules.map((rule) => {
+            if (!rule || typeof rule !== "object" || Array.isArray(rule)) {
+                const err = new Error("Cấu trúc luồng tùy chỉnh không hợp lệ.");
+                err.statusCode = 400;
+                throw err;
+            }
+            assertAllowedKeys(rule, [
+                "id",
+                "name",
+                "enabled",
+                "subjectContains",
+                "bodyContains",
+                "groupId",
+                "groupName",
+                "mentionMode",
+                "mentionUids",
+                "urgency",
+                "template",
+            ]);
+            const id = String(rule.id || crypto.randomUUID()).trim().slice(0, 64);
+            const name = String(rule.name || "").trim();
+            const subjectContains = String(rule.subjectContains || "").trim();
+            const bodyContains = String(rule.bodyContains || "").trim();
+            const groupId = String(rule.groupId || "").trim();
+            const groupName = String(rule.groupName || "").trim();
+            const mentionMode = ["none", "all", "uids"].includes(rule.mentionMode) ? rule.mentionMode : "none";
+            const urgency = [0, 1, 2].includes(Number(rule.urgency)) ? Number(rule.urgency) : 0;
+            const template = String(rule.template || "").trim();
+
+            if (!name || name.length > 80) {
+                const err = new Error("Tên luồng phải từ 1 đến 80 ký tự.");
+                err.statusCode = 400;
+                throw err;
+            }
+            if (!subjectContains || subjectContains.length > 120) {
+                const err = new Error(`Luồng "${name}": điều kiện tiêu đề phải từ 1 đến 120 ký tự.`);
+                err.statusCode = 400;
+                throw err;
+            }
+            if (bodyContains.length > 120) {
+                const err = new Error(`Luồng "${name}": điều kiện nội dung tối đa 120 ký tự.`);
+                err.statusCode = 400;
+                throw err;
+            }
+            if (groupId && !/^\d{5,30}$/.test(groupId)) {
+                const err = new Error(`Luồng "${name}": groupId không hợp lệ.`);
+                err.statusCode = 400;
+                throw err;
+            }
+            if (groupName.length > 120) {
+                const err = new Error(`Luồng "${name}": groupName tối đa 120 ký tự.`);
+                err.statusCode = 400;
+                throw err;
+            }
+            if (!template || template.length > 1500) {
+                const err = new Error(`Luồng "${name}": mẫu tin nhắn phải từ 1 đến 1500 ký tự.`);
+                err.statusCode = 400;
+                throw err;
+            }
+
+            return {
+                id,
+                name,
+                enabled: rule.enabled !== false,
+                subjectContains,
+                bodyContains,
+                groupId,
+                groupName,
+                mentionMode,
+                mentionUids: mentionMode === "uids" ? validateMentionUids(rule.mentionUids) : [],
+                urgency,
+                template,
+            };
+        });
+    }
+
+    return patch;
+}
+
+function validateQuickSendPayload(body) {
+    assertAllowedKeys(body, ["title", "body", "groupId", "mentionMode", "mentionUids", "urgency"]);
+    const title = String(body.title || "").trim();
+    const textBody = String(body.body || "").trim();
+    const groupId = String(body.groupId || "").trim();
+    const mentionMode = ["none", "all", "uids"].includes(body.mentionMode) ? body.mentionMode : "none";
+    const urgency = [0, 1, 2].includes(Number(body.urgency)) ? Number(body.urgency) : 0;
+
+    if (title.length > 120) {
+        const err = new Error("Tiêu đề tối đa 120 ký tự.");
+        err.statusCode = 400;
+        throw err;
+    }
+    if (!textBody || textBody.length > 2000) {
+        const err = new Error("Nội dung tin nhắn phải từ 1 đến 2000 ký tự.");
+        err.statusCode = 400;
+        throw err;
+    }
+    if (groupId && !/^\d{5,30}$/.test(groupId)) {
+        const err = new Error("groupId không hợp lệ.");
+        err.statusCode = 400;
+        throw err;
+    }
+
+    return {
+        title,
+        body: textBody,
+        groupId,
+        mentionMode,
+        mentionUids: mentionMode === "uids" ? validateMentionUids(body.mentionUids) : [],
+        urgency,
+    };
+}
+
+function buildDemoSamples() {
+    const now = new Date();
+    const demoCtx = {
+        members: [
+            { id: "9000001", displayName: "Minh An", zaloName: "Minh An" },
+            { id: "9000002", displayName: "Hoàng Bình", zaloName: "Hoàng Bình" },
+        ],
+        manualMap: {},
+    };
+    const demoContracts = new Map([["SGH000123", "9000001"]]);
+
+    const insideMail = {
+        subject: "[Inside New V5] CẢNH BÁO CA VỤ TRỄ HẸN - Khu vực minh họa",
+        date: now,
+        html: "<html><body><p>Tổng cộng 2 ca vụ trễ hẹn cần xử lý ngay.</p><table><tr><th>SỐ HỢP ĐỒNG</th><th>KỸ THUẬT VIÊN</th></tr><tr><td colspan='2'>BẢO TRÌ · 2 hợp đồng</td></tr><tr><td>SGH000123</td><td>Minh An</td></tr><tr><td>SGH000456</td><td>Hoàng Bình</td></tr></table></body></html>",
+        text: "",
+    };
+    const socMail = {
+        subject: "[SOC - SR] SGH000123 Lần 3 - Hỗ trợ kỹ thuật",
+        date: now,
+        html: "",
+        text: "Đề nghị xử lý yêu cầu (2 giờ), trước 16:30 hôm nay.\nMã SR/Ticket: SR-DEMO-001\nThời gian tạo: 14:30 hôm nay\nNội dung YC: Kiểm tra tín hiệu đường truyền khách hàng (dữ liệu minh họa).",
+    };
+
+    const pInside = parseWarningEmail(insideMail);
+    const mInside = buildZaloAlertMessage(pInside, now, demoCtx, demoContracts);
+    const pSoc = parseWarningEmail(socMail);
+    const mSoc = buildZaloAlertMessage(pSoc, now, demoCtx, demoContracts);
+
+    const samples = [
+        {
+            id: "inside_v5",
+            label: "Mẫu [Inside New V5] (Trễ hẹn / Nguy cơ)",
+            mailType: "inside_v5",
+            date: now.toISOString(),
+            msg: mInside.msg,
+            styles: mInside.styles || [],
+            mentions: mInside.mentions || [],
+            urgency: mInside.urgency ?? 0,
+            hasAtAll: (mInside.mentions || []).some((m) => String(m.uid) === "-1"),
+            caseCount: 2,
+        },
+        {
+            id: "soc_sr",
+            label: "Mẫu [SOC - SR] (Từ Lần 2 trở lên)",
+            mailType: "soc_sr",
+            date: now.toISOString(),
+            msg: mSoc.msg,
+            styles: mSoc.styles || [],
+            mentions: mSoc.mentions || [],
+            urgency: mSoc.urgency ?? 0,
+            hasAtAll: (mSoc.mentions || []).some((m) => String(m.uid) === "-1"),
+            caseCount: 1,
+        },
+    ];
+
+    for (const rule of config.rules.customRules || []) {
+        const cm = buildCustomRuleMessage(rule, {
+            subject: `[Minh họa] ${rule.subjectContains}`,
+            date: now,
+            text: "Đây là trích đoạn nội dung email minh họa để xem trước cách tin nhắn hiển thị trên Zalo.",
+            html: "",
+        });
+        samples.push({
+            id: `custom:${rule.id}`,
+            label: `Luồng mới: ${rule.name}`,
+            mailType: "custom",
+            ruleName: rule.name,
+            date: now.toISOString(),
+            msg: cm.msg,
+            styles: cm.styles || [],
+            mentions: cm.mentions || [],
+            urgency: cm.urgency ?? 0,
+            hasAtAll: (cm.mentions || []).some((m) => String(m.uid) === "-1"),
+            caseCount: 1,
+        });
+    }
+
+    return samples;
+}
+
+function getRulesSnapshot() {
+    loadRuntimeOverrides();
+    return {
+        insideV5Enabled: config.rules.insideV5Enabled !== false,
+        subjectPrefix: config.subjectPrefix,
+        subjectPatterns: [...config.subjectPatterns],
+        socSrEnabled: config.rules.socSrEnabled !== false,
+        socSrPrefix: config.socSr.prefix,
+        socSrMinCount: config.socSr.minCount,
+        assigneeKeywords: [...config.socSr.assigneeKeywords],
+        maxAgeMinutes: config.rules.maxAgeMinutes ?? 60,
+        customRules: config.rules.customRules || [],
+    };
+}
+
 function validateKtvMapPayload(body) {
     assertAllowedKeys(body, ["manualMap"]);
     const manualMap = body.manualMap;
@@ -637,6 +960,11 @@ const server = http.createServer(async (req, res) => {
                     subjectPrefix: config.subjectPrefix,
                     subjectPatterns: config.subjectPatterns,
                     assigneeKeywordsCount: config.socSr.assigneeKeywords.length,
+                    insideV5Enabled: config.rules.insideV5Enabled !== false,
+                    socSrEnabled: config.rules.socSrEnabled !== false,
+                    maxAgeMinutes: config.rules.maxAgeMinutes ?? 60,
+                    customRulesCount: (config.rules.customRules || []).length,
+                    activeCustomRulesCount: (config.rules.customRules || []).filter((r) => r && r.enabled).length,
                 },
                 counts: {
                     members: ctx.members.length,
@@ -654,7 +982,7 @@ const server = http.createServer(async (req, res) => {
                 dryRun: true,
                 trigger: "manual",
                 ignoreSentCache: Boolean(body.ignoreSentCache),
-                maxAgeMinutes: typeof body.maxAgeMinutes === "number" ? body.maxAgeMinutes : 60,
+                maxAgeMinutes: typeof body.maxAgeMinutes === "number" ? body.maxAgeMinutes : (config.rules.maxAgeMinutes ?? 60),
             });
             sendJson(res, outcome.statusCode, outcome.ok ? { ok: true, ...outcome.result } : { ok: false, busy: Boolean(outcome.busy), error: outcome.error });
             return;
@@ -662,15 +990,83 @@ const server = http.createServer(async (req, res) => {
 
         if (method === "POST" && pathname === "/internal/scan/live") {
             const body = await readJsonBody(req);
-            // Ở chế độ gửi thật, luôn bỏ qua ignoreSentCache và giữ maxAgeMinutes=60
+            // Ở chế độ gửi thật, luôn bỏ qua ignoreSentCache và dùng cửa sổ quét cấu hình
             const outcome = await executeScan({
                 dryRun: false,
                 trigger: "manual",
                 ignoreSentCache: false,
-                maxAgeMinutes: 60,
+                maxAgeMinutes: config.rules.maxAgeMinutes ?? 60,
                 confirmSentIdsRecovery: Boolean(body.confirmSentIdsRecovery),
             });
             sendJson(res, outcome.statusCode, outcome.ok ? { ok: true, ...outcome.result } : { ok: false, busy: Boolean(outcome.busy), error: outcome.error });
+            return;
+        }
+
+        if (method === "GET" && pathname === "/internal/rules") {
+            sendJson(res, 200, { ok: true, rules: getRulesSnapshot() });
+            return;
+        }
+
+        if (method === "PUT" && pathname === "/internal/rules") {
+            const body = await readJsonBody(req);
+            const patch = validateRulesPayload(body);
+            saveRuntimeOverrides(patch);
+            sendJson(res, 200, { ok: true, rules: getRulesSnapshot() });
+            return;
+        }
+
+        if (method === "GET" && pathname === "/internal/samples") {
+            loadRuntimeOverrides();
+            sendJson(res, 200, { ok: true, samples: buildDemoSamples() });
+            return;
+        }
+
+        if (method === "POST" && pathname === "/internal/send-quick") {
+            if (!LIVE_SEND_ALLOWED) {
+                sendJson(res, 403, {
+                    ok: false,
+                    error: "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+                });
+                return;
+            }
+            const quota = getHourlyQuotaState();
+            if (quota.hourlyLimitReached) {
+                await appendMetadataLog({
+                    mode: "live",
+                    trigger: "quick_send",
+                    mailType: "quick_send",
+                    status: "hourly_limit",
+                    errorCode: "MAX_SEND_PER_HOUR_REACHED",
+                });
+                sendJson(res, 429, {
+                    ok: false,
+                    error: `Đã chạm trần gửi theo giờ (${quota.sentLastHour}/${quota.maxSendPerHour}).`,
+                });
+                return;
+            }
+            const body = await readJsonBody(req);
+            const payload = validateQuickSendPayload(body);
+            const targetGroupId = payload.groupId || config.zalo.groupId;
+            if (!targetGroupId) {
+                sendJson(res, 400, { ok: false, error: "Chưa chọn nhóm Zalo nhận tin." });
+                return;
+            }
+            const api = await ensureZaloApi();
+            const zaloMsg = buildFormattedZaloText(payload);
+            await sendAlertToGroup(api, targetGroupId, zaloMsg);
+            await recordHourlySends(1);
+            await appendMetadataLog({
+                mode: "live",
+                trigger: "quick_send",
+                mailType: "quick_send",
+                found: 1,
+                processed: 1,
+                sent: 1,
+                caseCount: 1,
+                hasAtAll: payload.mentionMode === "all",
+                status: "ok",
+            });
+            sendJson(res, 200, { ok: true, sent: 1, groupId: targetGroupId });
             return;
         }
 
