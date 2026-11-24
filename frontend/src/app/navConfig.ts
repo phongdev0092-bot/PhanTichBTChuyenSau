@@ -47,7 +47,6 @@ export const PLATFORM_NAV_ITEMS: PlatformNavItem[] = [
     path: '/mail',
     labelKey: 'platform.navMail',
     icon: Mail,
-    badge: 'soon',
   },
   {
     id: 'dashboard',

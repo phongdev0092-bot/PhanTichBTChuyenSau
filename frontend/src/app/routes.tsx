@@ -77,9 +77,13 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
           />
           <Route
             path="mail"
+            element={<Navigate to="/mail/zalo" replace />}
+          />
+          <Route
+            path="mail/:toolId"
             element={
               <Suspense fallback={<ModuleFallback />}>
-                <MailModule />
+                <MailModule appUser={appUser} />
               </Suspense>
             }
           />
