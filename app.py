@@ -52,10 +52,76 @@ else:
 
 app.secret_key = SECRET_KEY
 
-from modules.auth_app import auth_bp
+from modules.auth_app import (
+    _is_public_edition,
+    _verify_current_session,
+    apply_sliding_session_cookie,
+    auth_bp,
+)
+from modules.auth_state import AuthStateUnavailableError
+from modules.app_meta_api import app_meta_bp
 from modules.mobile_app_api import mobile_app_bp
 app.register_blueprint(auth_bp)
 app.register_blueprint(mobile_app_bp)
+app.register_blueprint(app_meta_bp)
+
+_PUBLIC_UNAUTH_API_PATHS = frozenset({
+    "/api/auth/check_email",
+    "/api/auth/request_otp",
+    "/api/auth/setup_password",
+    "/api/auth/login",
+    "/api/app/version",
+})
+
+_PUBLIC_EDITION_ALLOWED_DASHBOARD_GET = frozenset({
+    "/api/overview",
+    "/api/analytics",
+    "/api/analytics/employee_contracts",
+    "/api/branches",
+})
+
+
+@app.before_request
+def _enforce_api_auth_and_public_edition():
+    path = (request.path or "").rstrip("/") or "/"
+    if not path.startswith("/api/"):
+        return None
+    if request.method == "OPTIONS":
+        return None
+
+    # Chế độ PUBLIC_EDITION=1: chặn cứng toàn bộ route QA/QS (MYBAE) & quản trị cục bộ ở Backend
+    if _is_public_edition():
+        allowed_prefix = (
+            path.startswith("/api/auth/")
+            or path.startswith("/api/task/mobile-app/")
+            or path.startswith("/api/app/")
+        )
+        allowed_dashboard = (
+            request.method == "GET" and path in _PUBLIC_EDITION_ALLOWED_DASHBOARD_GET
+        )
+        if not (allowed_prefix or allowed_dashboard):
+            return jsonify({"success": False, "error": "Not found"}), 404
+
+    if path in _PUBLIC_UNAUTH_API_PATHS:
+        return None
+
+    # Các route dưới /api/auth/* và /api/task/mobile-app/* tự xử lý định dạng phản hồi 401 riêng
+    if path.startswith("/api/auth/") or path.startswith("/api/task/mobile-app/"):
+        return None
+
+    try:
+        user, _ = _verify_current_session()
+    except AuthStateUnavailableError:
+        return jsonify({"success": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
+
+    if not user:
+        return jsonify({"success": False, "error": "Chưa đăng nhập"}), 401
+    return None
+
+
+@app.after_request
+def _renew_cookie_for_app_routes(response):
+    return apply_sliding_session_cookie(response)
 
 # Global job state
 _job_lock   = threading.Lock()

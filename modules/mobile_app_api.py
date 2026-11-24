@@ -38,6 +38,7 @@ from modules.auth_app import (
     _check_origin_csrf,
     _verify_current_session,
 )
+from modules.auth_state import AuthStateUnavailableError
 
 log = logging.getLogger("mobile_app_api")
 
@@ -51,14 +52,18 @@ def _setup_mobile_audit_logger() -> logging.Logger:
         return logger
     logger.setLevel(logging.INFO)
     logger.propagate = False
-    log_dir = os.path.join(config.get_app_dir(), "logs")
-    os.makedirs(log_dir, exist_ok=True)
-    handler = RotatingFileHandler(
-        os.path.join(log_dir, "mobile_app_audit.log"),
-        maxBytes=2 * 1024 * 1024,
-        backupCount=5,
-        encoding="utf-8",
-    )
+    if os.getenv("VERCEL") == "1" or (os.getenv("PUBLIC_EDITION") or "").strip().lower() in ("1", "true", "yes"):
+        import sys
+        handler: logging.Handler = logging.StreamHandler(sys.stdout)
+    else:
+        log_dir = os.path.join(config.get_app_dir(), "logs")
+        os.makedirs(log_dir, exist_ok=True)
+        handler = RotatingFileHandler(
+            os.path.join(log_dir, "mobile_app_audit.log"),
+            maxBytes=2 * 1024 * 1024,
+            backupCount=5,
+            encoding="utf-8",
+        )
     handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)s | %(message)s"))
     logger.addHandler(handler)
     return logger
@@ -310,7 +315,13 @@ def _enforce_platform_auth():
         resp = make_response("", 204)
         return _apply_auth_cors(resp)
 
-    user, reason = _verify_current_session()
+    try:
+        user, reason = _verify_current_session()
+    except AuthStateUnavailableError:
+        return (
+            jsonify({"ok": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau."}),
+            503,
+        )
     if not user:
         return (
             jsonify(
