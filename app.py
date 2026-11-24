@@ -62,7 +62,7 @@ from modules.auth_app import (
 from modules.auth_state import AuthStateUnavailableError
 from modules.app_meta_api import app_meta_bp
 from modules.mobile_app_api import mobile_app_bp
-from modules.zalo_alert_api import zalo_alert_bp
+from modules.zalo_alert_api import maybe_autostart_sidecar, zalo_alert_bp
 app.register_blueprint(auth_bp)
 app.register_blueprint(mobile_app_bp)
 app.register_blueprint(app_meta_bp)
@@ -3620,6 +3620,7 @@ def api_overview():
 if __name__ == "__main__":
     config.validate_required_env()
     start_scheduler()
+    maybe_autostart_sidecar()
     display_host = "localhost" if APP_HOST in ("127.0.0.1", "0.0.0.0") else APP_HOST
     log.info(f"🚀 MYBAE AUTO Dashboard khởi động tại http://{display_host}:{FLASK_PORT} (bind {APP_HOST})")
     def open_browser():

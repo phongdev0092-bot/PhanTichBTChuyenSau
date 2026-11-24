@@ -88,17 +88,23 @@ export async function runScanAndNotify({
         const mailUsesAtAll = Array.isArray(zaloMsg.mentions) && zaloMsg.mentions.some((m) => String(m.uid) === "-1");
         if (mailUsesAtAll) hasAtAll = true;
 
+        const normalizedType = parsed.kind === "soc-sr" ? "soc_sr" : "inside_v5";
+        const caseCount = Array.isArray(parsed.groups)
+            ? parsed.groups.reduce(
+                  (acc, g) => acc + (Array.isArray(g.items) ? g.items.length : Array.isArray(g.rows) ? g.rows.length : 0),
+                  0
+              )
+            : 1;
+
         previews.push({
-            mailType: parsed.type || "inside_v5",
+            mailType: normalizedType,
             date: mail.date,
             msg: zaloMsg.msg,
             styles: zaloMsg.styles || [],
             mentions: zaloMsg.mentions || [],
             urgency: zaloMsg.urgency ?? 0,
             hasAtAll: mailUsesAtAll,
-            caseCount: Array.isArray(parsed.groups)
-                ? parsed.groups.reduce((acc, g) => acc + (Array.isArray(g.rows) ? g.rows.length : 0), 0)
-                : 1,
+            caseCount,
         });
 
         if (!dryRun) {

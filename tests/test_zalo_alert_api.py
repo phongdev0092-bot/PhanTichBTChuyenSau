@@ -60,6 +60,8 @@ class TestZaloAlertBackend(unittest.TestCase):
         os.environ["SMTP_PASS"] = "smtp_pw"
         os.environ.pop("ZALO_MAIL_USER", None)
         os.environ.pop("ZALO_MAIL_PASS", None)
+        os.environ.pop("ZALO_LIVE_SEND", None)
+        os.environ.pop("ZALO_AUTOSTART_SCHEDULE", None)
 
         with (
             patch.object(config, "EMAIL", "inherited@fpt.net", create=True),

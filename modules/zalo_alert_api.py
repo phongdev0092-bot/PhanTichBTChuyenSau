@@ -345,6 +345,23 @@ def stop_sidecar() -> None:
 atexit.register(stop_sidecar)
 
 
+def maybe_autostart_sidecar() -> None:
+    """Khởi động sidecar ngầm khi bật ZALO_AUTOSTART_SCHEDULE=true (mặc định tắt)."""
+    if _is_public_edition():
+        return
+    if (os.getenv("ZALO_AUTOSTART_SCHEDULE") or "false").strip().lower() not in ("1", "true", "yes"):
+        return
+
+    def _boot():
+        try:
+            _ensure_sidecar_running()
+            log.info("Đã tự khởi động sidecar Zalo Alert theo ZALO_AUTOSTART_SCHEDULE=true.")
+        except Exception as exc:
+            log.warning("Không thể tự khởi động sidecar Zalo Alert: %s", exc)
+
+    threading.Thread(target=_boot, daemon=True).start()
+
+
 def _mark_sidecar_dead_if_exited() -> bool:
     global _sidecar_proc, _sidecar_port
     with _sidecar_lock:
