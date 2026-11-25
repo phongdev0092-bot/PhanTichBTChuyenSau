@@ -50,7 +50,7 @@ function matchesSocSrAssignee(text = "", html = "") {
  * Mặc định quét các email trong 60 phút gần nhất (kể cả đã đọc trên Outlook)
  * và chống gửi trùng bằng Message-ID trong data/sent-ids.json.
  */
-export async function fetchPendingWarningEmails({ since = null, ignoreSentCache = false, maxAgeMinutes = 60 } = {}) {
+export async function fetchPendingWarningEmails({ since = null, ignoreSentCache = false, maxAgeMinutes = 15 } = {}) {
     const client = createImapClient();
     const sentIds = ignoreSentCache ? new Set() : new Set(await loadSentIds());
     const results = [];

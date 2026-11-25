@@ -479,7 +479,6 @@ def api_zalo_scan_live():
         {
             "confirmSentIdsRecovery": bool(body.get("confirm_sent_ids_recovery")),
             "ignoreSentCache": False,
-            "maxAgeMinutes": 60,
         },
         timeout=120.0,
     )

@@ -40,7 +40,7 @@ export async function runScanAndNotify({
     maxAgeMinutes = undefined,
 } = {}) {
     const effectiveMaxAge =
-        typeof maxAgeMinutes === "number" ? maxAgeMinutes : (config.rules?.maxAgeMinutes ?? 60);
+        typeof maxAgeMinutes === "number" ? maxAgeMinutes : (config.rules?.maxAgeMinutes ?? 15);
     const insideEnabled = config.rules?.insideV5Enabled !== false;
     const socSrEnabled = config.rules?.socSrEnabled !== false;
     const activeCustomRules = (config.rules?.customRules || []).filter((r) => r && r.enabled && r.subjectContains);

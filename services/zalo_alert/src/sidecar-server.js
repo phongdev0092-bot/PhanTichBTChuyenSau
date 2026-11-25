@@ -283,9 +283,12 @@ async function executeScan({
     dryRun = true,
     trigger = "manual",
     ignoreSentCache = false,
-    maxAgeMinutes = 60,
+    maxAgeMinutes = undefined,
     confirmSentIdsRecovery = false,
 } = {}) {
+    loadRuntimeOverrides();
+    const resolvedMaxAge =
+        typeof maxAgeMinutes === "number" ? maxAgeMinutes : (config.rules.maxAgeMinutes ?? 15);
     if (scanInProgress) {
         await appendMetadataLog({
             mode: dryRun ? "dry_run" : "live",
@@ -341,7 +344,7 @@ async function executeScan({
             maxSend: effectiveMaxSend,
             apiOverride: activeZaloApi,
             ignoreSentCache,
-            maxAgeMinutes,
+            maxAgeMinutes: resolvedMaxAge,
         });
         if (!effectiveDryRun && result.sent > 0) {
             await recordHourlySends(result.sent);
@@ -905,7 +908,7 @@ function getRulesSnapshot() {
         socSrPrefix: config.socSr.prefix,
         socSrMinCount: config.socSr.minCount,
         assigneeKeywords: [...config.socSr.assigneeKeywords],
-        maxAgeMinutes: config.rules.maxAgeMinutes ?? 60,
+        maxAgeMinutes: config.rules.maxAgeMinutes ?? 15,
         customRules: config.rules.customRules || [],
     };
 }
@@ -1174,7 +1177,7 @@ const server = http.createServer(async (req, res) => {
                     assigneeKeywordsCount: config.socSr.assigneeKeywords.length,
                     insideV5Enabled: config.rules.insideV5Enabled !== false,
                     socSrEnabled: config.rules.socSrEnabled !== false,
-                    maxAgeMinutes: config.rules.maxAgeMinutes ?? 60,
+                    maxAgeMinutes: config.rules.maxAgeMinutes ?? 15,
                     customRulesCount: (config.rules.customRules || []).length,
                     activeCustomRulesCount: (config.rules.customRules || []).filter((r) => r && r.enabled).length,
                 },
@@ -1194,7 +1197,7 @@ const server = http.createServer(async (req, res) => {
                 dryRun: true,
                 trigger: "manual",
                 ignoreSentCache: Boolean(body.ignoreSentCache),
-                maxAgeMinutes: typeof body.maxAgeMinutes === "number" ? body.maxAgeMinutes : (config.rules.maxAgeMinutes ?? 60),
+                maxAgeMinutes: typeof body.maxAgeMinutes === "number" ? body.maxAgeMinutes : (config.rules.maxAgeMinutes ?? 15),
             });
             sendJson(res, outcome.statusCode, outcome.ok ? { ok: true, ...outcome.result } : { ok: false, busy: Boolean(outcome.busy), error: outcome.error });
             return;
@@ -1207,7 +1210,7 @@ const server = http.createServer(async (req, res) => {
                 dryRun: false,
                 trigger: "manual",
                 ignoreSentCache: false,
-                maxAgeMinutes: config.rules.maxAgeMinutes ?? 60,
+                maxAgeMinutes: config.rules.maxAgeMinutes ?? 15,
                 confirmSentIdsRecovery: Boolean(body.confirmSentIdsRecovery),
             });
             sendJson(res, outcome.statusCode, outcome.ok ? { ok: true, ...outcome.result } : { ok: false, busy: Boolean(outcome.busy), error: outcome.error });

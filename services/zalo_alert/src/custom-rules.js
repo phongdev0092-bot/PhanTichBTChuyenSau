@@ -122,7 +122,7 @@ export async function runCustomRulesScan({
     api = null,
     defaultGroupId = "",
     ignoreSentCache = false,
-    maxAgeMinutes = 60,
+    maxAgeMinutes = 15,
 } = {}) {
     const activeRules = (rules || []).filter((r) => r && r.enabled && r.subjectContains);
     if (activeRules.length === 0) {

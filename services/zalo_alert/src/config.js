@@ -58,7 +58,7 @@ export const config = {
     rules: {
         insideV5Enabled: true,
         socSrEnabled: true,
-        maxAgeMinutes: 60,
+        maxAgeMinutes: 15,
         customRules: [],
     },
     socSr: {
