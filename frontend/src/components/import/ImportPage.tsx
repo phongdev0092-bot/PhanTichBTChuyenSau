@@ -18,12 +18,17 @@ import {
   ChevronLeft,
   ChevronRight,
   Search,
+  Rocket,
+  Play,
+  Square,
+  AlertTriangle,
+  CalendarClock,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { isSameBranch } from '@/contexts/BranchContext'
-import { isAllowedImportFile, useImportData } from '@/hooks/useImportData'
+import { isAllowedImportFile, useImportData, type ImportTableName } from '@/hooks/useImportData'
 import { StatusBadge } from '@/components/common/StatusBadge'
 import { DataTable } from '@/components/common/DataTable'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -167,10 +172,16 @@ export const ImportPage: React.FC = () => {
 
   // ConfirmDialogs
   const [confirmClearBeforeTarget, setConfirmClearBeforeTarget] = useState<
-    'ton_bao_tri' | 'bao_tri' | null
+    ImportTableName | null
   >(null)
   const [confirmClearBrowser, setConfirmClearBrowser] = useState(false)
   const [confirmDedup, setConfirmDedup] = useState(false)
+  const [tkSchedInterval, setTkSchedInterval] = useState<number>(30)
+  const [showManualTonTk, setShowManualTonTk] = useState(false)
+
+  React.useEffect(() => {
+    setTkSchedInterval(imp.tonTkSchedule.interval_minutes || 30)
+  }, [imp.tonTkSchedule.interval_minutes])
 
   const handlePickedFile = (
     file: File | undefined,
@@ -246,7 +257,7 @@ export const ImportPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {/* Data Sau Bảo Trì */}
           <div className="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50/80 dark:border-blue-800 dark:bg-blue-950/30 p-4">
             <div>
@@ -294,6 +305,37 @@ export const ImportPage: React.FC = () => {
             <Clock className="h-10 w-10 text-orange-500/80 shrink-0" />
           </div>
 
+          {/* DATA Trước Triển Khai (ton_tk) */}
+          <button
+            type="button"
+            onClick={() => imp.setBrowserTable('ton_tk')}
+            className="flex items-center justify-between rounded-xl border border-cyan-200 bg-cyan-50/80 dark:border-cyan-800 dark:bg-cyan-950/30 p-4 text-left hover:shadow-md transition-all"
+          >
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-cyan-800 dark:text-cyan-300">
+                <span>{t('importPage.kpiPreDeploy')}</span>
+                {imp.summary.ton_tk_missing && (
+                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                    Chưa tạo bảng
+                  </span>
+                )}
+              </div>
+              <div
+                id="summary-ton_tk"
+                className="mt-1 text-2xl font-extrabold text-cyan-950 dark:text-cyan-100 tabular-nums"
+              >
+                {imp.summary.ton_tk.toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN')}
+              </div>
+              <div
+                id="summary-ton_tk-branch"
+                className="mt-1 text-xs font-semibold text-cyan-700 dark:text-cyan-300"
+              >
+                {branchText} • Bảng: ton_tk
+              </div>
+            </div>
+            <Rocket className="h-10 w-10 text-cyan-500/80 shrink-0" />
+          </button>
+
           {/* MAP Đội trưởng */}
           <button
             type="button"
@@ -321,6 +363,17 @@ export const ImportPage: React.FC = () => {
             <Users className="h-10 w-10 text-violet-500/80 shrink-0" />
           </button>
         </div>
+
+        {imp.summary.ton_tk_missing && (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div>
+              <strong>Bảng <code>public.ton_tk</code> chưa tồn tại trên Supabase.</strong> Hãy mở{' '}
+              <strong>Supabase SQL Editor</strong> (cùng project với <code>ton_bao_tri</code>), chạy 1 lần file{' '}
+              <code>docs/supabase_ton_tk.sql</code> rồi bấm Làm mới để bắt đầu lưu DATA Trước Triển Khai.
+            </div>
+          </div>
+        )}
       </section>
 
       {/* CARD 2: IMPORT DỮ LIỆU THEO CHI NHÁNH */}
@@ -398,6 +451,211 @@ export const ImportPage: React.FC = () => {
           </div>
         </div>
 
+        {/* IMPORT TỰ ĐỘNG TỪ FPT INSIDE (TỒN BẢO TRÌ & DATA TRƯỚC TRIỂN KHAI) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+          {/* 1. Auto Import Tồn Bảo Trì (ton_bao_tri) */}
+          <div className="rounded-xl border border-orange-500/30 bg-orange-500/5 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-extrabold text-orange-900 dark:text-orange-200">
+                <Clock className="h-4 w-4 text-orange-600" />
+                <span>Import Tự Động — DATA Trước Bảo Trì (ton_bao_tri)</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {imp.autoImportState?.running ? (
+                  <button
+                    type="button"
+                    onClick={() => void imp.cancelAutoImport()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700"
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                    Dừng
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={imp.confirmBusy || Boolean(imp.autoImportTkState?.running)}
+                    onClick={() => void imp.startAutoImport()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Đổ Tồn Bảo Trì
+                  </button>
+                )}
+              </div>
+            </div>
+            <p className="text-[11.5px] text-muted-foreground">
+              Inside New V5 → Hỗ trợ kỹ thuật → Thông tin chung → <strong>BẢO TRÌ</strong> → TỒN POP → Xuất Excel → Xóa sạch data cũ chi nhánh <strong>{imp.currentSelectedBranch || 'SG01'}</strong> &amp; lưu mới lên <code>ton_bao_tri</code>.
+            </p>
+            {(imp.autoImportVisible || imp.autoImportState?.running) && imp.autoImportState && (
+              <div className="space-y-1.5 rounded-lg border border-border bg-background/80 p-2.5 text-xs">
+                <div className="flex items-center justify-between font-semibold">
+                  <span>Trạng thái: {imp.autoImportState.status}</span>
+                  <span className="tabular-nums">{imp.autoImportState.percent}%</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full bg-orange-500 transition-all"
+                    style={{ width: `${imp.autoImportState.percent}%` }}
+                  />
+                </div>
+                {imp.autoImportState.logs.length > 0 && (
+                  <div className="max-h-28 overflow-y-auto rounded bg-muted/40 p-2 font-mono text-[11px] space-y-0.5">
+                    {imp.autoImportState.logs.slice(-12).map((l, idx) => (
+                      <div key={idx}>
+                        <span className="text-muted-foreground">[{l.time}]</span> {l.msg}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Auto Import DATA Trước Triển Khai (ton_tk) */}
+          <div className="rounded-xl border border-cyan-500/35 bg-cyan-500/5 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-extrabold text-cyan-900 dark:text-cyan-200">
+                <Rocket className="h-4 w-4 text-cyan-600" />
+                <span>DATA Trước Triển Khai (ton_tk)</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowManualTonTk((v) => !v)}
+                  className="rounded-lg border border-cyan-500/40 bg-background px-2.5 py-1.5 text-[11px] font-bold text-cyan-800 dark:text-cyan-200 hover:bg-muted"
+                >
+                  {showManualTonTk ? 'Ẩn upload tay' : 'Upload tay'}
+                </button>
+                {imp.autoImportTkState?.running ? (
+                  <button
+                    type="button"
+                    onClick={() => void imp.cancelAutoImportTk()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700"
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                    Dừng
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={imp.confirmBusy || Boolean(imp.autoImportState?.running)}
+                    onClick={() => void imp.startAutoImportTk()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-cyan-700 disabled:opacity-50"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Đổ Trước Triển Khai
+                  </button>
+                )}
+              </div>
+            </div>
+            <p className="text-[11.5px] text-muted-foreground">
+              Inside New V5 → Hỗ trợ kỹ thuật → Thông tin chung → <strong>TRIỂN KHAI</strong> → <strong>Tình trạng PTC</strong> (chọn tất cả trừ <em>Hủy thi công</em>) → <strong>Từ ngày</strong> (1 tháng trước → cuối tháng này) → <strong>Xem danh sách</strong> → chờ 5s → <strong>Xuất Excel</strong> → OK → xóa sạch cũ &amp; lưu mới lên <code>ton_tk</code>.
+            </p>
+
+            {/* Lịch tự động định kỳ cho ton_tk */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-500/25 bg-background/80 px-2.5 py-2 text-xs">
+              <label className="flex cursor-pointer items-center gap-2 font-semibold text-foreground">
+                <input
+                  type="checkbox"
+                  checked={imp.tonTkSchedule.enabled}
+                  disabled={imp.savingTonTkSchedule}
+                  onChange={(e) =>
+                    void imp.saveTonTkSchedule({
+                      enabled: e.target.checked,
+                      interval_minutes: tkSchedInterval,
+                      chi_nhanh: imp.currentSelectedBranch || imp.tonTkSchedule.chi_nhanh || 'SG01',
+                    })
+                  }
+                  className="h-3.5 w-3.5 accent-cyan-600"
+                />
+                <CalendarClock className="h-3.5 w-3.5 text-cyan-600" />
+                <span>Tự động đổ định kỳ</span>
+              </label>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-muted-foreground">Mỗi</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={240}
+                  value={tkSchedInterval}
+                  onChange={(e) => setTkSchedInterval(Number(e.target.value) || 30)}
+                  className="h-7 w-14 rounded border border-border bg-background px-1.5 text-center text-xs font-bold"
+                />
+                <span className="text-[11px] text-muted-foreground">phút</span>
+                <button
+                  type="button"
+                  disabled={imp.savingTonTkSchedule}
+                  onClick={() =>
+                    void imp.saveTonTkSchedule({
+                      enabled: imp.tonTkSchedule.enabled,
+                      interval_minutes: tkSchedInterval,
+                      chi_nhanh: imp.currentSelectedBranch || imp.tonTkSchedule.chi_nhanh || 'SG01',
+                    })
+                  }
+                  className="rounded border border-cyan-500/40 bg-cyan-600/10 px-2 py-1 text-[11px] font-bold text-cyan-800 dark:text-cyan-200 hover:bg-cyan-600/20"
+                >
+                  Lưu lịch
+                </button>
+              </div>
+              {(imp.tonTkSchedule.last_run || imp.tonTkSchedule.next_run) && (
+                <div className="w-full text-[11px] text-muted-foreground">
+                  {imp.tonTkSchedule.last_run && (
+                    <span>
+                      Gần nhất: <strong>{imp.tonTkSchedule.last_run}</strong> ({imp.tonTkSchedule.last_status})
+                    </span>
+                  )}
+                  {imp.tonTkSchedule.next_run && (
+                    <span>
+                      {imp.tonTkSchedule.last_run ? ' · ' : ''}Kế tiếp: <strong>{imp.tonTkSchedule.next_run}</strong>
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {(imp.autoImportTkVisible || imp.autoImportTkState?.running) && imp.autoImportTkState && (
+              <div className="space-y-1.5 rounded-lg border border-border bg-background/80 p-2.5 text-xs">
+                <div className="flex items-center justify-between font-semibold">
+                  <span>Trạng thái: {imp.autoImportTkState.status}</span>
+                  <span className="tabular-nums">{imp.autoImportTkState.percent}%</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full bg-cyan-500 transition-all"
+                    style={{ width: `${imp.autoImportTkState.percent}%` }}
+                  />
+                </div>
+                {imp.autoImportTkState.logs.length > 0 && (
+                  <div className="max-h-32 overflow-y-auto rounded bg-muted/40 p-2 font-mono text-[11px] space-y-0.5">
+                    {imp.autoImportTkState.logs.slice(-15).map((l, idx) => (
+                      <div key={idx}>
+                        <span className="text-muted-foreground">[{l.time}]</span> {l.msg}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Upload thủ công DATA Trước Triển Khai (ton_tk) */}
+        {showManualTonTk && (
+          <UploadDropzoneStep
+            stepNumber={2}
+            title={t('importPage.stepTonTkTitle')}
+            inputId="importTonTkFileInput"
+            dropzoneId="dropzoneTonTkArea"
+            file={imp.selectedTonTkFile}
+            branch={imp.currentSelectedBranch}
+            uploading={imp.uploadingTonTk}
+            clearButtonLabel={t('importPage.clearPreDeployBtn')}
+            onPickFile={(f) => handlePickedFile(f, imp.setSelectedTonTkFile)}
+            onRequestClear={() => setConfirmClearBeforeTarget('ton_tk')}
+            onSubmit={() => void imp.submitImportTonTkData()}
+          />
+        )}
+
         {!isDefaultSG01 && (
           <>
             {/* BƯỚC 2: DATA TRƯỚC BẢO TRÌ (ton_bao_tri) */}
@@ -463,11 +721,12 @@ export const ImportPage: React.FC = () => {
             <select
               id="browserTableSelect"
               value={imp.browserTable}
-              onChange={(e) => imp.setBrowserTable(e.target.value as 'bao_tri' | 'ton_bao_tri')}
+              onChange={(e) => imp.setBrowserTable(e.target.value as ImportTableName)}
               className="h-8 rounded-lg border border-border bg-background px-2 text-xs font-bold text-foreground"
             >
               <option value="bao_tri">{t('importPage.optBaoTri')}</option>
               <option value="ton_bao_tri">{t('importPage.optTonBaoTri')}</option>
+              <option value="ton_tk">{t('importPage.optTonTk')}</option>
             </select>
 
             <div className="relative">
@@ -626,13 +885,17 @@ export const ImportPage: React.FC = () => {
         title={
           confirmClearBeforeTarget === 'bao_tri'
             ? t('importPage.confirmClearPostTitle')
-            : t('importPage.confirmClearPreTitle')
+            : confirmClearBeforeTarget === 'ton_tk'
+              ? t('importPage.confirmClearPreDeployTitle')
+              : t('importPage.confirmClearPreTitle')
         }
         description={t('importPage.confirmClearBeforeDesc', {
           target:
             confirmClearBeforeTarget === 'bao_tri'
               ? t('importPage.targetPostLabel')
-              : t('importPage.targetPreLabel'),
+              : confirmClearBeforeTarget === 'ton_tk'
+                ? t('importPage.targetPreDeployLabel')
+                : t('importPage.targetPreLabel'),
           branch: imp.currentSelectedBranch,
         })}
         confirmLabel={t('importPage.confirmClearBtn')}

@@ -596,6 +596,55 @@ def _switch_to_maintenance_frame(d, timeout: float = 15.0) -> bool:
 # ─────────────────────────────────────────────────────────────────────────────
 #  ĐIỀU HƯỚNG ĐẾN TRANG BẢO TRÌ
 # ─────────────────────────────────────────────────────────────────────────────
+def _navigate_to_thong_tin_chung(d) -> None:
+    """Mở menu bên trái: Inside New V5 → Hỗ trợ kỹ thuật → Thông tin chung."""
+    try:
+        cur_url = (d.current_url or "").lower()
+        if "default.asp" not in cur_url:
+            inside_url = getattr(config, "INSIDE_FPT_URL", "http://inside.fpt.net")
+            d.get(inside_url)
+            time.sleep(2)
+    except Exception:
+        pass
+
+    # Bước 1: Chuyển sang Frame 0 (Left.Asp) với cơ chế chờ
+    if not _switch_to_menu_frame(d, timeout=20):
+        _log("⚠️ Không tìm thấy Frame Menu (Left.Asp), thử tiếp tục...", "warning")
+
+    # Bước 2: Bấm menu 'Inside New V5'
+    _log("Mở menu 'Inside New V5'...")
+    try:
+        for a in d.find_elements(By.TAG_NAME, "a"):
+            if "Inside New V5" in a.text:
+                d.execute_script("arguments[0].click();", a)
+                break
+    except Exception as e:
+        _log(f"Lỗi bấm menu 'Inside New V5': {e}", "warning")
+    time.sleep(1)
+
+    # Bước 3: Bấm menu con 'Hỗ trợ kỹ thuật'
+    _log("Mở menu 'Hỗ trợ kỹ thuật'...")
+    try:
+        for a in d.find_elements(By.TAG_NAME, "a"):
+            if a.is_displayed() and "Hỗ trợ kỹ thuật" in a.text:
+                d.execute_script("arguments[0].click();", a)
+                break
+    except Exception as e:
+        _log(f"Lỗi bấm menu 'Hỗ trợ kỹ thuật': {e}", "warning")
+    time.sleep(1)
+
+    # Bước 4: Bấm 'Thông tin chung'
+    _log("Bấm menu 'Thông tin chung'...")
+    try:
+        for a in d.find_elements(By.TAG_NAME, "a"):
+            if a.is_displayed() and "Thông tin chung" in a.text:
+                d.execute_script("arguments[0].click();", a)
+                break
+    except Exception as e:
+        _log(f"Lỗi bấm menu 'Thông tin chung': {e}", "warning")
+    time.sleep(3.5)
+
+
 def navigate_to_bao_tri() -> tuple[bool, str]:
     """
     Điều hướng đến: Inside New V5 → Hỗ trợ kỹ thuật → Thông tin chung → tab Bảo Trì
@@ -609,53 +658,7 @@ def navigate_to_bao_tri() -> tuple[bool, str]:
         return False, "❌ Driver chưa được khởi động"
 
     _log("Điều hướng đến trang Bảo Trì Inside...")
-
-    # Đảm bảo đang ở trang chính default.asp (không bị kẹt ở functions/Login.asp)
-    try:
-        cur_url = (d.current_url or "").lower()
-        if "default.asp" not in cur_url:
-            inside_url = getattr(config, "INSIDE_FPT_URL", "http://inside.fpt.net")
-            d.get(inside_url)
-            time.sleep(2)
-    except Exception:
-        pass
-
-    # ── Bước 1: Chuyển sang Frame 0 (Left.Asp) với cơ chế chờ ─────────────────
-    if not _switch_to_menu_frame(d, timeout=20):
-        _log("⚠️ Không tìm thấy Frame Menu (Left.Asp), thử tiếp tục...", "warning")
-
-    # ── Bước 2: Bấm menu 'Inside New V5' ──────────────────────────────────
-    _log("Mở menu 'Inside New V5'...")
-    try:
-        for a in d.find_elements(By.TAG_NAME, "a"):
-            if "Inside New V5" in a.text:
-                d.execute_script("arguments[0].click();", a)
-                break
-    except Exception as e:
-        _log(f"Lỗi bấm menu 'Inside New V5': {e}", "warning")
-    time.sleep(1)
-
-    # ── Bước 3: Bấm menu con 'Hỗ trợ kỹ thuật' ──────────────────────────
-    _log("Mở menu 'Hỗ trợ kỹ thuật'...")
-    try:
-        for a in d.find_elements(By.TAG_NAME, "a"):
-            if a.is_displayed() and "Hỗ trợ kỹ thuật" in a.text:
-                d.execute_script("arguments[0].click();", a)
-                break
-    except Exception as e:
-        _log(f"Lỗi bấm menu 'Hỗ trợ kỹ thuật': {e}", "warning")
-    time.sleep(1)
-
-    # ── Bước 4: Bấm 'Thông tin chung' ────────────────────────────────────
-    _log("Bấm menu 'Thông tin chung'...")
-    try:
-        for a in d.find_elements(By.TAG_NAME, "a"):
-            if a.is_displayed() and "Thông tin chung" in a.text:
-                d.execute_script("arguments[0].click();", a)
-                break
-    except Exception as e:
-        _log(f"Lỗi bấm menu 'Thông tin chung': {e}", "warning")
-    time.sleep(3.5)
+    _navigate_to_thong_tin_chung(d)
 
     # ── Bước 5 & 6: Chuyển sang Frame 1 (Content.asp) và chờ bấm tab 'BẢO TRÌ' ─
     _log("Chuyển sang frame nội dung chính (Content.asp) và bấm tab 'BẢO TRÌ'...")
@@ -692,6 +695,49 @@ def navigate_to_bao_tri() -> tuple[bool, str]:
     else:
         _log("⚠️ Chưa switch được vào frameMaintenance", "warning")
         return False, "❌ Không vào được khung Bảo Trì (frameMaintenance)"
+
+
+def navigate_to_trien_khai() -> tuple[bool, str]:
+    """
+    Điều hướng đến: Inside New V5 → Hỗ trợ kỹ thuật → Thông tin chung → tab TRIỂN KHAI.
+    """
+    d = _inside_driver
+    if not d:
+        return False, "❌ Driver chưa được khởi động"
+
+    _log("Điều hướng đến trang Triển Khai Inside...")
+    _navigate_to_thong_tin_chung(d)
+
+    _log("Chuyển sang frame nội dung chính (Content.asp) và chọn tab 'TRIỂN KHAI'...")
+    tab_clicked = False
+    end_tab = time.time() + 25
+    while time.time() < end_tab and not tab_clicked:
+        if not _switch_to_content_frame(d, timeout=5):
+            time.sleep(1)
+            continue
+        try:
+            tabs = d.find_elements(By.XPATH, '//*[@class and contains(@class,"mud-tab") and not(contains(@class,"mud-tabs"))]')
+            for t in tabs:
+                if "triển khai" in (t.text or "").lower():
+                    _safe_click(d, t)
+                    tab_clicked = True
+                    break
+            if not tab_clicked:
+                for el in d.find_elements(By.XPATH, '//*[text()="TRIỂN KHAI" or text()="Triển Khai"]'):
+                    if el.is_displayed():
+                        _safe_click(d, el)
+                        tab_clicked = True
+                        break
+        except Exception as e:
+            _log(f"Lỗi bấm tab Triển Khai: {e}", "warning")
+        if not tab_clicked:
+            time.sleep(1.0)
+
+    time.sleep(2.5)
+    if tab_clicked:
+        _log("✅ Đã vào tab TRIỂN KHAI!")
+        return True, "✅ Đã điều hướng đến trang Triển Khai"
+    return False, "❌ Không tìm thấy tab TRIỂN KHAI trong Thông tin chung"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

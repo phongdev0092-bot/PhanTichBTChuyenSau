@@ -23,15 +23,22 @@ log = logging.getLogger("inside_import")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOWNLOAD_DIR = os.path.join(BASE_DIR, "downloads", "inside_import")
+DOWNLOAD_DIR_TK = os.path.join(BASE_DIR, "downloads", "inside_import_tk")
 DEBUG_DIR = os.path.join(BASE_DIR, "debug_shots")
 
-# ── Trạng thái job ───────────────────────────────────────────────────────────
+# ── Trạng thái job (dùng chung khóa _running để không xung đột Chrome Inside) ──
 _running = False
+_active_target = ""   # "" | "ton_bao_tri" | "ton_tk"
 _status = "idle"      # idle | logging_in | navigating | filtering | exporting | importing | done | error | cancelled
 _cancel = False
 _percent = 0
 _logs = []
 _result = {}
+
+_tk_status = "idle"
+_tk_percent = 0
+_tk_logs = []
+_tk_result = {}
 
 
 class _Cancelled(Exception):
@@ -39,7 +46,11 @@ class _Cancelled(Exception):
 
 
 def _log(msg: str, level: str = "info"):
-    _logs.append({"time": time.strftime("%H:%M:%S"), "level": level, "msg": msg})
+    entry = {"time": time.strftime("%H:%M:%S"), "level": level, "msg": msg}
+    if _active_target == "ton_tk":
+        _tk_logs.append(entry)
+    else:
+        _logs.append(entry)
     getattr(log, "error" if level == "error" else "warning" if level == "warning" else "info")(msg)
 
 
@@ -49,20 +60,40 @@ def _check_cancel():
 
 
 def _set(status: str = None, percent: int = None):
-    global _status, _percent
-    if status is not None:
-        _status = status
-    if percent is not None:
-        _percent = percent
+    global _status, _percent, _tk_status, _tk_percent
+    if _active_target == "ton_tk":
+        if status is not None:
+            _tk_status = status
+        if percent is not None:
+            _tk_percent = percent
+    else:
+        if status is not None:
+            _status = status
+        if percent is not None:
+            _percent = percent
 
 
 def get_state() -> dict:
     return {
-        "running": _running,
+        "running": _running and _active_target == "ton_bao_tri",
+        "any_running": _running,
+        "active_target": _active_target,
         "status": _status,
         "percent": _percent,
         "logs": list(_logs),
         "result": dict(_result),
+    }
+
+
+def get_tk_state() -> dict:
+    return {
+        "running": _running and _active_target == "ton_tk",
+        "any_running": _running,
+        "active_target": _active_target,
+        "status": _tk_status,
+        "percent": _tk_percent,
+        "logs": list(_tk_logs),
+        "result": dict(_tk_result),
     }
 
 
@@ -346,7 +377,7 @@ def _walk_frames(d, fn, depth=0, max_depth=3):
     return None
 
 
-def _set_date_range(d, d_from: date, d_to: date) -> bool:
+def _set_date_range(d, d_from: date, d_to: date, prefer_maintenance_frame: bool = True) -> bool:
     def finder(drv):
         els = drv.execute_script(_FIND_DATE_JS)
         return els if els and len(els) >= 2 else None
@@ -355,8 +386,7 @@ def _set_date_range(d, d_from: date, d_to: date) -> bool:
     end = time.time() + 25
     while time.time() < end and not inputs:
         _check_cancel()
-        # Ưu tiên tìm trong frameMaintenance của tab Bảo Trì trước
-        if inside_fpt._switch_to_maintenance_frame(d, timeout=4):
+        if prefer_maintenance_frame and inside_fpt._switch_to_maintenance_frame(d, timeout=4):
             inputs = finder(d)
         if not inputs:
             d.switch_to.default_content()
@@ -585,17 +615,18 @@ def _pick_date(d, inp, target: date) -> bool:
     return val in (target.strftime("%d/%m/%Y"), target.isoformat())
 
 
-def _wait_download(before: set, timeout=300) -> str | None:
+def _wait_download(before: set, timeout=300, download_dir: str = None) -> str | None:
     """Chờ file Excel mới xuất hiện trong thư mục tải xuống và tải xong."""
+    target_dir = download_dir or DOWNLOAD_DIR
     end = time.time() + timeout
     last_size, stable = {}, 0
     while time.time() < end:
         _check_cancel()
-        files = set(os.listdir(DOWNLOAD_DIR)) - before
+        files = set(os.listdir(target_dir)) - before
         done = [f for f in files if not f.lower().endswith((".crdownload", ".tmp"))]
         partial = [f for f in files if f.lower().endswith((".crdownload", ".tmp"))]
         if done and not partial:
-            path = os.path.join(DOWNLOAD_DIR, sorted(done)[0])
+            path = os.path.join(target_dir, sorted(done)[0])
             size = os.path.getsize(path)
             if size > 0 and last_size.get(path) == size:
                 stable += 1
@@ -608,13 +639,263 @@ def _wait_download(before: set, timeout=300) -> str | None:
     return None
 
 
+# ── Helpers riêng cho tab TRIỂN KHAI (ton_tk) ────────────────────────────────
+_FIND_PTC_TRIGGER_JS = """
+function norm(s) {
+  return (s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/\\s+/g, ' ').trim().toLowerCase();
+}
+var labelEl = null, bestLen = 1e9;
+document.querySelectorAll('body *').forEach(function(el) {
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
+  if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return;
+  var t = norm(el.textContent);
+  if (t.indexOf('tinh trang ptc') >= 0 && t.length <= 35 && t.length < bestLen) {
+    labelEl = el;
+    bestLen = t.length;
+  }
+});
+if (!labelEl) return null;
+var lr = labelEl.getBoundingClientRect();
+var lcy = lr.top + lr.height / 2;
+
+// 1. Tìm ô select nằm cùng hàng ngay bên phải nhãn "Tình trạng PTC"
+var cands = [];
+document.querySelectorAll('.mud-select, .mud-input-control, .mud-select-input, [role="button"], select, input').forEach(function(el) {
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
+  if (el.contains(labelEl) || labelEl.contains(el)) return;
+  var r = el.getBoundingClientRect();
+  if (r.width < 60 || r.height < 18 || r.height > 80) return;
+  var cy = r.top + r.height / 2;
+  if (Math.abs(cy - lcy) <= 28 && r.left >= lr.right - 20) {
+    cands.push({ el: el, dist: Math.abs(r.left - lr.right) + Math.abs(cy - lcy) * 2 });
+  }
+});
+if (cands.length > 0) {
+  cands.sort(function(a, b) { return a.dist - b.dist; });
+  var box = cands[0].el;
+  return box.querySelector('.mud-select-input, input, .mud-input-slot') || box;
+}
+return null;
+"""
+
+_GET_OPEN_PTC_OPTIONS_JS = """
+function norm(s) {
+  return (s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/\\s+/g, ' ').trim().toLowerCase();
+}
+var selectors = [
+  '.mud-popover-open .mud-list-item',
+  '.mud-popover-open [role="option"]',
+  '[role="listbox"] [role="option"]',
+  '.mud-list .mud-list-item'
+];
+var items = [];
+for (var s = 0; s < selectors.length; s++) {
+  var found = Array.prototype.filter.call(document.querySelectorAll(selectors[s]), function(el) {
+    return el.offsetWidth > 0 && el.offsetHeight > 0;
+  });
+  if (found.length >= 2) {
+    items = found;
+    break;
+  }
+}
+if (!items.length) return [];
+return items.map(function(el) {
+  var txt = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+  var n = norm(txt);
+  var cb = el.querySelector('input[type="checkbox"]');
+  var svgPath = el.querySelector('svg path');
+  var pathD = svgPath ? (svgPath.getAttribute('d') || '') : '';
+  var cls = (el.className && el.className.toString ? el.className.toString() : '');
+  var checked = false;
+  if (cb && cb.checked) checked = true;
+  else if (el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true') checked = true;
+  else if (/mud-selected-item|mud-checkbox-checked|active/i.test(cls)) checked = true;
+  else if (pathD && pathD.indexOf('M19 3H5') >= 0 && pathD.indexOf('M19 5v14') < 0) checked = true;
+  return {
+    el: el,
+    text: txt,
+    norm: n,
+    isHuy: n.indexOf('huy thi cong') >= 0,
+    isPlaceholder: (n === '' || n === 'khong chon' || n === 'tat ca' || n === 'chon tat ca' || n === 'select all'),
+    isChecked: checked
+  };
+});
+"""
+
+_CLICK_HTML_EXPORT_OK_JS = """
+function norm(s) {
+  return (s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/\\s+/g, ' ').trim().toLowerCase();
+}
+var dialogs = document.querySelectorAll('.mud-dialog, .mud-dialog-container, [role="dialog"], .modal.show, .swal2-popup');
+for (var i = 0; i < dialogs.length; i++) {
+  var dlg = dialogs[i];
+  if (dlg.offsetWidth === 0 || dlg.offsetHeight === 0) continue;
+  var txt = norm(dlg.textContent);
+  if (txt.indexOf('xuat excel') >= 0 || txt.indexOf('ban co muon') >= 0 || txt.indexOf('xac nhan') >= 0) {
+    var btns = dlg.querySelectorAll('button, a.btn, input[type="button"], input[type="submit"]');
+    for (var j = 0; j < btns.length; j++) {
+      var bt = norm(btns[j].textContent || btns[j].value);
+      if (bt === 'ok' || bt === 'dong y' || bt === 'xac nhan' || bt === 'co' || bt === 'yes') {
+        btns[j].click();
+        return bt;
+      }
+    }
+  }
+}
+return null;
+"""
+
+_IS_LOADING_JS = """
+var spinners = document.querySelectorAll('.mud-progress-circular, .mud-progress-linear, .mud-overlay-scrim, .loading-overlay');
+for (var i = 0; i < spinners.length; i++) {
+  var el = spinners[i];
+  if (el.offsetWidth > 0 && el.offsetHeight > 0) {
+    var st = window.getComputedStyle(el);
+    if (st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.05) {
+      return true;
+    }
+  }
+}
+return false;
+"""
+
+
+def _is_huy_thi_cong_label(text: str) -> bool:
+    """Kiểm tra nhãn mục Tình trạng PTC có phải 'Hủy thi công' không (không phân biệt hoa thường/dấu)."""
+    import unicodedata
+    s = unicodedata.normalize("NFC", str(text or "").strip()).replace("đ", "d").replace("Đ", "D")
+    s = "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn")
+    s = " ".join(s.lower().split())
+    return "huy thi cong" in s
+
+
+def _select_tinh_trang_ptc_all_except_huy(d) -> tuple[bool, list[str], list[str]]:
+    """
+    Mở dropdown 'Tình trạng PTC' trên tab TRIỂN KHAI, chọn tất cả mục TRỪ 'Hủy thi công'.
+    Trả về (ok, selected_labels, excluded_labels).
+    """
+    trigger = None
+    end = time.time() + 25
+    while time.time() < end and trigger is None:
+        _check_cancel()
+        d.switch_to.default_content()
+        trigger = _walk_frames(d, lambda drv: drv.execute_script(_FIND_PTC_TRIGGER_JS))
+        if trigger is None:
+            time.sleep(1)
+    if trigger is None:
+        return False, [], []
+
+    _click(d, trigger)
+    time.sleep(1.0)
+
+    options = []
+    end_opt = time.time() + 10
+    while time.time() < end_opt:
+        _check_cancel()
+        options = d.execute_script(_GET_OPEN_PTC_OPTIONS_JS) or []
+        if options:
+            break
+        # Thử click lại vào icon mũi tên nếu popover chưa mở
+        _click(d, trigger)
+        time.sleep(0.8)
+
+    if not options:
+        return False, [], []
+
+    selected_labels: list[str] = []
+    excluded_labels: list[str] = []
+
+    for opt in options:
+        _check_cancel()
+        if opt.get("isPlaceholder"):
+            continue
+        label = str(opt.get("text") or "").strip()
+        is_huy = bool(opt.get("isHuy")) or _is_huy_thi_cong_label(label)
+        is_checked = bool(opt.get("isChecked"))
+        el = opt.get("el")
+
+        if is_huy:
+            excluded_labels.append(label)
+            if is_checked and el is not None:
+                _click(d, el)
+                time.sleep(0.2)
+            continue
+
+        selected_labels.append(label)
+        if not is_checked and el is not None:
+            _click(d, el)
+            time.sleep(0.2)
+
+    # Đóng popover Tình trạng PTC để không che ô Từ ngày / nút Xem danh sách
+    try:
+        _close_calendar(d)
+        time.sleep(0.3)
+        d.execute_script("""
+            var h = Array.prototype.find.call(document.querySelectorAll('*'), function(e) {
+                return e.children.length === 0 && (e.textContent || '').trim() === 'Thông tin thi công';
+            });
+            if (h) h.click();
+        """)
+        time.sleep(0.4)
+    except Exception:
+        pass
+
+    return len(selected_labels) > 0, selected_labels, excluded_labels
+
+
+def _accept_export_confirm_popup(d, timeout=15) -> bool:
+    """Bấm OK cho cả popup JS native (alert/confirm) lẫn dialog HTML/MudBlazor ('Bạn có muốn xuất Excel')."""
+    end = time.time() + timeout
+    while time.time() < end:
+        _check_cancel()
+        # 1. Kiểm tra native browser alert/confirm
+        try:
+            alert = d.switch_to.alert
+            _log(f"Popup xác nhận: {alert.text}")
+            alert.accept()
+            time.sleep(0.8)
+            return True
+        except Exception:
+            pass
+        # 2. Kiểm tra dialog HTML/MudBlazor xuyên các frame
+        try:
+            d.switch_to.default_content()
+            clicked = _walk_frames(d, lambda drv: drv.execute_script(_CLICK_HTML_EXPORT_OK_JS))
+            if clicked:
+                _log(f"Đã bấm nút '{clicked.upper()}' ở hộp thoại xác nhận Xuất Excel")
+                time.sleep(0.8)
+                return True
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def _wait_data_load(d, min_seconds: float = 5.0, max_seconds: float = 25.0) -> None:
+    """Chờ tối thiểu min_seconds (mặc định 5s) và đợi spinner loading kết thúc."""
+    start = time.time()
+    while time.time() - start < min_seconds:
+        _check_cancel()
+        time.sleep(0.5)
+    while time.time() - start < max_seconds:
+        _check_cancel()
+        try:
+            d.switch_to.default_content()
+            loading = _walk_frames(d, lambda drv: drv.execute_script(_IS_LOADING_JS))
+            if not loading:
+                return
+        except Exception:
+            return
+        time.sleep(0.7)
+
+
 # ── Job chính ────────────────────────────────────────────────────────────────
 def run_auto_import(on_file, account=None, password=None, use_otp=True, totp_secret=None):
     """
     on_file(path) -> (ok: bool, message: str, count: int): import file lên Supabase.
     """
-    global _running, _status, _cancel, _percent, _logs, _result
-    _running, _status, _cancel, _percent, _logs, _result = True, "logging_in", False, 0, [], {}
+    global _running, _active_target, _status, _cancel, _percent, _logs, _result
+    _running, _active_target, _status, _cancel, _percent, _logs, _result = True, "ton_bao_tri", "logging_in", False, 0, [], {}
 
     try:
         d_from, d_to = get_date_range()
@@ -762,6 +1043,152 @@ def run_auto_import(on_file, account=None, password=None, use_otp=True, totp_sec
         _result.update(success=False, error=str(e))
     finally:
         _running = False
+        _active_target = ""
+        try:
+            inside_fpt.close_inside_driver()
+        except Exception:
+            pass
+
+
+def run_auto_import_tk(on_file, account=None, password=None, use_otp=True, totp_secret=None):
+    """
+    Import tự động DATA Trước Triển Khai (bảng `ton_tk`) từ FPT Inside:
+      1. Đăng nhập inside.fpt.net
+      2. Inside New V5 → Hỗ trợ kỹ thuật → Thông tin chung → tab TRIỂN KHAI
+      3. Tình trạng PTC: chọn tất cả trừ 'Hủy thi công'
+      4. Từ ngày: ngày 1 tháng trước → ngày cuối tháng hiện tại
+      5. Bấm 'Xem danh sách' → chờ >= 5s để đổ dữ liệu
+      6. Bấm 'Xuất Excel' → Popup 'Bạn có muốn xuất Excel' → bấm OK → chờ tải file
+      7. Gọi callback on_file(path) xóa dữ liệu cũ của chi nhánh & lưu mới lên Supabase `ton_tk`
+    """
+    global _running, _active_target, _cancel, _tk_status, _tk_percent, _tk_logs, _tk_result
+    _running, _active_target, _cancel = True, "ton_tk", False
+    _tk_status, _tk_percent, _tk_logs, _tk_result = "logging_in", 0, [], {}
+
+    try:
+        d_from, d_to = get_date_range()
+        _log("═══════════════════════════════════════")
+        _log(f"🚀 Import tự động DATA Trước Triển Khai - ton_tk ({d_from:%d/%m/%Y} → {d_to:%d/%m/%Y})")
+        _log("═══════════════════════════════════════")
+
+        # ── Bước 1: Đăng nhập ───────────────────────────────────────────
+        ok, msg = inside_fpt.login_inside_fpt(
+            account=account, password=password, use_otp=use_otp, totp_secret=totp_secret
+        )
+        _log(msg, "info" if ok else "error")
+        if not ok:
+            _set("error")
+            _tk_result.update(success=False, error=msg)
+            return
+        _set("navigating", 15)
+        _check_cancel()
+
+        d = inside_fpt._inside_driver
+        os.makedirs(DOWNLOAD_DIR_TK, exist_ok=True)
+        for cmd, args in (
+            ("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": DOWNLOAD_DIR_TK}),
+            ("Page.setDownloadBehavior", {"behavior": "allow", "downloadPath": DOWNLOAD_DIR_TK}),
+        ):
+            try:
+                d.execute_cdp_cmd(cmd, args)
+            except Exception:
+                pass
+
+        # ── Bước 2: Inside New V5 → Hỗ trợ kỹ thuật → Thông tin chung → TRIỂN KHAI ──
+        ok, msg = inside_fpt.navigate_to_trien_khai()
+        _log(msg, "info" if ok else "warning")
+        if not ok:
+            _shot(d, "import_tk_navigate_fail.png")
+            raise RuntimeError(f"Điều hướng trang Triển Khai thất bại: {msg}")
+        _set("filtering", 30)
+        _check_cancel()
+
+        # ── Bước 3: Tình trạng PTC — chọn tất cả trừ 'Hủy thi công' ─────
+        _log("Mở 'Tình trạng PTC' và chọn tất cả trừ 'Hủy thi công'...")
+        ptc_ok, selected_ptc, excluded_ptc = _select_tinh_trang_ptc_all_except_huy(d)
+        if not ptc_ok:
+            _shot(d, "import_tk_ptc_fail.png")
+            raise RuntimeError("Không chọn được bộ lọc 'Tình trạng PTC' (xem debug_shots/import_tk_ptc_fail.png)")
+        _log(f"Đã chọn {len(selected_ptc)} Tình trạng PTC: {', '.join(selected_ptc)}")
+        if excluded_ptc:
+            _log(f"Đã loại trừ: {', '.join(excluded_ptc)}")
+        _set("filtering", 45)
+        _check_cancel()
+
+        # ── Bước 4: Từ ngày = ngày 1 tháng trước → ngày cuối tháng hiện tại ──
+        _log(f"Đặt khoảng ngày: {d_from:%d/%m/%Y} → {d_to:%d/%m/%Y}")
+        if not _set_date_range(d, d_from, d_to, prefer_maintenance_frame=False):
+            _shot(d, "import_tk_date_fail.png")
+            raise RuntimeError("Không đặt được Từ ngày / Đến ngày (xem debug_shots/import_tk_date_fail.png)")
+        _set("filtering", 55)
+        _check_cancel()
+
+        # ── Bước 5: Bấm 'Xem danh sách' và chờ >= 5s để đổ dữ liệu ──────
+        _log("Bấm nút 'Xem danh sách'...")
+        btn_list = _find_text(d, ["XEM DANH SÁCH", "XEM DANH SACH"], exact=False, timeout=20)
+        if btn_list is None:
+            _shot(d, "import_tk_list_btn_fail.png")
+            raise RuntimeError("Không tìm thấy nút 'Xem danh sách'")
+        _click(d, btn_list)
+        _log("Chờ dữ liệu Triển Khai đổ ra (tối thiểu 5 giây)...")
+        _wait_data_load(d, min_seconds=5.5, max_seconds=25.0)
+        _shot(d, "import_tk_after_list.png")
+        _set("exporting", 65)
+        _check_cancel()
+
+        # ── Bước 6: Bấm 'Xuất Excel' → Popup xác nhận → bấm OK ──────────
+        d.switch_to.default_content()
+        _walk_frames(d, lambda drv: (drv.execute_script(_SAVE_PICKER_STUB_JS), None)[1])
+
+        _log("Bấm nút 'Xuất Excel'...")
+        exp = _find_text(d, ["XUẤT EXCEL", "XUAT EXCEL"], exact=False, timeout=30)
+        if exp is None:
+            _shot(d, "import_tk_export_fail.png")
+            raise RuntimeError("Không tìm thấy nút 'Xuất Excel'")
+        try:
+            d.execute_script(_SAVE_PICKER_STUB_JS)
+        except Exception:
+            pass
+
+        before = set(os.listdir(DOWNLOAD_DIR_TK))
+        _click(d, exp)
+
+        if _accept_export_confirm_popup(d, timeout=15):
+            _log("Đã xác nhận OK ở popup 'Bạn có muốn xuất Excel'")
+        else:
+            _log("Không thấy popup xác nhận 'Xuất Excel' (tiếp tục chờ tải file)", "warning")
+
+        _shot(d, "import_tk_after_export.png")
+        _log("Đang chờ tải file Excel Tồn Triển Khai (tối đa 5 phút)...")
+        _set("exporting", 75)
+        path = _wait_download(before, timeout=300, download_dir=DOWNLOAD_DIR_TK)
+        if not path:
+            _shot(d, "import_tk_download_fail.png")
+            raise RuntimeError("Hết thời gian chờ tải file Excel Tồn Triển Khai")
+        _log(f"✅ Đã tải file Excel: {os.path.basename(path)}")
+
+        # ── Bước 7: Lưu lên Supabase bảng ton_tk (xóa sạch data cũ trước) ──
+        _set("importing", 88)
+        _check_cancel()
+        ok, msg, count = on_file(path)
+        if not ok:
+            raise RuntimeError(f"Import Supabase ton_tk thất bại: {msg}")
+        _log(msg)
+        _tk_result.update(success=True, message=msg, count=count, file=os.path.basename(path))
+        _set("done", 100)
+        _log("═══ Hoàn tất import tự động DATA Trước Triển Khai (ton_tk) ═══")
+
+    except _Cancelled:
+        _log("⛔ Đã dừng import tự động Tồn Triển Khai", "warning")
+        _set("cancelled")
+        _tk_result.update(success=False, error="Đã dừng")
+    except Exception as e:
+        _log(f"❌ Lỗi import tự động Tồn Triển Khai: {e}", "error")
+        _set("error")
+        _tk_result.update(success=False, error=str(e))
+    finally:
+        _running = False
+        _active_target = ""
         try:
             inside_fpt.close_inside_driver()
         except Exception:

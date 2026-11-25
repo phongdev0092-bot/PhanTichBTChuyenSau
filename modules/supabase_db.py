@@ -28,7 +28,7 @@ _cache_store = {}
 _cache_times = {}
 _other_unit_use_pooler = False
 
-ALLOWED_TABLES = ("bao_tri", "bt", "ton_bao_tri", "contracts", "employees", "cll30", "kh_cls")
+ALLOWED_TABLES = ("bao_tri", "bt", "ton_bao_tri", "ton_tk", "contracts", "employees", "cll30", "kh_cls")
 
 BT_COLUMNS = [
     "Số_HĐ", "Tên_Khách_Hàng", "Phân_công", "Nhân_viên", "TG_Tạo", "TG_Hoàn_Tất",
@@ -338,38 +338,45 @@ def _count_bt_records(branch: str | None = None) -> tuple[int, str]:
                 pass
 
 
-def fetch_table_summary(branch: str = None) -> dict:
-    """Trả về số lượng bản ghi của 2 bảng chính: bao_tri (PostgreSQL bt/bt_[donvi]) và ton_bao_tri (Supabase)."""
-    bt_count, bt_table = _count_bt_records(branch)
-    bt_info = branch_manager.get_branch_bt_info(branch)
-
-    summary = {
-        "bao_tri": bt_count,
-        "bt_table": bt_table,
-        "bt_db_url": bt_info["db_url"],
-        "ton_bao_tri": 0,
-    }
-
+def _count_supabase_rest_table(table_name: str, branch: str = None) -> tuple[int, bool]:
+    """Đếm số lượng bản ghi qua Supabase REST API. Trả về (count, table_missing)."""
     headers = get_headers()
     headers["Prefer"] = "count=exact"
     headers["Range"] = "0-0"
     bp = build_branch_query_param(str(branch).strip()) if branch and str(branch).strip() else ""
-
-    url = f"{config.SUPABASE_URL.rstrip('/')}/rest/v1/ton_bao_tri?select=id{bp}"
+    url = f"{config.SUPABASE_URL.rstrip('/')}/rest/v1/{table_name}?select=id{bp}"
     try:
         r = requests.get(url, headers=headers, timeout=10)
         if r.status_code in (200, 206):
             content_range = r.headers.get("Content-Range", "")
             if "/" in content_range:
                 total = content_range.split("/")[-1]
-                summary["ton_bao_tri"] = int(total) if total.isdigit() else len(r.json())
-            else:
-                summary["ton_bao_tri"] = len(r.json())
+                return (int(total) if total.isdigit() else len(r.json())), False
+            return len(r.json()), False
+        if r.status_code == 404:
+            return 0, True
     except Exception as e:
-        log.error(f"Lỗi đếm số lượng ton_bao_tri: {e}")
+        log.error(f"Lỗi đếm số lượng {table_name}: {e}")
+    return 0, False
 
-    summary["active_branch"] = branch or "SG01"
-    return summary
+
+def fetch_table_summary(branch: str = None) -> dict:
+    """Trả về số lượng bản ghi của các bảng chính: bao_tri (PostgreSQL bt/bt_[donvi]), ton_bao_tri và ton_tk (Supabase)."""
+    bt_count, bt_table = _count_bt_records(branch)
+    bt_info = branch_manager.get_branch_bt_info(branch)
+
+    ton_bt_count, _ = _count_supabase_rest_table("ton_bao_tri", branch=branch)
+    ton_tk_count, ton_tk_missing = _count_supabase_rest_table("ton_tk", branch=branch)
+
+    return {
+        "bao_tri": bt_count,
+        "bt_table": bt_table,
+        "bt_db_url": bt_info["db_url"],
+        "ton_bao_tri": ton_bt_count,
+        "ton_tk": ton_tk_count,
+        "ton_tk_missing": ton_tk_missing,
+        "active_branch": branch or "SG01",
+    }
 
 
 def extract_row_fields(r: dict, table: str = "bao_tri") -> tuple[str, str, str, str]:
@@ -390,9 +397,17 @@ def extract_row_fields(r: dict, table: str = "bao_tri") -> tuple[str, str, str, 
     tg_tao = ""
 
     is_ton = (table == "ton_bao_tri")
+    is_ton_tk = (table == "ton_tk")
 
     # 1. SỐ HỢP ĐỒNG (so_hd)
-    if is_ton:
+    if is_ton_tk:
+        for cand in ["Số HĐ", "SỐ HĐ", "Số_HĐ", "Số HD", "SỐ HD", "Mã HĐ", "MÃ HĐ", "Số Hợp Đồng", "SoHD", "so_hd"]:
+            if cand in row_data:
+                v = str(row_data[cand]).strip()
+                if v and v.upper() not in ("NAN", "NONE", ""):
+                    so_hd = v
+                    break
+    elif is_ton:
         for cand in ["F", "Số HĐ", "SỐ HĐ", "Số_HĐ", "Số HD", "SỐ HD", "Mã HĐ", "MÃ HĐ", "SoHD", "so_hd", "Số Hợp Đồng"]:
             if cand in row_data:
                 v = str(row_data[cand]).strip()
@@ -431,7 +446,18 @@ def extract_row_fields(r: dict, table: str = "bao_tri") -> tuple[str, str, str, 
                     break
 
     # 2. THỜI GIAN
-    if is_ton:
+    if is_ton_tk:
+        for cand in [
+            "TG tạo PTC", "TG_tạo_PTC", "Thời gian tạo PTC", "TG tạo", "TG_Tạo",
+            "Thời gian tạo", "THỜI GIAN TẠO", "Ngày tạo", "NGÀY TẠO", "TG Hẹn đỏ", "TG Hẹn xanh",
+        ]:
+            if cand in row_data:
+                v = str(row_data[cand]).strip()
+                if v and v.upper() not in ("NAN", "NONE", ""):
+                    tg_tao = v
+                    break
+        tg_hoan_tat = tg_tao
+    elif is_ton:
         for cand in ["H", "TG tạo", "TG_Tạo", "Thời gian tạo", "THỜI GIAN TẠO", "tg_tao", "Ngày tạo", "NGÀY TẠO", "Thời gian", "THỜI GIAN", "Ngày", "NGÀY"]:
             if cand in row_data:
                 v = str(row_data[cand]).strip()
@@ -476,7 +502,14 @@ def extract_row_fields(r: dict, table: str = "bao_tri") -> tuple[str, str, str, 
             tg_tao = tg_hoan_tat
 
     # 3. NHÂN VIÊN (nhan_vien)
-    if is_ton:
+    if is_ton_tk:
+        for cand in ["Nhân sự", "Nhân_sự", "NHÂN SỰ", "Nhân viên", "Nhân_viên", "NHÂN VIÊN", "nhan_vien", "Account", "inside_account"]:
+            if cand in row_data:
+                v = str(row_data[cand]).strip()
+                if v and v.upper() not in ("NAN", "NONE", ""):
+                    nhan_vien = v
+                    break
+    elif is_ton:
         for cand in ["S", "Nhân sự", "NHÂN SỰ", "Nhân viên", "Nhân_viên", "NHÂN VIÊN", "nhan_vien", "Account", "inside_account"]:
             if cand in row_data:
                 v = str(row_data[cand]).strip()

@@ -869,17 +869,19 @@ def api_supabase_import():
         if not records:
             return jsonify({"success": False, "error": "Không đọc được bản ghi nào từ file hoặc dữ liệu gửi lên."}), 400
 
-        # TRƯỜNG HỢP 1: TỒN BẢO TRÌ (ton_bao_tri) -> XÓA SẠCH DỮ LIỆU CŨ CỦA CHI NHÁNH VÀ NẠP DỮ LIỆU MỚI
-        if table_name == "ton_bao_tri":
-            log.info(f"Bảng ton_bao_tri: Tiến hành xóa toàn bộ dữ liệu cũ của chi nhánh '{chi_nhanh}' trước khi nhập...")
-            clear_ok, clear_msg = clear_table_data("ton_bao_tri", branch=chi_nhanh)
+        # TRƯỜNG HỢP 1: CA TỒN (ton_bao_tri / ton_tk) -> XÓA SẠCH DỮ LIỆU CŨ CỦA CHI NHÁNH VÀ NẠP DỮ LIỆU MỚI
+        if table_name in ("ton_bao_tri", "ton_tk"):
+            label_vn = "DATA Trước Triển Khai (ton_tk)" if table_name == "ton_tk" else "Tồn Bảo Trì"
+            log.info(f"Bảng {table_name}: Tiến hành xóa toàn bộ dữ liệu cũ của chi nhánh '{chi_nhanh}' trước khi nhập...")
+            clear_ok, clear_msg = clear_table_data(table_name, branch=chi_nhanh)
             if not clear_ok:
-                log.warning(f"Cảnh báo khi làm sạch bảng ton_bao_tri chi nhánh '{chi_nhanh}': {clear_msg}")
+                log.warning(f"Cảnh báo khi làm sạch bảng {table_name} chi nhánh '{chi_nhanh}': {clear_msg}")
 
-            ok, msg, inserted_count = import_records("ton_bao_tri", records)
+            ok, msg, inserted_count = import_records(table_name, records)
             if ok:
-                trigger_ton_alert_after_import(chi_nhanh)
-                msg_custom = f"✅ Đã làm mới thành công {inserted_count} bản ghi Tồn Bảo Trì cho Chi Nhánh '{chi_nhanh}' (Dữ liệu cũ đã được xóa sạch theo quy tắc ca tồn)."
+                if table_name == "ton_bao_tri":
+                    trigger_ton_alert_after_import(chi_nhanh)
+                msg_custom = f"✅ Đã làm mới thành công {inserted_count} bản ghi {label_vn} cho Chi Nhánh '{chi_nhanh}' (Dữ liệu cũ đã được xóa sạch theo quy tắc ca tồn)."
                 return jsonify({"success": True, "message": msg_custom, "count": inserted_count, "chi_nhanh": chi_nhanh})
             else:
                 return jsonify({"success": False, "error": msg}), 500
@@ -1109,6 +1111,198 @@ def api_auto_import_status():
 def api_auto_import_cancel():
     inside_import.cancel()
     return jsonify({"success": True, "message": "Đã gửi lệnh dừng import tự động"})
+
+
+# ─────────────────────────────────────────────
+#  IMPORT TỰ ĐỘNG DATA TRƯỚC TRIỂN KHAI (ton_tk) + LỊCH ĐỊNH KỲ
+# ─────────────────────────────────────────────
+_ton_tk_sched_lock = threading.Lock()
+_ton_tk_sched_thread = None
+_ton_tk_sched_wake = threading.Event()
+_ton_tk_sched_runtime = {
+    "last_run": None,
+    "last_status": "",
+    "next_run": None,
+}
+
+
+def _import_ton_tk_file(path, chi_nhanh):
+    """Import file Excel Inside Triển Khai vào bảng `ton_tk` (xóa sạch dữ liệu cũ của chi nhánh rồi nạp mới)."""
+    df = _read_inside_export(path)
+    raw_rows = df.fillna("").to_dict(orient="records")
+    records = []
+    for row_dict in raw_rows:
+        if not any(str(v).strip() for v in row_dict.values()):
+            continue
+        so_hd, nhan_vien, tg_hoan_tat, _ = extract_row_fields({"data": row_dict}, table="ton_tk")
+        if not so_hd:
+            continue
+        row_dict["chi_nhanh"] = chi_nhanh
+        row_dict["Chi nhánh"] = chi_nhanh
+        records.append({"so_hd": so_hd, "nhan_vien": nhan_vien, "tg_hoan_tat": tg_hoan_tat, "data": row_dict})
+
+    if not records:
+        return False, "File Excel Triển Khai không có bản ghi hợp lệ (không đọc được Số HĐ)", 0
+
+    branch_manager.add_branch(chi_nhanh)
+    clear_ok, clear_msg = clear_table_data("ton_tk", branch=chi_nhanh)
+    if not clear_ok:
+        log.warning(f"Cảnh báo khi làm sạch ton_tk chi nhánh '{chi_nhanh}': {clear_msg}")
+    ok, msg, inserted = import_records("ton_tk", records)
+    if not ok:
+        return False, msg, 0
+    return True, f"✅ Đã import tự động {inserted} bản ghi DATA Trước Triển Khai (ton_tk) cho Chi Nhánh '{chi_nhanh}'.", inserted
+
+
+def _get_ton_tk_schedule_config() -> dict:
+    cfg = load_user_config()
+    try:
+        interval = int(cfg.get("ton_tk_auto_interval", 30) or 30)
+    except (TypeError, ValueError):
+        interval = 30
+    interval = max(10, min(240, interval))
+    branch = str(cfg.get("ton_tk_auto_branch") or "SG01").strip() or "SG01"
+    return {
+        "enabled": bool(cfg.get("ton_tk_auto_enabled", False)),
+        "interval_minutes": interval,
+        "chi_nhanh": branch,
+        "last_run": _ton_tk_sched_runtime.get("last_run"),
+        "last_status": _ton_tk_sched_runtime.get("last_status") or "",
+        "next_run": _ton_tk_sched_runtime.get("next_run"),
+    }
+
+
+def _ton_tk_scheduler_loop():
+    last_tick = 0.0
+    while True:
+        sc = _get_ton_tk_schedule_config()
+        if not sc["enabled"]:
+            _ton_tk_sched_runtime["next_run"] = None
+            _ton_tk_sched_wake.wait(timeout=30.0)
+            _ton_tk_sched_wake.clear()
+            last_tick = 0.0
+            continue
+
+        interval_sec = sc["interval_minutes"] * 60
+        now_mono = time.monotonic()
+        if last_tick == 0.0:
+            last_tick = now_mono
+        remaining = interval_sec - (now_mono - last_tick)
+        if remaining <= 0:
+            # Nếu đang có tiến trình Inside khác chạy -> chờ 15s rồi thử lại
+            if inside_import._running or inside_fpt._auto_note_running:
+                _ton_tk_sched_wake.wait(timeout=15.0)
+                _ton_tk_sched_wake.clear()
+                continue
+            last_tick = time.monotonic()
+            chi_nhanh = sc["chi_nhanh"]
+            cfg = load_user_config()
+            _ton_tk_sched_runtime["last_run"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            try:
+                inside_import.run_auto_import_tk(
+                    lambda p: _import_ton_tk_file(p, chi_nhanh),
+                    account=cfg.get("inside_account") or None,
+                    password=cfg.get("inside_password") or None,
+                    use_otp=cfg.get("use_inside_otp", True),
+                    totp_secret=cfg.get("totp_secret") or None,
+                )
+                st = inside_import.get_tk_state()
+                res = st.get("result") or {}
+                if st.get("status") == "done":
+                    _ton_tk_sched_runtime["last_status"] = res.get("message") or "Import ton_tk hoàn tất"
+                else:
+                    _ton_tk_sched_runtime["last_status"] = f"LỖI: {res.get('error') or st.get('status')}"
+            except Exception as exc:
+                _ton_tk_sched_runtime["last_status"] = f"LỖI: {exc}"
+            remaining = interval_sec
+
+        next_dt = datetime.fromtimestamp(time.time() + remaining)
+        _ton_tk_sched_runtime["next_run"] = next_dt.strftime("%Y-%m-%d %H:%M:%S")
+        _ton_tk_sched_wake.wait(timeout=min(30.0, max(1.0, remaining)))
+        _ton_tk_sched_wake.clear()
+
+
+def _ensure_ton_tk_scheduler_started():
+    global _ton_tk_sched_thread
+    if _is_public_edition():
+        return
+    with _ton_tk_sched_lock:
+        if _ton_tk_sched_thread is not None and _ton_tk_sched_thread.is_alive():
+            _ton_tk_sched_wake.set()
+            return
+        _ton_tk_sched_thread = threading.Thread(
+            target=_ton_tk_scheduler_loop, daemon=True, name="ton-tk-auto-import-scheduler"
+        )
+        _ton_tk_sched_thread.start()
+
+
+@app.route("/api/auto_import_tk/start", methods=["POST"])
+def api_auto_import_tk_start():
+    """Bắt đầu import tự động DATA Trước Triển Khai (ton_tk) từ FPT Inside."""
+    if inside_import._running or inside_fpt._auto_note_running:
+        return jsonify({"success": False, "error": "Đang có tiến trình Inside khác chạy (Auto Import / Auto Note), vui lòng đợi."}), 400
+
+    data = request.get_json() or {}
+    chi_nhanh = str(data.get("chi_nhanh", "")).strip()
+    if not chi_nhanh:
+        return jsonify({"success": False, "error": "Vui lòng chọn Chi Nhánh trước khi import tự động!"}), 400
+
+    cfg = load_user_config()
+    totp_secret = str(data.get("totp_secret", "")).strip() or cfg.get("totp_secret") or None
+
+    def on_file(path):
+        return _import_ton_tk_file(path, chi_nhanh)
+
+    def run_job():
+        inside_import.run_auto_import_tk(
+            on_file,
+            account=cfg.get("inside_account") or None,
+            password=cfg.get("inside_password") or None,
+            use_otp=cfg.get("use_inside_otp", True),
+            totp_secret=totp_secret or cfg.get("totp_secret") or None,
+        )
+
+    threading.Thread(target=run_job, daemon=True).start()
+    d_from, d_to = inside_import.get_date_range()
+    return jsonify({
+        "success": True,
+        "message": f"Bắt đầu import tự động DATA Trước Triển Khai ({d_from:%d/%m/%Y} → {d_to:%d/%m/%Y})...",
+    })
+
+
+@app.route("/api/auto_import_tk/status")
+def api_auto_import_tk_status():
+    return jsonify({"success": True, "state": inside_import.get_tk_state()})
+
+
+@app.route("/api/auto_import_tk/cancel", methods=["POST"])
+def api_auto_import_tk_cancel():
+    inside_import.cancel()
+    return jsonify({"success": True, "message": "Đã gửi lệnh dừng import tự động Trước Triển Khai"})
+
+
+@app.route("/api/auto_import_tk/schedule", methods=["GET", "POST"])
+def api_auto_import_tk_schedule():
+    if request.method == "POST":
+        data = request.get_json() or {}
+        cfg = load_user_config()
+        if "enabled" in data:
+            cfg["ton_tk_auto_enabled"] = bool(data.get("enabled"))
+        if "interval_minutes" in data:
+            try:
+                iv = int(data.get("interval_minutes") or 30)
+            except (TypeError, ValueError):
+                iv = 30
+            cfg["ton_tk_auto_interval"] = max(10, min(240, iv))
+        if "chi_nhanh" in data and str(data.get("chi_nhanh") or "").strip():
+            cfg["ton_tk_auto_branch"] = str(data.get("chi_nhanh")).strip()[:80]
+        save_user_config(cfg)
+        if cfg.get("ton_tk_auto_enabled"):
+            _ensure_ton_tk_scheduler_started()
+        else:
+            _ton_tk_sched_wake.set()
+        return jsonify({"success": True, "schedule": _get_ton_tk_schedule_config()})
+    return jsonify({"success": True, "schedule": _get_ton_tk_schedule_config()})
 
 
 # ─────────────────────────────────────────────
@@ -2916,6 +3110,8 @@ def start_scheduler():
     )
     quality360_scheduler.set_hooks(on_config_change=_q360_save_config)
     quality360_scheduler.start()
+    if _get_ton_tk_schedule_config().get("enabled"):
+        _ensure_ton_tk_scheduler_started()
 
 
 # ============================================================
