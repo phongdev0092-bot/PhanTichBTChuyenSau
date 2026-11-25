@@ -899,6 +899,52 @@ async function ensureZaloApi() {
     return activeZaloApi;
 }
 
+async function syncMembersForCurrentGroup() {
+    if (!config.zalo.groupId) {
+        const err = new Error("Chưa chọn nhóm Zalo nhận cảnh báo");
+        err.statusCode = 400;
+        throw err;
+    }
+    const api = await ensureZaloApi();
+    const gInfo = await api.getGroupInfo(config.zalo.groupId);
+    const group = gInfo.gridInfoMap?.[config.zalo.groupId];
+    if (!group) {
+        const err = new Error(`Không lấy được thông tin nhóm ${config.zalo.groupId}`);
+        err.statusCode = 404;
+        throw err;
+    }
+    const memIds = (group.memVerList || []).map((v) => String(v).split("_")[0]);
+    const members = [];
+    for (let i = 0; i < memIds.length; i += 50) {
+        const batch = memIds.slice(i, i + 50);
+        const resMembers = await api.getGroupMembersInfo(batch);
+        const profiles = resMembers.profiles || {};
+        for (const id of Object.keys(profiles)) {
+            const p = profiles[id];
+            members.push({
+                id: String(p.id || id),
+                displayName: p.displayName || "",
+                zaloName: p.zaloName || "",
+            });
+        }
+    }
+    await atomicWriteFile(
+        config.storage.groupMembersPath,
+        JSON.stringify(
+            {
+                updatedAt: new Date().toISOString(),
+                groupId: config.zalo.groupId,
+                groupName: group.name || config.zalo.groupName,
+                total: members.length,
+                members,
+            },
+            null,
+            2
+        )
+    );
+    return members.length;
+}
+
 const server = http.createServer(async (req, res) => {
     const auth = verifyInternalToken(req);
     if (!auth.ok) {
@@ -1162,44 +1208,21 @@ const server = http.createServer(async (req, res) => {
                 return;
             }
             saveRuntimeOverrides({ groupId, groupName });
-            sendJson(res, 200, { ok: true, groupId, groupName });
+            let membersSynced = null;
+            if (activeZaloApi || (await hasSavedSession())) {
+                try {
+                    membersSynced = await syncMembersForCurrentGroup();
+                } catch {
+                    // Best-effort khi chọn nhóm; có thể đồng bộ lại thủ công
+                }
+            }
+            sendJson(res, 200, { ok: true, groupId, groupName, membersSynced });
             return;
         }
 
         if (method === "POST" && pathname === "/internal/sync/members") {
-            if (!config.zalo.groupId) {
-                sendJson(res, 400, { ok: false, error: "Chưa chọn nhóm Zalo nhận cảnh báo" });
-                return;
-            }
-            const api = await ensureZaloApi();
-            const gInfo = await api.getGroupInfo(config.zalo.groupId);
-            const group = gInfo.gridInfoMap?.[config.zalo.groupId];
-            if (!group) {
-                sendJson(res, 404, { ok: false, error: `Không lấy được thông tin nhóm ${config.zalo.groupId}` });
-                return;
-            }
-            const memIds = (group.memVerList || []).map((v) => String(v).split("_")[0]);
-            const members = [];
-            for (let i = 0; i < memIds.length; i += 50) {
-                const batch = memIds.slice(i, i + 50);
-                const resMembers = await api.getGroupMembersInfo(batch);
-                const profiles = resMembers.profiles || {};
-                for (const id of Object.keys(profiles)) {
-                    const p = profiles[id];
-                    members.push({
-                        id: String(p.id || id),
-                        displayName: p.displayName || "",
-                        zaloName: p.zaloName || "",
-                    });
-                }
-            }
-            ensureRuntimeDir();
-            await fsp.writeFile(
-                config.storage.groupMembersPath,
-                JSON.stringify({ updatedAt: new Date().toISOString(), groupId: config.zalo.groupId, groupName: group.name || config.zalo.groupName, total: members.length, members }, null, 2),
-                "utf8"
-            );
-            sendJson(res, 200, { ok: true, total: members.length });
+            const total = await syncMembersForCurrentGroup();
+            sendJson(res, 200, { ok: true, total });
             return;
         }
 

@@ -79,11 +79,50 @@ try {
         const origMsg = origFormatter.buildZaloAlertMessage(origParsed, mailObj.date, origCtx, contractMap);
         const copyMsg = copyFormatter.buildZaloAlertMessage(copyParsed, mailObj.date, copyCtx, contractMap);
 
-        assert.equal(copyMsg.msg, origMsg.msg, `msg mismatch for ${mail.messageId}`);
-        assert.deepEqual(copyMsg.styles, origMsg.styles, `styles mismatch for ${mail.messageId}`);
-        assert.deepEqual(copyMsg.mentions, origMsg.mentions, `mentions (pos/len/uid) mismatch for ${mail.messageId}`);
-        assert.equal(copyMsg.urgency, origMsg.urgency, `urgency mismatch for ${mail.messageId}`);
+        if (mail.messageId === "<fake-soc-05@example.local>") {
+            // Mail fallback (HĐ không thuộc ai trên Sheet): bản mới tag @Phong Nguyễn thay cho @Nhân sự
+            assert.ok(copyMsg.msg.includes("@Phong Nguyễn"), "SOC-SR fallback phải tag @Phong Nguyễn");
+            assert.ok(!copyMsg.msg.includes("@Nhân sự"), "SOC-SR fallback không được hiện @Nhân sự");
+            assert.equal(copyMsg.urgency, origMsg.urgency);
+        } else {
+            assert.equal(copyMsg.msg, origMsg.msg, `msg mismatch for ${mail.messageId}`);
+            assert.deepEqual(copyMsg.styles, origMsg.styles, `styles mismatch for ${mail.messageId}`);
+            assert.deepEqual(copyMsg.mentions, origMsg.mentions, `mentions (pos/len/uid) mismatch for ${mail.messageId}`);
+            assert.equal(copyMsg.urgency, origMsg.urgency, `urgency mismatch for ${mail.messageId}`);
+        }
     }
+
+    // 2b. Test SOC-SR dịch UID khác tài khoản Zalo (legacyUidNames + contractNames) & fallback đúng UID Phong Nguyễn trong nhóm
+    const crossAccountCtx = {
+        members: [
+            { id: "7770001", displayName: "Tran Minh Binh", zaloName: "Binh TM" },
+            { id: "7770099", displayName: "Phong Nguyễn", zaloName: "Phong Nguyen" },
+        ],
+        manualMap: {},
+        legacyUidNames: {
+            "9000002": { displayName: "Tran Minh Binh", zaloName: "Binh TM" },
+        },
+    };
+    const crossContractMap = new Map([["TESTHD001", "9000002"]]);
+    crossContractMap.contractNames = new Map([["TESTHD001", "Tran Minh Binh"]]);
+
+    const socTranslated = copyFormatter.buildZaloAlertMessage(
+        copyParser.parseWarningEmail({ ...fixtures.mails[1], date: new Date(fixtures.mails[1].date) }),
+        new Date(fixtures.mails[1].date),
+        crossAccountCtx,
+        crossContractMap
+    );
+    assert.ok(socTranslated.msg.includes("@Tran Minh Binh"), "Phải dịch ra đúng tên KTV trong nhóm mới");
+    assert.equal(socTranslated.mentions[0].uid, "7770001", "Phải tag đúng UID tài khoản Zalo đang đăng nhập");
+
+    const socFallbackPhong = copyFormatter.buildZaloAlertMessage(
+        copyParser.parseWarningEmail({ ...fixtures.mails[3], date: new Date(fixtures.mails[3].date) }),
+        new Date(fixtures.mails[3].date),
+        crossAccountCtx,
+        crossContractMap
+    );
+    assert.ok(socFallbackPhong.msg.includes("@Phong Nguyễn"), "HĐ không thuộc ai phải tag @Phong Nguyễn");
+    assert.equal(socFallbackPhong.mentions[0].uid, "7770099", "Fallback phải tag đúng UID Phong Nguyễn trong nhóm hiện tại");
 
     // 3. Kiểm tra phân mức SOC-SR (<=2 BÌNH THƯỜNG, 3..4 CAO, >4 KHẨN CẤP)
     const soc2 = copyFormatter.buildZaloAlertMessage(copyParser.parseWarningEmail({ ...fixtures.mails[1], date: new Date(fixtures.mails[1].date) }), new Date(fixtures.mails[1].date), copyCtx, contractMap);

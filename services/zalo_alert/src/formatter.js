@@ -1,6 +1,6 @@
 import { TextStyle, Urgency } from "zca-js";
-import { loadMemberContext, findMemberForKtv } from "./member-matcher.js";
-import { resolveZaloIdForContract } from "./sheet-lookup.js";
+import { loadMemberContext, findMemberForKtv, resolveSocSrMember } from "./member-matcher.js";
+import { resolveContractOwner } from "./sheet-lookup.js";
 
 /**
  * Tạo nội dung tin nhắn Zalo có style nhắc nhở + tag đúng tên KTV / nhân sự phụ trách.
@@ -89,15 +89,17 @@ export function buildZaloAlertMessage(
             append(`📝 Nội dung YC: ${parsed.content}\n`);
         }
 
-        // Tra cứu ID_ZALO theo Số hợp đồng trên Google Sheet (fallback 1844505233202149694)
-        const targetUid = resolveZaloIdForContract(parsed.contract, contractMap);
-        const foundMember = memberContext.members.find(
-            (m) => String(m.id) === String(targetUid)
-        );
-        const targetName = foundMember?.displayName || "Nhân sự";
+        // Tra cứu nhân sự phụ trách theo Số hợp đồng trên Google Sheet (không thuộc ai -> tag Phong Nguyễn)
+        const owner = resolveContractOwner(parsed.contract, contractMap);
+        const resolved = resolveSocSrMember({
+            uid: owner.uid,
+            ktvName: owner.ktvName,
+            isFallback: owner.isFallback,
+            context: memberContext,
+        });
 
         append("\n👉 Yêu cầu nhân sự ", [TextStyle.Bold]);
-        addMention(targetUid, targetName);
+        addMention(resolved.id, resolved.displayName);
 
         if (parsed.count > 4) {
             append(" LIÊN HỆ NGAY KHG TRÁNH KHIẾU NẠI LÊN CAO!", [

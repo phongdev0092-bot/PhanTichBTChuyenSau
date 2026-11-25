@@ -34,6 +34,7 @@ export const config = {
         sentIdsPath: path.join(RUNTIME_DIR, "sent-ids.json"),
         groupMembersPath: path.join(RUNTIME_DIR, "group-members.json"),
         ktvMapPath: path.join(RUNTIME_DIR, "ktv-map.json"),
+        legacyUidNamesPath: path.join(RUNTIME_DIR, "legacy-uid-names.json"),
         sheetContractsPath: path.join(RUNTIME_DIR, "sheet-contracts.json"),
         runtimeConfigPath: path.join(RUNTIME_DIR, "runtime-config.json"),
         scanLogsPath: path.join(RUNTIME_DIR, "scan-logs.jsonl"),
@@ -68,7 +69,9 @@ export const config = {
     sheet: {
         id: process.env.ZALO_GOOGLE_SHEET_ID || "",
         gid: process.env.ZALO_GOOGLE_SHEET_GID || "",
+        employeeGid: process.env.ZALO_EMPLOYEE_SHEET_GID || "32204814",
         fallbackZaloId: process.env.ZALO_FALLBACK_ZALO_ID || "",
+        fallbackName: process.env.ZALO_FALLBACK_NAME || "Phong Nguyễn",
     },
 };
 

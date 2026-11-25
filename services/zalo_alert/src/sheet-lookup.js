@@ -33,12 +33,40 @@ function parseCsvLine(line) {
     return cols;
 }
 
+async function fetchEmployeeAccountNameMap() {
+    if (!config.sheet.id || !config.sheet.employeeGid) return {};
+    try {
+        const url = `https://docs.google.com/spreadsheets/d/${config.sheet.id}/export?format=csv&gid=${config.sheet.employeeGid}`;
+        const res = await fetch(url);
+        if (!res.ok) return {};
+        const csv = await res.text();
+        const lines = csv.split(/\r?\n/).filter(Boolean);
+        const accToName = {};
+        for (let i = 1; i < lines.length; i++) {
+            const cols = parseCsvLine(lines[i]);
+            const fullName = (cols[4] || "").trim(); // Cột E: Họ Tên NV
+            const acc = (cols[6] || "").trim().toLowerCase(); // Cột G: Inside Account
+            if (acc && fullName) {
+                accToName[acc] = fullName;
+            }
+        }
+        return accToName;
+    } catch {
+        return {};
+    }
+}
+
+function attachContractMeta(map, contractNames = {}) {
+    map.contractNames = new Map(Object.entries(contractNames || {}));
+    return map;
+}
+
 /**
- * Tải Google Sheet mới nhất và lưu ra data/sheet-contracts.json.
+ * Tải Google Sheet mới nhất và lưu ra sheet-contracts.json (gồm cả ID_ZALO cột V và tên KTV Chính cột H).
  */
 export async function syncSheetToCache() {
     const url = `https://docs.google.com/spreadsheets/d/${config.sheet.id}/export?format=csv&gid=${config.sheet.gid}`;
-    const res = await fetch(url);
+    const [res, accToName] = await Promise.all([fetch(url), fetchEmployeeAccountNameMap()]);
     if (!res.ok) {
         throw new Error(`Không tải được Google Sheet (HTTP ${res.status})`);
     }
@@ -46,13 +74,18 @@ export async function syncSheetToCache() {
     const csv = await res.text();
     const lines = csv.split(/\r?\n/).filter(Boolean);
     const contracts = {};
+    const contractNames = {};
 
     for (let i = 1; i < lines.length; i++) {
         const cols = parseCsvLine(lines[i]);
-        const contract = (cols[1] || "").trim().toUpperCase(); // Cột B
-        const zaloId = (cols[21] || "").trim(); // Cột V
+        const contract = (cols[1] || "").trim().toUpperCase(); // Cột B: Số hợp đồng
+        const ktvAcc = (cols[7] || "").trim().toLowerCase(); // Cột H: KTV Chính
+        const zaloId = (cols[21] || "").trim(); // Cột V: ID_ZALO
         if (contract && /^\d+$/.test(zaloId)) {
             contracts[contract] = zaloId;
+        }
+        if (contract && ktvAcc) {
+            contractNames[contract] = accToName[ktvAcc] || ktvAcc;
         }
     }
 
@@ -60,6 +93,7 @@ export async function syncSheetToCache() {
         updatedAt: new Date().toISOString(),
         total: Object.keys(contracts).length,
         contracts,
+        contractNames,
     };
 
     try {
@@ -69,7 +103,7 @@ export async function syncSheetToCache() {
         // Bỏ qua nếu chạy trên môi trường read-only
     }
 
-    return new Map(Object.entries(contracts));
+    return attachContractMeta(new Map(Object.entries(contracts)), contractNames);
 }
 
 /**
@@ -81,11 +115,11 @@ export async function fetchContractZaloMap({ forceRefresh = false } = {}) {
             const raw = await fs.readFile(CACHE_PATH, "utf8");
             const cached = JSON.parse(raw);
             const ageMs = Date.now() - new Date(cached.updatedAt || 0).getTime();
-            if (cached?.contracts && ageMs < CACHE_TTL_MS) {
-                return new Map(Object.entries(cached.contracts));
+            if (cached?.contracts && cached?.contractNames && ageMs < CACHE_TTL_MS) {
+                return attachContractMeta(new Map(Object.entries(cached.contracts)), cached.contractNames);
             }
         } catch {
-            // Chưa có cache, tải mới
+            // Chưa có cache hoặc cache cũ chưa có contractNames, tải mới
         }
     }
 
@@ -97,7 +131,7 @@ export async function fetchContractZaloMap({ forceRefresh = false } = {}) {
             const raw = await fs.readFile(CACHE_PATH, "utf8");
             const cached = JSON.parse(raw);
             if (cached?.contracts) {
-                return new Map(Object.entries(cached.contracts));
+                return attachContractMeta(new Map(Object.entries(cached.contracts)), cached.contractNames || {});
             }
         } catch {
             // Không có cache cũ
@@ -117,10 +151,31 @@ export function resolveZaloIdForContract(contract, contractMap) {
     return config.sheet.fallbackZaloId;
 }
 
+/**
+ * Tra cứu đầy đủ { uid, ktvName, isFallback } cho Số hợp đồng.
+ */
+export function resolveContractOwner(contract, contractMap) {
+    const key = (contract || "").trim().toUpperCase();
+    const hasUid = Boolean(key && contractMap && contractMap.has(key));
+    const hasName = Boolean(key && contractMap?.contractNames && contractMap.contractNames.has(key));
+    if (hasUid || hasName) {
+        return {
+            uid: hasUid ? contractMap.get(key) : "",
+            ktvName: hasName ? contractMap.contractNames.get(key) : "",
+            isFallback: false,
+        };
+    }
+    return {
+        uid: config.sheet.fallbackZaloId || "",
+        ktvName: config.sheet.fallbackName || "Phong Nguyễn",
+        isFallback: true,
+    };
+}
+
 if (process.argv[1] && process.argv[1].endsWith("sheet-lookup.js")) {
     syncSheetToCache()
         .then((map) => {
-            console.log(`✅ Đã đồng bộ ${map.size} hợp đồng từ Google Sheet vào data/sheet-contracts.json`);
+            console.log(`✅ Đã đồng bộ ${map.size} hợp đồng từ Google Sheet vào ${CACHE_PATH}`);
         })
         .catch((err) => {
             console.error("❌ Lỗi đồng bộ Sheet:", err.message || err);
