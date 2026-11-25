@@ -1,7 +1,9 @@
 """
 app.py - MYBAE AUTO Dashboard - Flask Server
 """
+import hmac
 import json
+import secrets
 import threading
 import time
 import logging
@@ -96,6 +98,24 @@ _ADMIN_ONLY_EXACT_PATHS = frozenset({
     "/api/logout",
 })
 
+# Token nội bộ chỉ tồn tại trong bộ nhớ tiến trình và truyền qua WSGI environ_base
+# (không bắt đầu bằng HTTP_ nên request HTTP bên ngoài tuyệt đối không thể giả mạo).
+_INTERNAL_SCHEDULER_TOKEN = secrets.token_hex(32)
+_INTERNAL_SCHEDULER_ENV_KEY = "mybae.internal_scheduler_token"
+_INTERNAL_SCHEDULER_ALLOWED_PATHS = frozenset({
+    "/api/filter",
+    "/api/auto_note/start",
+})
+
+
+def _is_internal_scheduler_request(path: str) -> bool:
+    if path not in _INTERNAL_SCHEDULER_ALLOWED_PATHS:
+        return False
+    tok = request.environ.get(_INTERNAL_SCHEDULER_ENV_KEY)
+    if not isinstance(tok, str) or not tok:
+        return False
+    return hmac.compare_digest(tok, _INTERNAL_SCHEDULER_TOKEN)
+
 
 def _requires_admin_role(path: str, method: str) -> bool:
     if path.startswith("/api/supabase/"):
@@ -138,6 +158,9 @@ def _enforce_api_auth_and_public_edition():
             return jsonify({"success": False, "error": "Not found"}), 404
 
     if path in _PUBLIC_UNAUTH_API_PATHS:
+        return None
+
+    if _is_internal_scheduler_request(path):
         return None
 
     # Các route dưới /api/auth/*, /api/task/mobile-app/* và /api/mail/zalo/* tự xử lý định dạng phản hồi 401/403 riêng
@@ -2694,7 +2717,11 @@ def _sched_run_import(chi_nhanh):
 
 def _sched_post(path, payload):
     with app.test_client() as c:
-        r = c.post(path, json=payload)
+        r = c.post(
+            path,
+            json=payload,
+            environ_base={_INTERNAL_SCHEDULER_ENV_KEY: _INTERNAL_SCHEDULER_TOKEN},
+        )
         return r.get_json() or {"success": False, "error": f"HTTP {r.status_code}"}
 
 

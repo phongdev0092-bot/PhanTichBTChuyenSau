@@ -117,6 +117,39 @@ class TestA2Security(unittest.TestCase):
             self.assertEqual(saved_holder["cfg"]["totp_secret"], "JBSWY3DPEHPK3PXP")
             self.assertEqual(saved_holder["cfg"]["bypass_auto_interval"], 30)
 
+    def test_04_internal_scheduler_post_works_and_cannot_be_spoofed(self):
+        # 1. _sched_post nội bộ đi qua auth/CSRF cho đúng 2 route allowlist (/api/filter, /api/auto_note/start)
+        with patch.object(flask_app_module, "get_contracts", return_value=[]):
+            res_filter = flask_app_module._sched_post(
+                "/api/filter",
+                {"employees": ["emp.test"], "data_source": "ton_bao_tri", "check_count_only": True},
+            )
+        self.assertNotEqual(res_filter.get("error"), "Chưa đăng nhập")
+
+        res_note = flask_app_module._sched_post("/api/auto_note/start", {"results": []})
+        self.assertNotEqual(res_note.get("error"), "Chưa đăng nhập")
+        self.assertIn("Không có hợp đồng", res_note.get("error", ""))
+
+        # 2. _sched_post KHÔNG được phép gọi route ngoài allowlist (vẫn bị 401)
+        res_disallowed = flask_app_module._sched_post("/api/user_config", {"bypass_auto_interval": 10})
+        self.assertEqual(res_disallowed.get("error"), "Chưa đăng nhập")
+
+        # 3. Request HTTP bên ngoài cố gửi header chứa token nội bộ vẫn bị từ chối 401
+        spoof = self.client.post(
+            "/api/filter",
+            json={"employees": ["emp.test"], "check_count_only": True},
+            headers={
+                "mybae.internal_scheduler_token": flask_app_module._INTERNAL_SCHEDULER_TOKEN,
+                "X-Internal-Scheduler-Token": flask_app_module._INTERNAL_SCHEDULER_TOKEN,
+            },
+        )
+        self.assertEqual(spoof.status_code, 401)
+
+        # 4. Khi PUBLIC_EDITION=1, kể cả _sched_post cũng bị chặn 404
+        with patch.dict("os.environ", {"PUBLIC_EDITION": "1"}):
+            res_pub = flask_app_module._sched_post("/api/filter", {"employees": ["emp.test"], "check_count_only": True})
+            self.assertEqual(res_pub.get("error"), "Not found")
+
 
 if __name__ == "__main__":
     unittest.main()
