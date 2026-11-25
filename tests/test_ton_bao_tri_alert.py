@@ -260,6 +260,8 @@ class TestTonBaoTriAlertEngine(unittest.TestCase):
         self.assertTrue(c_unassigned["is_unassigned"])
         self.assertEqual(c_unassigned["mention"]["uid"], "100000099")
         self.assertIn("[chưa phân công]", msgs[2]["msg"])
+        self.assertIn("Ca 2 Móc Hẹn Xanh - Đỏ. Xanh System Xử Lý 120P Từ Khi Lên", msgs[1]["msg"])
+        self.assertIn("Hẹn Xanh System Nguồn HIFPT/CPE/ Auto Nhánh 2 Xử Lý Trong 120P Từ Khi Lên", msgs[2]["msg"])
 
     def test_05_multibranch_scope_filters_and_stale_detection(self):
         old_ts = "2026-11-16T07:00:00+00:00"

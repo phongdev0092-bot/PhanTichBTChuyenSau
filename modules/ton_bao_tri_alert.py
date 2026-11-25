@@ -1051,10 +1051,10 @@ def build_ton_alert_messages(
         part_tag = f" ({part_idx + 1}/{len(th1_chunks)})" if len(th1_chunks) > 1 else ""
 
         b.append(
-            f"🔴 [TỒN BẢO TRÌ | HẸN ĐỎ] {branch_label} · Đợt {time_hm} ({day_dm}){part_tag}\n",
+            f"🔴 [TỒN BẢO TRÌ | Ca 2 Móc Hẹn Xanh - Đỏ. Xanh System Xử Lý 120P Từ Khi Lên] {branch_label} · Đợt {time_hm} ({day_dm}){part_tag}\n",
             (STYLE_BOLD, STYLE_RED if has_overdue else STYLE_ORANGE),
         )
-        b.append(f"📊 Có {len(chunk)} ca Hẹn Đỏ cần bám sát:\n")
+        b.append(f"📊 Có {len(chunk)} ca cần bám sát:\n")
 
         seq = 0
         if overdue_list:
@@ -1101,7 +1101,7 @@ def build_ton_alert_messages(
         messages.append({
             "mailType": "ton_bao_tri",
             "caseType": "TH1",
-            "ruleName": f"TH1 - Hẹn Đỏ{part_tag}",
+            "ruleName": f"TH1 - Ca 2 Móc Hẹn Xanh - Đỏ{part_tag}",
             "targetGroupName": target_group_name,
             "date": now_iso,
             "msg": b.build_text(),
@@ -1133,10 +1133,10 @@ def build_ton_alert_messages(
         part_tag = f" ({part_idx + 1}/{len(th3_chunks)})" if len(th3_chunks) > 1 else ""
 
         b.append(
-            f"⚠️ [TỒN BẢO TRÌ | SLA 120P — HẸN XANH] {branch_label} · Đợt {time_hm} ({day_dm}){part_tag}\n",
+            f"⚠️ [TỒN BẢO TRÌ | Hẹn Xanh System Nguồn HIFPT/CPE/ Auto Nhánh 2 Xử Lý Trong 120P Từ Khi Lên] {branch_label} · Đợt {time_hm} ({day_dm}){part_tag}\n",
             (STYLE_BOLD, STYLE_RED if has_overdue else STYLE_ORANGE),
         )
-        b.append("📌 Nguồn: HiFPT / Auto CL nhánh 2 / CPELAB\n")
+        b.append(f"📊 Có {len(chunk)} ca cần bám sát trong hạn 120P:\n")
 
         seq = 0
         if overdue_list:
@@ -1200,7 +1200,7 @@ def build_ton_alert_messages(
         messages.append({
             "mailType": "ton_bao_tri",
             "caseType": "TH3",
-            "ruleName": f"TH3 - SLA 120p Hẹn Xanh{part_tag}",
+            "ruleName": f"TH3 - Hẹn Xanh System Nguồn HIFPT/CPE/Auto Nhánh 2 (120P){part_tag}",
             "targetGroupName": target_group_name,
             "date": now_iso,
             "msg": b.build_text(),
