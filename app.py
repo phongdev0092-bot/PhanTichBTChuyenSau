@@ -249,7 +249,12 @@ def load_user_config():
     try:
         with open(USER_CONFIG_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            default_cfg.update(data)
+            for k, v in data.items():
+                if k in ("email_password", "inside_password", "totp_secret", "bypass_webhook_url"):
+                    s = str(v or "").strip()
+                    if not s or s == "***":
+                        continue
+                default_cfg[k] = v
             return default_cfg
     except Exception as e:
         log.error(f"Lỗi đọc user_config.json: {e}")
@@ -419,12 +424,30 @@ def api_login():
     cfg = load_user_config()
     cfg["mode"] = mode
     if mode == "custom":
-        if "email" in data: cfg["email"] = data.get("email", "").strip()
-        if "email_password" in data: cfg["email_password"] = data.get("email_password", "").strip()
-        if "inside_account" in data: cfg["inside_account"] = data.get("inside_account", "").strip()
-        if "inside_password" in data: cfg["inside_password"] = data.get("inside_password", "").strip()
-        if "use_inside_otp" in data: cfg["use_inside_otp"] = bool(data.get("use_inside_otp", True))
-        if "totp_secret" in data: cfg["totp_secret"] = data.get("totp_secret", "").strip()
+        if "email" in data and str(data.get("email") or "").strip():
+            cfg["email"] = str(data.get("email") or "").strip()
+        email_pwd_in = str(data.get("email_password") or "").strip()
+        if email_pwd_in and email_pwd_in != "***":
+            cfg["email_password"] = email_pwd_in
+        if "inside_account" in data and str(data.get("inside_account") or "").strip():
+            cfg["inside_account"] = str(data.get("inside_account") or "").strip()
+        inside_pwd_in = str(data.get("inside_password") or "").strip()
+        if inside_pwd_in and inside_pwd_in != "***":
+            cfg["inside_password"] = inside_pwd_in
+        if "use_inside_otp" in data:
+            cfg["use_inside_otp"] = bool(data.get("use_inside_otp", True))
+        totp_in = str(data.get("totp_secret") or "").strip()
+        if totp_in and totp_in != "***":
+            cfg["totp_secret"] = totp_in
+
+        # Bảo đảm không dùng chuỗi che "***" khi đăng nhập
+        active_acc = account_manager.get_active_account() or {}
+        if not cfg.get("email_password") or cfg.get("email_password") == "***":
+            cfg["email_password"] = active_acc.get("email_password", "")
+        if not cfg.get("inside_password") or cfg.get("inside_password") == "***":
+            cfg["inside_password"] = active_acc.get("inside_password", "")
+        if not cfg.get("totp_secret") or cfg.get("totp_secret") == "***":
+            cfg["totp_secret"] = active_acc.get("totp_secret", "")
 
     save_user_config(cfg)
 

@@ -165,6 +165,50 @@ class TestA2bSecurity(unittest.TestCase):
                     f"Operational/read route {method} {path} should be allowed for logged-in User, got {resp.status_code}",
                 )
 
+    def test_04_api_login_ignores_masked_password_stars(self):
+        admin_user = {"email": "admin@fpt.net", "role": "Admin", "name": "Admin"}
+        real_acc = {
+            "id": "acc1",
+            "email": "acc1@fpt.net",
+            "email_password": "real_email_pw_value",
+            "inside_account": "acc1_inside",
+            "inside_password": "real_inside_pw_value",
+            "use_inside_otp": True,
+            "totp_secret": "JBSWY3DPEHPK3PXP",
+            "is_default": True,
+        }
+        saved_cfg = {}
+
+        def fake_save(cfg):
+            saved_cfg.update(cfg)
+
+        with (
+            patch.object(flask_app_module, "_verify_current_session", return_value=(admin_user, None)),
+            patch.object(flask_app_module, "load_user_config", return_value=dict(real_acc)),
+            patch.object(flask_app_module, "save_user_config", side_effect=fake_save),
+            patch.object(flask_app_module.account_manager, "get_active_account", return_value=dict(real_acc)),
+            patch.object(flask_app_module, "login", return_value=(True, "ok")),
+            patch.object(flask_app_module, "force_kill_driver"),
+        ):
+            resp = self.client.post(
+                "/api/login",
+                json={
+                    "mode": "custom",
+                    "otp_method": "auto",
+                    "email": "acc1@fpt.net",
+                    "email_password": "***",
+                    "inside_account": "acc1_inside",
+                    "inside_password": "***",
+                    "totp_secret": "",
+                    "force_relogin": False,
+                },
+                headers={"Origin": "http://localhost"},
+            )
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(saved_cfg.get("email_password"), "real_email_pw_value")
+            self.assertEqual(saved_cfg.get("inside_password"), "real_inside_pw_value")
+            self.assertEqual(saved_cfg.get("totp_secret"), "JBSWY3DPEHPK3PXP")
+
 
 if __name__ == "__main__":
     unittest.main()
