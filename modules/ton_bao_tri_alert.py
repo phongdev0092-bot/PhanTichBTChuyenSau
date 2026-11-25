@@ -445,30 +445,152 @@ def _translate_legacy_uid(
     return None
 
 
+def _load_local_sheet_staff_maps() -> tuple[dict[str, str], dict[str, str]]:
+    """Đọc fallback accountZaloMap & employeeNameMap từ runtime/zalo_alert/sheet-contracts.json."""
+    path = os.path.join(_get_runtime_dir(), "sheet-contracts.json")
+    if not os.path.isfile(path):
+        return {}, {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            return {}, {}
+        acc_map = raw.get("accountZaloMap") if isinstance(raw.get("accountZaloMap"), dict) else {}
+        emp_map = raw.get("employeeNameMap") if isinstance(raw.get("employeeNameMap"), dict) else {}
+        return (
+            {str(k).strip().lower(): str(v).strip() for k, v in acc_map.items() if str(k).strip() and str(v).strip()},
+            {str(k).strip().lower(): str(v).strip() for k, v in emp_map.items() if str(k).strip() and str(v).strip()},
+        )
+    except Exception:
+        return {}, {}
+
+
+def _resolve_fallback_member(
+    members: list[dict[str, Any]],
+    legacy_uid_names: dict[str, Any],
+    eff_fb_uid: str,
+    eff_fb_name: str,
+) -> tuple[str, str]:
+    if eff_fb_uid:
+        direct_fb = next((m for m in members if str(m.get("id") or "") == eff_fb_uid), None)
+        if direct_fb:
+            return str(direct_fb["id"]), direct_fb.get("displayName") or direct_fb.get("zaloName") or eff_fb_name
+        translated_fb = _translate_legacy_uid(eff_fb_uid, members, legacy_uid_names)
+        if translated_fb:
+            return translated_fb["uid"], translated_fb["displayName"]
+
+    fb_by_name, _ = _find_member_by_name_in_group(eff_fb_name, members)
+    if fb_by_name:
+        return fb_by_name["uid"], fb_by_name["displayName"]
+
+    return (eff_fb_uid if re.fullmatch(r"\d{5,30}", eff_fb_uid) else ""), eff_fb_name
+
+
 def resolve_staff_member(
-    full_name: str,
     account_name: str,
     member_ctx: dict[str, Any],
     fallback_uid: str = "",
     fallback_name: str = "",
 ) -> dict[str, Any]:
     """
-    Khớp nhân sự của ca Tồn Bảo Trì với thành viên trong nhóm Zalo nhận tin.
-    Trả về: { uid, displayName, matchedInGroup, isFallback, matchTier }.
+    Khớp nhân sự từ cột S (`Nhân sự` / Inside Account — TUYỆT ĐỐI không dùng cột `Tên đầy đủ` vì đó là Tên Khách Hàng):
+    - Nếu cột S TRỐNG (chưa phân công): tag người dự phòng (mặc định @Phong Nguyễn).
+    - Nếu cột S CÓ GIÁ TRỊ (đã phân công):
+      1. Tra cột S trong Google Sheet (GID 1939803573: cột H KTV Chính -> cột V ID_ZALO),
+         khớp trực tiếp UID hoặc dịch UID cũ qua legacy-uid-names sang UID thực của nhóm Zalo hiện tại.
+      2. Tra cột S trong Employee Sheet (Inside Account -> Họ Tên NV), khớp qua ktv-map & 5 bậc tên trong nhóm.
+      3. Thử khớp trực tiếp chuỗi cột S trong ktv-map / thành viên nhóm.
+      4. Không khớp -> tag người dự phòng (@Phong Nguyễn hoặc quản lý chi nhánh chọn).
     """
     members: list[dict[str, Any]] = member_ctx.get("members") or []
     manual_map: dict[str, str] = member_ctx.get("manualMap") or {}
     legacy_uid_names: dict[str, Any] = member_ctx.get("legacyUidNames") or {}
 
-    candidates = []
-    if _is_non_empty(full_name):
-        candidates.append(str(full_name).strip())
-    if _is_non_empty(account_name):
-        acc = str(account_name).strip()
-        if acc not in candidates:
-            candidates.append(acc)
+    account_zalo_map_raw = member_ctx.get("accountZaloMap")
+    employee_name_map_raw = member_ctx.get("employeeNameMap")
+    if account_zalo_map_raw is None or employee_name_map_raw is None:
+        local_acc, local_emp = _load_local_sheet_staff_maps()
+        account_zalo_map = (
+            {str(k).strip().lower(): str(v).strip() for k, v in account_zalo_map_raw.items()}
+            if isinstance(account_zalo_map_raw, dict)
+            else local_acc
+        )
+        employee_name_map = (
+            {str(k).strip().lower(): str(v).strip() for k, v in employee_name_map_raw.items()}
+            if isinstance(employee_name_map_raw, dict)
+            else local_emp
+        )
+    else:
+        account_zalo_map = {str(k).strip().lower(): str(v).strip() for k, v in account_zalo_map_raw.items()}
+        employee_name_map = {str(k).strip().lower(): str(v).strip() for k, v in employee_name_map_raw.items()}
 
-    # 1. Thử manualMap (ktv-map.json) + dịch UID cũ -> thành viên nhóm hiện tại
+    eff_fb_uid = str(fallback_uid or member_ctx.get("fallbackUid") or "").strip()
+    eff_fb_name = str(fallback_name or member_ctx.get("fallbackName") or "Phong Nguyễn").strip() or "Phong Nguyễn"
+
+    # TH chưa phân công (cột S trống) -> tag thẳng người dự phòng (@Phong Nguyễn)
+    if not _is_non_empty(account_name):
+        fb_uid_res, fb_name_res = _resolve_fallback_member(members, legacy_uid_names, eff_fb_uid, eff_fb_name)
+        return {
+            "uid": fb_uid_res,
+            "displayName": fb_name_res,
+            "matchedInGroup": False,
+            "isFallback": True,
+            "isUnassigned": True,
+            "matchTier": 0,
+            "matchSource": "unassigned_fallback",
+            "staffDisplayName": "",
+        }
+
+    acc_raw = str(account_name).strip()
+    acc_key = acc_raw.lower()
+    emp_full_name = employee_name_map.get(acc_key, "").strip()
+    staff_display = emp_full_name or acc_raw
+
+    # BƯỚC 1 (Ưu tiên cao nhất): Đối chiếu cột S với Google Sheet GID 1939803573 (cột H -> cột V ID_ZALO)
+    sheet_uid = account_zalo_map.get(acc_key, "").strip()
+    if sheet_uid:
+        direct = next((m for m in members if str(m.get("id") or "") == sheet_uid), None)
+        if direct:
+            return {
+                "uid": str(direct["id"]),
+                "displayName": direct.get("displayName") or direct.get("zaloName") or staff_display,
+                "matchedInGroup": True,
+                "isFallback": False,
+                "isUnassigned": False,
+                "matchTier": 1,
+                "matchSource": "sheet_uid",
+                "staffDisplayName": staff_display,
+            }
+        translated = _translate_legacy_uid(sheet_uid, members, legacy_uid_names)
+        if translated:
+            return {
+                "uid": translated["uid"],
+                "displayName": translated["displayName"],
+                "matchedInGroup": True,
+                "isFallback": False,
+                "isUnassigned": False,
+                "matchTier": 1,
+                "matchSource": "sheet_uid_translated",
+                "staffDisplayName": staff_display,
+            }
+        if not members:
+            return {
+                "uid": sheet_uid,
+                "displayName": staff_display,
+                "matchedInGroup": False,
+                "isFallback": False,
+                "isUnassigned": False,
+                "matchTier": 1,
+                "matchSource": "sheet_uid_raw",
+                "staffDisplayName": staff_display,
+            }
+
+    # BƯỚC 2: Đối chiếu Họ Tên NV (từ Employee Sheet) & Account trong ktv-map.json + 5 bậc tên trong nhóm
+    candidates = []
+    if emp_full_name:
+        candidates.append(emp_full_name)
+    candidates.append(acc_raw)
+
     for cand in candidates:
         cand_norm = strip_accents(cand)
         for map_key, uid in manual_map.items():
@@ -481,7 +603,10 @@ def resolve_staff_member(
                         "displayName": direct.get("displayName") or direct.get("zaloName") or cand,
                         "matchedInGroup": True,
                         "isFallback": False,
+                        "isUnassigned": False,
                         "matchTier": 1,
+                        "matchSource": "ktv_map",
+                        "staffDisplayName": staff_display,
                     }
                 translated = _translate_legacy_uid(uid_str, members, legacy_uid_names)
                 if translated:
@@ -490,18 +615,12 @@ def resolve_staff_member(
                         "displayName": translated["displayName"],
                         "matchedInGroup": True,
                         "isFallback": False,
+                        "isUnassigned": False,
                         "matchTier": 1,
-                    }
-                if not members:
-                    return {
-                        "uid": uid_str,
-                        "displayName": cand,
-                        "matchedInGroup": False,
-                        "isFallback": False,
-                        "matchTier": 1,
+                        "matchSource": "ktv_map_translated",
+                        "staffDisplayName": staff_display,
                     }
 
-    # 2–5. Khớp trực tiếp theo tên trong danh sách thành viên nhóm
     for cand in candidates:
         found, tier = _find_member_by_name_in_group(cand, members)
         if found:
@@ -510,49 +629,23 @@ def resolve_staff_member(
                 "displayName": found["displayName"],
                 "matchedInGroup": True,
                 "isFallback": False,
+                "isUnassigned": False,
                 "matchTier": tier,
+                "matchSource": "sheet_emp_name" if cand == emp_full_name else "group_name_match",
+                "staffDisplayName": staff_display,
             }
 
-    # Fallback: Người nhận dự phòng do chi nhánh chọn, hoặc mặc định từ sidecar (Phong Nguyễn)
-    eff_fb_uid = str(fallback_uid or member_ctx.get("fallbackUid") or "").strip()
-    eff_fb_name = str(fallback_name or member_ctx.get("fallbackName") or "Phong Nguyễn").strip() or "Phong Nguyễn"
-
-    if eff_fb_uid:
-        direct_fb = next((m for m in members if str(m.get("id") or "") == eff_fb_uid), None)
-        if direct_fb:
-            return {
-                "uid": str(direct_fb["id"]),
-                "displayName": direct_fb.get("displayName") or direct_fb.get("zaloName") or eff_fb_name,
-                "matchedInGroup": False,
-                "isFallback": True,
-                "matchTier": 0,
-            }
-        translated_fb = _translate_legacy_uid(eff_fb_uid, members, legacy_uid_names)
-        if translated_fb:
-            return {
-                "uid": translated_fb["uid"],
-                "displayName": translated_fb["displayName"],
-                "matchedInGroup": False,
-                "isFallback": True,
-                "matchTier": 0,
-            }
-
-    fb_by_name, _ = _find_member_by_name_in_group(eff_fb_name, members)
-    if fb_by_name:
-        return {
-            "uid": fb_by_name["uid"],
-            "displayName": fb_by_name["displayName"],
-            "matchedInGroup": False,
-            "isFallback": True,
-            "matchTier": 0,
-        }
-
+    # BƯỚC 3: Đã phân công nhưng nhân sự không thuộc nhóm Zalo này -> fallback người dự phòng
+    fb_uid_res, fb_name_res = _resolve_fallback_member(members, legacy_uid_names, eff_fb_uid, eff_fb_name)
     return {
-        "uid": eff_fb_uid if re.fullmatch(r"\d{5,30}", eff_fb_uid) else "",
-        "displayName": eff_fb_name,
+        "uid": fb_uid_res,
+        "displayName": fb_name_res,
         "matchedInGroup": False,
         "isFallback": True,
+        "isUnassigned": False,
         "matchTier": 0,
+        "matchSource": "fallback",
+        "staffDisplayName": staff_display,
     }
 
 
@@ -908,9 +1001,11 @@ def build_ton_alert_messages(
         if c.get("nguon_tao"):
             b.append(f"📌 Nguồn tạo: {c['nguon_tao']}\n")
 
-        staff_name = c.get("ten_day_du") or c.get("nhan_su") or ""
+        staff_name = c.get("staff_display_name") or c.get("nhan_su") or ""
         mention = c.get("mention") or {}
-        if staff_name and mention.get("isFallback"):
+        if c.get("is_unassigned"):
+            b.append("👤 Nhân sự: Chưa phân công (cột S trống) → báo quản lý phân công\n")
+        elif staff_name and mention.get("isFallback"):
             b.append(f"👤 Nhân sự trên phiếu: {staff_name} (chưa khớp nhóm → báo quản lý)\n")
 
         b.append("\n👉 Yêu cầu ")
@@ -973,8 +1068,10 @@ def build_ton_alert_messages(
                     f" — Hẹn đỏ: {_short_day_month(c['ngay_hen_do'])} ({c['mui_hen_do']}) · Quá {format_duration_vi(c.get('overdue_minutes') or 0)} | "
                 )
                 b.add_mention(m.get("uid", ""), m.get("displayName", "Phong Nguyễn"))
-                if m.get("isFallback") and (c.get("ten_day_du") or c.get("nhan_su")):
-                    b.append(f" [{c.get('ten_day_du') or c.get('nhan_su')}]")
+                if c.get("is_unassigned"):
+                    b.append(" [chưa phân công]")
+                elif m.get("isFallback") and (c.get("staff_display_name") or c.get("nhan_su")):
+                    b.append(f" [{c.get('staff_display_name') or c.get('nhan_su')}]")
                 b.append("\n")
 
         if warn_list:
@@ -993,8 +1090,10 @@ def build_ton_alert_messages(
                     f" — Hẹn đỏ: {_short_day_month(c['ngay_hen_do'])} ({c['mui_hen_do']}) · {rem_txt} | "
                 )
                 b.add_mention(m.get("uid", ""), m.get("displayName", "Phong Nguyễn"))
-                if m.get("isFallback") and (c.get("ten_day_du") or c.get("nhan_su")):
-                    b.append(f" [{c.get('ten_day_du') or c.get('nhan_su')}]")
+                if c.get("is_unassigned"):
+                    b.append(" [chưa phân công]")
+                elif m.get("isFallback") and (c.get("staff_display_name") or c.get("nhan_su")):
+                    b.append(f" [{c.get('staff_display_name') or c.get('nhan_su')}]")
                 b.append("\n")
 
         b.append("\n👉 Yêu cầu các KTV được gắn thẻ ưu tiên xử lý dứt điểm trước mốc Hẹn Đỏ!")
@@ -1051,8 +1150,10 @@ def build_ton_alert_messages(
                     f" | Tạo: {_short_date_hm(c['tg_tao'])} · Quá {format_duration_vi(c.get('overdue_minutes') or 0)} | {c['nguon_tao']} | "
                 )
                 b.add_mention(m.get("uid", ""), m.get("displayName", "Phong Nguyễn"))
-                if m.get("isFallback") and (c.get("ten_day_du") or c.get("nhan_su")):
-                    b.append(f" [{c.get('ten_day_du') or c.get('nhan_su')}]")
+                if c.get("is_unassigned"):
+                    b.append(" [chưa phân công]")
+                elif m.get("isFallback") and (c.get("staff_display_name") or c.get("nhan_su")):
+                    b.append(f" [{c.get('staff_display_name') or c.get('nhan_su')}]")
                 b.append("\n")
 
         if warn_list:
@@ -1070,8 +1171,10 @@ def build_ton_alert_messages(
                     f" | Tạo: {_short_date_hm(c['tg_tao'])} · Còn {format_duration_vi(c.get('remaining_minutes') or 0)} (hạn {dl_hm}) | {c['nguon_tao']} | "
                 )
                 b.add_mention(m.get("uid", ""), m.get("displayName", "Phong Nguyễn"))
-                if m.get("isFallback") and (c.get("ten_day_du") or c.get("nhan_su")):
-                    b.append(f" [{c.get('ten_day_du') or c.get('nhan_su')}]")
+                if c.get("is_unassigned"):
+                    b.append(" [chưa phân công]")
+                elif m.get("isFallback") and (c.get("staff_display_name") or c.get("nhan_su")):
+                    b.append(f" [{c.get('staff_display_name') or c.get('nhan_su')}]")
                 b.append("\n")
 
         if ontime_list:
@@ -1086,8 +1189,10 @@ def build_ton_alert_messages(
                     f" | Tạo: {_short_date_hm(c['tg_tao'])} · Còn {format_duration_vi(c.get('remaining_minutes') or 0)} (hạn {dl_hm}) | {c['nguon_tao']} | "
                 )
                 b.add_mention(m.get("uid", ""), m.get("displayName", "Phong Nguyễn"))
-                if m.get("isFallback") and (c.get("ten_day_du") or c.get("nhan_su")):
-                    b.append(f" [{c.get('ten_day_du') or c.get('nhan_su')}]")
+                if c.get("is_unassigned"):
+                    b.append(" [chưa phân công]")
+                elif m.get("isFallback") and (c.get("staff_display_name") or c.get("nhan_su")):
+                    b.append(f" [{c.get('staff_display_name') or c.get('nhan_su')}]")
                 b.append("\n")
 
         b.append("\n👉 Yêu cầu các KTV ưu tiên kiểm tra và hoàn tất trong hạn 120 phút!")
@@ -1263,17 +1368,23 @@ def evaluate_ton_alerts(
             continue
 
         mention = resolve_staff_member(
-            item["ten_day_du"],
             item["nhan_su"],
             ctx,
             fallback_uid=cfg.get("fallback_zalo_id", ""),
             fallback_name=cfg.get("fallback_zalo_name", ""),
         )
         item["mention"] = mention
+        item["is_unassigned"] = bool(mention.get("isUnassigned"))
+        item["staff_display_name"] = str(mention.get("staffDisplayName") or "")
 
+        # Nếu bật "Chỉ lấy ca của KTV thuộc nhóm Zalo":
+        # - Luôn GIỮ ca ĐÃ PHÂN CÔNG mà KTV khớp thành viên trong nhóm (qua Sheet ID_ZALO / ktv-map / tên NV).
+        # - Luôn GIỮ ca CHƯA PHÂN CÔNG (cột S trống) nếu thuộc các Block người dùng đã chọn -> tag @Phong Nguyễn!
         if only_group and not mention["matchedInGroup"]:
-            excluded_by_group_members += 1
-            continue
+            keep_unassigned_in_selected_blocks = bool(item["is_unassigned"] and len(blocks_filter) > 0)
+            if not keep_unassigned_in_selected_blocks:
+                excluded_by_group_members += 1
+                continue
 
         should_send, dedup_reason = evaluate_dedup_decision(
             item,
@@ -1335,6 +1446,11 @@ def evaluate_ton_alerts(
     summary["totalDueCases"] = len(due_cases)
     summary["totalMessages"] = len(messages)
 
+    sheet_accounts_count = len(ctx.get("accountZaloMap") or {})
+    if sheet_accounts_count == 0:
+        local_acc, _ = _load_local_sheet_staff_maps()
+        sheet_accounts_count = len(local_acc)
+
     return {
         "config": cfg,
         "meta": {
@@ -1346,6 +1462,8 @@ def evaluate_ton_alerts(
             "targetGroupId": target_group_id,
             "targetGroupName": target_group_name,
             "groupMembersCount": members_available,
+            "sheetAccountsCount": sheet_accounts_count,
+            "selectedBlocksCount": len(blocks_filter),
             "onlyGroupMembersWarning": bool(only_group and members_available == 0),
         },
         "summary": summary,

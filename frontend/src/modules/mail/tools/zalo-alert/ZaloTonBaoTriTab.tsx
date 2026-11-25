@@ -192,7 +192,7 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
   const [stageFilter, setStageFilter] = useState<'ALL' | 'overdue' | 'warn' | 'on_time' | 'upcoming'>('ALL')
   const [caseSearch, setCaseSearch] = useState('')
   const [blockSearch, setBlockSearch] = useState('')
-  const [showBlockPicker, setShowBlockPicker] = useState(false)
+  const [showBlockPicker, setShowBlockPicker] = useState(true)
 
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [confirmIgnoreDedup, setConfirmIgnoreDedup] = useState(false)
@@ -212,7 +212,9 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
         if (res.syncError) {
           toast.warning(res.syncError)
         } else {
-          toast.success(`Đã đồng bộ ${res.members?.length ?? 0} thành viên nhóm Zalo`)
+          toast.success(
+            `Đã đồng bộ ${res.members?.length ?? 0} thành viên nhóm Zalo & ${res.sheetAccountsCount ?? 0} KTV từ Sheet`
+          )
         }
       }
     } else if (refresh) {
@@ -309,23 +311,23 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
   }
 
   const togglePartner = (name: string) => {
-    setCfg((prev) => {
-      const exists = prev.partners.includes(name)
-      return {
-        ...prev,
-        partners: exists ? prev.partners.filter((x) => x !== name) : [...prev.partners, name],
-      }
-    })
+    const exists = cfg.partners.includes(name)
+    const nextCfg: TonAlertConfig = {
+      ...cfg,
+      partners: exists ? cfg.partners.filter((x) => x !== name) : [...cfg.partners, name],
+    }
+    setCfg(nextCfg)
+    void runPreview(nextCfg, ignoreDedupPreview)
   }
 
   const toggleBlock = (name: string) => {
-    setCfg((prev) => {
-      const exists = prev.blocks.includes(name)
-      return {
-        ...prev,
-        blocks: exists ? prev.blocks.filter((x) => x !== name) : [...prev.blocks, name],
-      }
-    })
+    const exists = cfg.blocks.includes(name)
+    const nextCfg: TonAlertConfig = {
+      ...cfg,
+      blocks: exists ? cfg.blocks.filter((x) => x !== name) : [...cfg.blocks, name],
+    }
+    setCfg(nextCfg)
+    void runPreview(nextCfg, ignoreDedupPreview)
   }
 
   const handleSaveConfig = async () => {
@@ -409,7 +411,7 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
       if (caseTypeFilter !== 'ALL' && c.case_type !== caseTypeFilter) return false
       if (stageFilter !== 'ALL' && c.stage !== stageFilter) return false
       if (q) {
-        const hay = `${c.so_hd} ${c.ten_day_du} ${c.nhan_su} ${c.block} ${c.nguon_tao} ${c.mention?.displayName || ''}`.toLowerCase()
+        const hay = `${c.so_hd} ${c.staff_display_name || ''} ${c.nhan_su} ${c.block} ${c.nguon_tao} ${c.mention?.displayName || ''}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
@@ -537,7 +539,11 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
             </select>
             <p className="text-[11px] text-muted-foreground">
               Nhóm nhận: <strong className="text-foreground">{effectiveGroupLabel}</strong> ·{' '}
-              {membersList.length} thành viên đã đồng bộ.
+              {membersList.length} thành viên · Sheet KTV:{' '}
+              <strong className="text-foreground">
+                {groupMembersInfo?.sheetAccountsCount ?? meta?.sheetAccountsCount ?? 0}
+              </strong>{' '}
+              account.
             </p>
           </div>
 
@@ -600,7 +606,11 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                   <button
                     type="button"
                     className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
-                    onClick={() => setCfg((p) => ({ ...p, partners: [], blocks: [] }))}
+                    onClick={() => {
+                      const nextCfg = { ...cfg, partners: [], blocks: [] }
+                      setCfg(nextCfg)
+                      void runPreview(nextCfg, ignoreDedupPreview)
+                    }}
                   >
                     Bỏ lọc
                   </button>
@@ -608,13 +618,23 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
               </div>
             </div>
 
+            {cfg.blocks.length === 0 && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                ⚠ <strong>Chưa chọn Block nào</strong> — hiện đang lấy <strong>toàn bộ chi nhánh ({cfg.branch})</strong>. Hãy tick chọn đúng các Block của team bạn trước khi gửi Zalo.
+              </div>
+            )}
+
             {/* Đối tác chips */}
             {(options?.partners || []).length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-muted-foreground">Đối tác:</span>
                 <button
                   type="button"
-                  onClick={() => setCfg((p) => ({ ...p, partners: [] }))}
+                  onClick={() => {
+                    const nextCfg = { ...cfg, partners: [] }
+                    setCfg(nextCfg)
+                    void runPreview(nextCfg, ignoreDedupPreview)
+                  }}
                   className={cn(
                     'rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors',
                     cfg.partners.length === 0
@@ -680,7 +700,11 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                     size="sm"
                     variant="ghost"
                     className="h-7 px-2 text-[11px]"
-                    onClick={() => setCfg((p) => ({ ...p, blocks: [] }))}
+                    onClick={() => {
+                      const nextCfg = { ...cfg, blocks: [] }
+                      setCfg(nextCfg)
+                      void runPreview(nextCfg, ignoreDedupPreview)
+                    }}
                   >
                     Tất cả
                   </Button>
@@ -718,16 +742,20 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
               <input
                 type="checkbox"
                 checked={cfg.only_group_members}
-                onChange={(e) => setCfg((p) => ({ ...p, only_group_members: e.target.checked }))}
+                onChange={(e) => {
+                  const nextCfg = { ...cfg, only_group_members: e.target.checked }
+                  setCfg(nextCfg)
+                  void runPreview(nextCfg, ignoreDedupPreview)
+                }}
                 className="mt-0.5 h-4 w-4 rounded border-input accent-primary"
               />
               <div className="space-y-0.5">
                 <span className="block text-xs font-semibold text-foreground">
-                  Chỉ lấy ca của nhân sự nằm trong nhóm Zalo nhận tin
+                  Chỉ lấy ca của KTV thuộc nhóm Zalo (+ giữ ca chưa phân công trong Block đã chọn)
                 </span>
                 <span className="block text-[11px] text-muted-foreground">
-                  Tự đối chiếu cột <em>Tên đầy đủ / Nhân sự</em> với {membersList.length} thành viên của nhóm{' '}
-                  <strong>{effectiveGroupLabel}</strong> — rất gọn khi mỗi đội dùng 1 nhóm Zalo riêng.
+                  <strong>Đã phân công (cột S có giá trị):</strong> đối chiếu Sheet <code>ID_ZALO</code> &amp; {membersList.length} thành viên nhóm <strong>{effectiveGroupLabel}</strong> để tag đúng KTV.{' '}
+                  <strong>Chưa phân công (cột S trống)</strong> trong Block đã chọn: luôn giữ lại &amp; tag người dự phòng.
                 </span>
               </div>
             </label>
@@ -1218,18 +1246,37 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                           </div>
                         </td>
                         <td className="px-2.5 py-2 text-[11px]">
-                          <div className="font-medium text-foreground">{c.ten_day_du || c.nhan_su || '—'}</div>
+                          {c.is_unassigned ? (
+                            <div className="font-medium text-amber-700 dark:text-amber-300">
+                              Chưa phân công (cột S trống)
+                            </div>
+                          ) : (
+                            <div>
+                              <div className="font-medium text-foreground">
+                                {c.staff_display_name || c.nhan_su || '—'}
+                              </div>
+                              {c.nhan_su && c.staff_display_name && c.staff_display_name !== c.nhan_su && (
+                                <div className="font-mono text-[10px] text-muted-foreground">{c.nhan_su}</div>
+                              )}
+                            </div>
+                          )}
                           {c.mention && (
                             <span
                               className={cn(
-                                'inline-block rounded px-1 py-0.5 text-[10.5px] font-semibold',
+                                'mt-0.5 inline-block rounded px-1 py-0.5 text-[10.5px] font-semibold',
                                 c.mention.isFallback
                                   ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                                   : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
                               )}
                             >
                               @{c.mention.displayName}
-                              {c.mention.isFallback ? ' (dự phòng)' : ''}
+                              {c.mention.isUnassigned
+                                ? ' (chưa phân công)'
+                                : c.mention.isFallback
+                                  ? ' (dự phòng)'
+                                  : c.mention.matchSource?.startsWith('sheet_uid')
+                                    ? ' · Sheet'
+                                    : ''}
                             </span>
                           )}
                         </td>
@@ -1293,11 +1340,23 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
               <strong className="text-foreground">{effectiveGroupLabel}</strong>
             </div>
             <div className="flex justify-between">
+              <span className="text-muted-foreground">Phạm vi Block:</span>
+              <strong className="text-foreground">
+                {cfg.blocks.length > 0 ? `${cfg.blocks.length} Block đã chọn` : `Tất cả Block (${cfg.branch})`}
+              </strong>
+            </div>
+            <div className="flex justify-between">
               <span className="text-muted-foreground">Số ca / tin dự kiến (tôn trọng chống trùng):</span>
               <strong className="text-foreground">
                 {summary?.totalDueCases ?? 0} ca → {preview?.messages?.length ?? 0} tin
               </strong>
             </div>
+            {cfg.blocks.length === 0 && (
+              <div className="flex items-start gap-1.5 rounded border border-red-500/40 bg-red-500/10 p-2 text-[11px] text-red-700 dark:text-red-300">
+                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>Bạn đang để <strong>Tất cả Block</strong> của {cfg.branch}! Nếu chỉ muốn gửi cho khu vực của team mình, hãy bấm Hủy và chọn đúng Block trước.</span>
+              </div>
+            )}
             {meta?.isStale && (
               <div className="flex items-start gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-800 dark:text-amber-300">
                 <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />

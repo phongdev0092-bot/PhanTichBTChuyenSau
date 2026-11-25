@@ -56,13 +56,16 @@ async function fetchEmployeeAccountNameMap() {
     }
 }
 
-function attachContractMeta(map, contractNames = {}) {
+function attachContractMeta(map, contractNames = {}, accountZaloMap = {}, employeeNameMap = {}) {
     map.contractNames = new Map(Object.entries(contractNames || {}));
+    map.accountZaloMap = accountZaloMap || {};
+    map.employeeNameMap = employeeNameMap || {};
     return map;
 }
 
 /**
- * Tải Google Sheet mới nhất và lưu ra sheet-contracts.json (gồm cả ID_ZALO cột V và tên KTV Chính cột H).
+ * Tải Google Sheet mới nhất và lưu ra sheet-contracts.json
+ * (gồm contracts, contractNames, accountZaloMap: KTV Chính cột H -> ID_ZALO cột V, và employeeNameMap: Inside Account -> Họ Tên NV).
  */
 export async function syncSheetToCache() {
     const url = `https://docs.google.com/spreadsheets/d/${config.sheet.id}/export?format=csv&gid=${config.sheet.gid}`;
@@ -75,6 +78,7 @@ export async function syncSheetToCache() {
     const lines = csv.split(/\r?\n/).filter(Boolean);
     const contracts = {};
     const contractNames = {};
+    const accountZaloMap = {};
 
     for (let i = 1; i < lines.length; i++) {
         const cols = parseCsvLine(lines[i]);
@@ -87,6 +91,9 @@ export async function syncSheetToCache() {
         if (contract && ktvAcc) {
             contractNames[contract] = accToName[ktvAcc] || ktvAcc;
         }
+        if (ktvAcc && /^\d+$/.test(zaloId) && !accountZaloMap[ktvAcc]) {
+            accountZaloMap[ktvAcc] = zaloId;
+        }
     }
 
     const payload = {
@@ -94,6 +101,8 @@ export async function syncSheetToCache() {
         total: Object.keys(contracts).length,
         contracts,
         contractNames,
+        accountZaloMap,
+        employeeNameMap: accToName || {},
     };
 
     try {
@@ -103,7 +112,7 @@ export async function syncSheetToCache() {
         // Bỏ qua nếu chạy trên môi trường read-only
     }
 
-    return attachContractMeta(new Map(Object.entries(contracts)), contractNames);
+    return attachContractMeta(new Map(Object.entries(contracts)), contractNames, accountZaloMap, accToName || {});
 }
 
 /**
@@ -115,11 +124,22 @@ export async function fetchContractZaloMap({ forceRefresh = false } = {}) {
             const raw = await fs.readFile(CACHE_PATH, "utf8");
             const cached = JSON.parse(raw);
             const ageMs = Date.now() - new Date(cached.updatedAt || 0).getTime();
-            if (cached?.contracts && cached?.contractNames && ageMs < CACHE_TTL_MS) {
-                return attachContractMeta(new Map(Object.entries(cached.contracts)), cached.contractNames);
+            if (
+                cached?.contracts &&
+                cached?.contractNames &&
+                cached?.accountZaloMap &&
+                cached?.employeeNameMap &&
+                ageMs < CACHE_TTL_MS
+            ) {
+                return attachContractMeta(
+                    new Map(Object.entries(cached.contracts)),
+                    cached.contractNames,
+                    cached.accountZaloMap,
+                    cached.employeeNameMap
+                );
             }
         } catch {
-            // Chưa có cache hoặc cache cũ chưa có contractNames, tải mới
+            // Chưa có cache hoặc cache cũ chưa có đủ accountZaloMap/employeeNameMap, tải mới
         }
     }
 
@@ -131,13 +151,29 @@ export async function fetchContractZaloMap({ forceRefresh = false } = {}) {
             const raw = await fs.readFile(CACHE_PATH, "utf8");
             const cached = JSON.parse(raw);
             if (cached?.contracts) {
-                return attachContractMeta(new Map(Object.entries(cached.contracts)), cached.contractNames || {});
+                return attachContractMeta(
+                    new Map(Object.entries(cached.contracts)),
+                    cached.contractNames || {},
+                    cached.accountZaloMap || {},
+                    cached.employeeNameMap || {}
+                );
             }
         } catch {
             // Không có cache cũ
         }
         throw err;
     }
+}
+
+/**
+ * Đọc nhanh bảng đối chiếu Inside Account -> ID_ZALO và Họ Tên NV (tự đồng bộ nếu thiếu).
+ */
+export async function fetchStaffSheetMaps({ forceRefresh = false } = {}) {
+    const map = await fetchContractZaloMap({ forceRefresh });
+    return {
+        accountZaloMap: map.accountZaloMap || {},
+        employeeNameMap: map.employeeNameMap || {},
+    };
 }
 
 /**

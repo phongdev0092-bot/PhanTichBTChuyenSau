@@ -8,7 +8,7 @@ import { Zalo, LoginQRCallbackEventType } from "zca-js";
 import { config, RUNTIME_DIR, saveRuntimeOverrides, loadRuntimeOverrides } from "./config.js";
 import { runScanAndNotify } from "./scanner.js";
 import { hasSavedSession, loginZaloFromSession, findGroupByName, sendAlertToGroup } from "./zalo-client.js";
-import { syncSheetToCache } from "./sheet-lookup.js";
+import { syncSheetToCache, fetchStaffSheetMaps } from "./sheet-lookup.js";
 import { loadMemberContext, findMemberForKtv } from "./member-matcher.js";
 import { parseWarningEmail } from "./mail-parser.js";
 import { buildZaloAlertMessage } from "./formatter.js";
@@ -1331,6 +1331,15 @@ const server = http.createServer(async (req, res) => {
             const membersList = cached?.members || (targetGroupId === config.zalo.groupId ? ctx.members : []);
             const resolvedGroupName =
                 cached?.groupName || (targetGroupId === config.zalo.groupId ? config.zalo.groupName : "");
+            let accountZaloMap = {};
+            let employeeNameMap = {};
+            try {
+                const sheetMaps = await fetchStaffSheetMaps({ forceRefresh: refresh });
+                accountZaloMap = sheetMaps.accountZaloMap || {};
+                employeeNameMap = sheetMaps.employeeNameMap || {};
+            } catch {
+                // Best-effort đọc Sheet KTV
+            }
             sendJson(res, 200, {
                 ok: true,
                 groupId: targetGroupId,
@@ -1341,6 +1350,9 @@ const server = http.createServer(async (req, res) => {
                 members: membersList,
                 manualMap: ctx.manualMap || {},
                 legacyUidNames: ctx.legacyUidNames || {},
+                accountZaloMap,
+                employeeNameMap,
+                sheetAccountsCount: Object.keys(accountZaloMap).length,
                 fallbackUid: config.sheet.fallbackZaloId || "",
                 fallbackName: config.sheet.fallbackName || "Phong Nguyễn",
                 liveSendAllowed: LIVE_SEND_ALLOWED,

@@ -287,6 +287,7 @@ export interface TonGroupMembersResponse {
   syncedLive?: boolean
   syncError?: string
   members?: ZaloMemberItem[]
+  sheetAccountsCount?: number
   fallbackUid?: string
   fallbackName?: string
   liveSendAllowed?: boolean
@@ -299,6 +300,8 @@ export interface TonClassifiedCase {
   block: string
   nhan_su: string
   ten_day_du: string
+  staff_display_name?: string
+  is_unassigned?: boolean
   ngay_hen_xanh: string
   mui_hen_xanh: string
   ngay_hen_do: string
@@ -326,7 +329,10 @@ export interface TonClassifiedCase {
     displayName: string
     matchedInGroup: boolean
     isFallback: boolean
+    isUnassigned?: boolean
     matchTier: number
+    matchSource?: string
+    staffDisplayName?: string
   }
 }
 
@@ -352,6 +358,8 @@ export interface TonPreviewMeta {
   targetGroupId: string
   targetGroupName: string
   groupMembersCount: number
+  sheetAccountsCount?: number
+  selectedBlocksCount?: number
   onlyGroupMembersWarning: boolean
 }
 

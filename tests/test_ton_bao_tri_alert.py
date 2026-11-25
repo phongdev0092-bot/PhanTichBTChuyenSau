@@ -83,6 +83,16 @@ class TestTonBaoTriAlertEngine(unittest.TestCase):
             ],
             "manualMap": {"Trần Văn Cường": "555555555"},
             "legacyUidNames": {"555555555": {"displayName": "Hoàng Bình", "zaloName": "Hoang Binh"}},
+            "accountZaloMap": {
+                "an.nm": "100000001",       # Khớp trực tiếp UID từ Sheet GID 1939803573
+                "cuong.tv": "555555555",    # UID cũ trên Sheet -> dịch qua legacyUidNames sang Hoàng Bình
+            },
+            "employeeNameMap": {
+                "an.nm": "Nguyễn Minh An",
+                "binh.lh": "Lê Hoàng Bình",
+                "cuong.tv": "Trần Văn Cường",
+                "ngoai.nv": "Người Ngoài Nhóm",
+            },
             "fallbackUid": "100000099",
             "fallbackName": "Quản Lý Test",
         }
@@ -173,15 +183,24 @@ class TestTonBaoTriAlertEngine(unittest.TestCase):
 
     def test_04_utf16_offsets_and_grouping_behavior(self):
         rows = [
-            # TH2 -> 1 tin riêng
-            _make_row("SGH000101", ten_day_du="Nguyễn Minh An", tg_tao="25/11/2026 09:45:00", nguon_tao="Tao tu Inside"),
-            # TH1 quá hạn + TH1 sắp hạn -> gom thành 1 tin TH1
-            _make_row("SGH000102", ten_day_du="Lê Hoàng Bình", nd="25/11/2026", md="08:00 - 10:00"),
-            _make_row("SGH000103", ten_day_du="Trần Văn Cường", nd="25/11/2026", md="09:00 - 11:00"),
-            # TH3 quá hạn + đúng hẹn -> gom thành 1 tin TH3 (người không khớp -> fallback Quản Lý Test)
+            # TH2 -> 1 tin riêng (cột S = an.nm -> Sheet ID_ZALO 100000001; ten_day_du là Tên Khách Hàng!)
+            _make_row(
+                "SGH000101",
+                ten_day_du="Khách Hàng Alpha",
+                nhan_su="an.nm",
+                tg_tao="25/11/2026 09:45:00",
+                nguon_tao="Tao tu Inside",
+            ),
+            # TH1 quá hạn (binh.lh -> Employee Sheet Họ Tên NV -> Hoàng Bình 100000002)
+            # + TH1 sắp hạn (cuong.tv -> Sheet ID_ZALO cũ 555555555 -> dịch legacy sang Hoàng Bình 100000002)
+            _make_row("SGH000102", ten_day_du="Khách Hàng Beta", nhan_su="binh.lh", nd="25/11/2026", md="08:00 - 10:00"),
+            _make_row("SGH000103", ten_day_du="Khách Hàng Gamma", nhan_su="cuong.tv", nd="25/11/2026", md="09:00 - 11:00"),
+            # TH3 quá hạn (ngoai.nv không có trong nhóm -> fallback Quản Lý Test)
+            # + TH3 chưa phân công (cột S trống -> fallback Quản Lý Test + [chưa phân công])
             _make_row(
                 "SGH000104",
-                ten_day_du="Người Ngoài Nhóm",
+                ten_day_du="Minh An",  # Cố tình đặt tên KH trùng tên KTV để chứng minh KHÔNG lấy Tên đầy đủ!
+                nhan_su="ngoai.nv",
                 nx="25/11/2026",
                 mx="14:00 - 16:00",
                 tg_tao="25/11/2026 08:00:00",
@@ -189,7 +208,8 @@ class TestTonBaoTriAlertEngine(unittest.TestCase):
             ),
             _make_row(
                 "SGH000105",
-                ten_day_du="Nguyễn Minh An",
+                ten_day_du="Khách Hàng Delta",
+                nhan_su="",
                 nx="25/11/2026",
                 mx="14:00 - 16:00",
                 tg_tao="25/11/2026 09:40:00",
@@ -218,22 +238,36 @@ class TestTonBaoTriAlertEngine(unittest.TestCase):
                 self.assertTrue(sliced.startswith("@"), f"Mention lệch UTF-16: got {sliced!r}")
                 self.assertIn(ment["uid"], ("100000001", "100000002", "100000099"))
 
-        # Kiểm tra legacy-uid translation (Trần Văn Cường -> 555555555 -> Hoàng Bình 100000002)
+        # Kiểm tra cột S an.nm -> khớp trực tiếp Sheet ID_ZALO
+        c_an = next(c for c in res["cases"] if c["so_hd"] == "SGH000101")
+        self.assertEqual(c_an["mention"]["uid"], "100000001")
+        self.assertEqual(c_an["mention"]["matchSource"], "sheet_uid")
+
+        # Kiểm tra cột S cuong.tv -> Sheet ID_ZALO cũ 555555555 -> dịch legacy sang Hoàng Bình 100000002
         c_cuong = next(c for c in res["cases"] if c["so_hd"] == "SGH000103")
         self.assertEqual(c_cuong["mention"]["uid"], "100000002")
+        self.assertEqual(c_cuong["mention"]["matchSource"], "sheet_uid_translated")
         self.assertTrue(c_cuong["mention"]["matchedInGroup"])
 
-        # Kiểm tra fallback người dự phòng
+        # Kiểm tra ngoai.nv KHÔNG bị khớp nhầm sang tên KH "Minh An" -> fallback Quản Lý Test
         c_out = next(c for c in res["cases"] if c["so_hd"] == "SGH000104")
         self.assertEqual(c_out["mention"]["uid"], "100000099")
         self.assertTrue(c_out["mention"]["isFallback"])
+        self.assertFalse(c_out["is_unassigned"])
+
+        # Kiểm tra cột S trống -> is_unassigned=True + tag Quản Lý Test + có [chưa phân công] trong tin nhắn
+        c_unassigned = next(c for c in res["cases"] if c["so_hd"] == "SGH000105")
+        self.assertTrue(c_unassigned["is_unassigned"])
+        self.assertEqual(c_unassigned["mention"]["uid"], "100000099")
+        self.assertIn("[chưa phân công]", msgs[2]["msg"])
 
     def test_05_multibranch_scope_filters_and_stale_detection(self):
         old_ts = "2026-11-16T07:00:00+00:00"
         fresh_ts = "2026-11-25T03:20:00+00:00"  # 10:20 VN -> cách 10:30 là 10p
         rows_all = [
-            _make_row("SGH000201", chi_nhanh="SG01", doi_tac="DT-A", block="BLK-01", ten_day_du="Nguyễn Minh An", created_at=fresh_ts),
-            _make_row("SGH000202", chi_nhanh="SG01", doi_tac="DT-B", block="BLK-02", ten_day_du="Người Ngoài Nhóm", created_at=fresh_ts),
+            _make_row("SGH000201", chi_nhanh="SG01", doi_tac="DT-A", block="BLK-01", nhan_su="an.nm", created_at=fresh_ts),
+            _make_row("SGH000202", chi_nhanh="SG01", doi_tac="DT-A", block="BLK-01", nhan_su="", created_at=fresh_ts),
+            _make_row("SGH000203", chi_nhanh="SG01", doi_tac="DT-B", block="BLK-02", nhan_su="ngoai.nv", created_at=fresh_ts),
             _make_row("SG8000301", chi_nhanh="SG8", doi_tac="DT-C", block="BLK-88", created_at=old_ts),
             _make_row("OLD000401", chi_nhanh="", created_at="2026-09-27T01:00:00+00:00"),
         ]
@@ -241,25 +275,37 @@ class TestTonBaoTriAlertEngine(unittest.TestCase):
         opts = ton.get_ton_filter_options(selected_branch="SG01", all_rows_override=rows_all, now_dt=self.now)
         self.assertEqual(opts["legacyEmptyBranchCount"], 1)
         by_branch = {b["name"]: b for b in opts["branches"]}
-        self.assertEqual(by_branch["SG01"]["count"], 2)
+        self.assertEqual(by_branch["SG01"]["count"], 3)
         self.assertFalse(by_branch["SG01"]["isStale"])
         self.assertEqual(by_branch["SG8"]["count"], 1)
         self.assertTrue(by_branch["SG8"]["isStale"])
         self.assertEqual({p["name"] for p in opts["partners"]}, {"DT-A", "DT-B"})
         self.assertEqual({b["name"] for b in opts["blocks"]}, {"BLK-01", "BLK-02"})
 
-        # Lọc theo only_group_members=True -> chỉ giữ ca có KTV thuộc nhóm (Nguyễn Minh An)
         sg01_rows = [r for r in rows_all if r["data"]["chi_nhanh"] == "SG01"]
-        res = ton.evaluate_ton_alerts(
-            cfg_override={"branch": "SG01", "only_group_members": True},
+
+        # Khi chọn Block=["BLK-01"] + only_group_members=True:
+        # -> GIỮ CẢ SGH000201 (an.nm thuộc nhóm) VÀ SGH000202 (chưa phân công thuộc Block đã chọn -> tag Quản Lý Test)!
+        res_blk = ton.evaluate_ton_alerts(
+            cfg_override={"branch": "SG01", "blocks": ["BLK-01"], "only_group_members": True},
             member_ctx=self.member_ctx,
             rows_override=sg01_rows,
             state_override={},
             now_dt=self.now,
         )
-        self.assertEqual(res["summary"]["afterScopeFilter"], 1)
-        self.assertEqual(res["summary"]["excludedByGroupMembers"], 1)
-        self.assertEqual(res["cases"][0]["so_hd"], "SGH000201")
+        self.assertEqual(res_blk["summary"]["afterScopeFilter"], 2)
+        self.assertEqual({c["so_hd"] for c in res_blk["cases"]}, {"SGH000201", "SGH000202"})
+
+        # Khi KHÔNG chọn Block nào + only_group_members=True: chỉ giữ KTV thuộc nhóm (SGH000201)
+        res_all = ton.evaluate_ton_alerts(
+            cfg_override={"branch": "SG01", "blocks": [], "only_group_members": True},
+            member_ctx=self.member_ctx,
+            rows_override=sg01_rows,
+            state_override={},
+            now_dt=self.now,
+        )
+        self.assertEqual(res_all["summary"]["afterScopeFilter"], 1)
+        self.assertEqual(res_all["cases"][0]["so_hd"], "SGH000201")
 
     def test_06_dedup_escalation_and_overdue_repeat(self):
         cfg = ton.load_ton_config()
