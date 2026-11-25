@@ -214,3 +214,164 @@ export interface ZaloLogsResponse {
   pageSize: number
   error?: string
 }
+
+export interface TonAlertConfig {
+  branch: string
+  partners: string[]
+  blocks: string[]
+  only_group_members: boolean
+  group_id: string
+  group_name: string
+  fallback_zalo_id: string
+  fallback_zalo_name: string
+  th1_enabled: boolean
+  th1_warn_minutes: number
+  th2_enabled: boolean
+  th3_enabled: boolean
+  sla_minutes: number
+  sla_warn_remaining_minutes: number
+  overdue_repeat_minutes: number
+  stale_data_minutes: number
+  max_cases_per_message: number
+  auto_on_import: boolean
+  schedule_enabled: boolean
+  schedule_interval_minutes: number
+  dry_run_mode: boolean
+}
+
+export interface TonAlertStatusResponse {
+  ok: boolean
+  error?: string
+  liveSendAllowed?: boolean
+  config?: TonAlertConfig
+  dedupTrackedCount?: number
+  schedulerAlive?: boolean
+  last_run_at?: string | null
+  last_trigger?: string
+  last_mode?: string
+  last_sent?: number
+  last_alertable?: number
+  last_error?: string
+  next_schedule_at?: string | null
+}
+
+export interface TonBranchOption {
+  name: string
+  count: number
+  latestUpdatedAt: string | null
+  ageMinutes: number | null
+  isStale: boolean
+}
+
+export interface TonNamedCountOption {
+  name: string
+  count: number
+}
+
+export interface TonOptionsResponse {
+  ok: boolean
+  error?: string
+  selectedBranch?: string
+  legacyEmptyBranchCount?: number
+  branches?: TonBranchOption[]
+  partners?: TonNamedCountOption[]
+  blocks?: TonNamedCountOption[]
+}
+
+export interface TonGroupMembersResponse {
+  ok: boolean
+  error?: string
+  groupId?: string
+  groupName?: string
+  updatedAt?: string | null
+  syncedLive?: boolean
+  syncError?: string
+  members?: ZaloMemberItem[]
+  fallbackUid?: string
+  fallbackName?: string
+  liveSendAllowed?: boolean
+}
+
+export interface TonClassifiedCase {
+  so_hd: string
+  chi_nhanh: string
+  doi_tac: string
+  block: string
+  nhan_su: string
+  ten_day_du: string
+  ngay_hen_xanh: string
+  mui_hen_xanh: string
+  ngay_hen_do: string
+  mui_hen_do: string
+  tg_tao: string
+  nguon_tao: string
+  do_uu_tien: string
+  kh_giuc: string
+  ton_gio: string
+  case_key: string
+  case_type: 'TH1' | 'TH2' | 'TH3' | 'IGNORED'
+  stage: 'overdue' | 'warn' | 'on_time' | 'upcoming' | 'ignored'
+  status_label: string
+  deadline_iso: string | null
+  deadline_display: string
+  remaining_minutes: number | null
+  overdue_minutes: number | null
+  age_minutes: number | null
+  alert_eligible: boolean
+  is_th4b_merged: boolean
+  should_send: boolean
+  dedup_reason: string
+  mention?: {
+    uid: string
+    displayName: string
+    matchedInGroup: boolean
+    isFallback: boolean
+    matchTier: number
+  }
+}
+
+export interface TonPreviewSummary {
+  th1: { total: number; overdue: number; warn: number; upcoming: number; due: number }
+  th2: { total: number; overdue: number; warn: number; on_time: number; due: number }
+  th3: { total: number; overdue: number; warn: number; on_time: number; due: number }
+  ignored: number
+  totalInBranch: number
+  afterScopeFilter: number
+  excludedByScope: number
+  excludedByGroupMembers: number
+  totalDueCases: number
+  totalMessages: number
+}
+
+export interface TonPreviewMeta {
+  branch: string
+  evaluatedAt: string
+  latestUpdatedAt: string | null
+  dataAgeMinutes: number | null
+  isStale: boolean
+  targetGroupId: string
+  targetGroupName: string
+  groupMembersCount: number
+  onlyGroupMembersWarning: boolean
+}
+
+export interface TonPreviewResponse {
+  ok: boolean
+  error?: string
+  liveSendAllowed?: boolean
+  config?: TonAlertConfig
+  meta?: TonPreviewMeta
+  summary?: TonPreviewSummary
+  cases?: TonClassifiedCase[]
+  messages?: (ZaloPreviewItem & { caseType?: string; caseKeys?: string[] })[]
+}
+
+export interface TonSendResponse extends TonPreviewResponse {
+  dryRun?: boolean
+  sent?: number
+  limited?: boolean
+  sentAt?: string | null
+  partialError?: string | null
+  skipped?: string
+  message?: string
+}

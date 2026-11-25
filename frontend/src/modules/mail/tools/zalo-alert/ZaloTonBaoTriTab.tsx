@@ -1,0 +1,1336 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  AlertTriangle,
+  BellRing,
+  Building2,
+  CheckCircle2,
+  Clock,
+  Database,
+  Eye,
+  Filter,
+  ListChecks,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Users,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
+import { zaloAlertApi } from './api'
+import { ZaloMessagePreview } from './ZaloMessagePreview'
+import type {
+  TonAlertConfig,
+  TonAlertStatusResponse,
+  TonClassifiedCase,
+  TonGroupMembersResponse,
+  TonOptionsResponse,
+  TonPreviewResponse,
+  ZaloGroupItem,
+  ZaloMemberItem,
+} from './types'
+
+interface ZaloTonBaoTriTabProps {
+  liveEnabled: boolean
+  sidecarDown: boolean
+  defaultGroupId: string
+  defaultGroupName: string
+  groups: ZaloGroupItem[]
+  onLoadGroups: () => void
+  onSent: () => void
+}
+
+const DEFAULT_TON_CONFIG: TonAlertConfig = {
+  branch: 'SG01',
+  partners: [],
+  blocks: [],
+  only_group_members: false,
+  group_id: '',
+  group_name: '',
+  fallback_zalo_id: '',
+  fallback_zalo_name: '',
+  th1_enabled: true,
+  th1_warn_minutes: 60,
+  th2_enabled: true,
+  th3_enabled: true,
+  sla_minutes: 120,
+  sla_warn_remaining_minutes: 30,
+  overdue_repeat_minutes: 60,
+  stale_data_minutes: 120,
+  max_cases_per_message: 15,
+  auto_on_import: false,
+  schedule_enabled: false,
+  schedule_interval_minutes: 15,
+  dry_run_mode: true,
+}
+
+function fmtShortTime(iso?: string | null): string {
+  if (!iso) return '—'
+  try {
+    return new Date(iso).toLocaleString('vi-VN', {
+      hour12: false,
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return iso
+  }
+}
+
+function fmtAge(minutes?: number | null): string {
+  if (minutes === null || minutes === undefined) return '—'
+  if (minutes < 60) return `${minutes} phút trước`
+  if (minutes < 24 * 60) {
+    const h = Math.floor(minutes / 60)
+    const m = minutes % 60
+    return m > 0 ? `${h}h${String(m).padStart(2, '0')}p trước` : `${h} giờ trước`
+  }
+  const d = Math.floor(minutes / (24 * 60))
+  return `${d} ngày trước`
+}
+
+function getStageBadge(stage: TonClassifiedCase['stage']) {
+  if (stage === 'overdue') {
+    return {
+      label: 'Quá hẹn',
+      cls: 'border-red-500/40 bg-red-500/15 text-red-700 dark:text-red-300',
+    }
+  }
+  if (stage === 'warn') {
+    return {
+      label: 'Sắp quá hẹn',
+      cls: 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    }
+  }
+  if (stage === 'on_time') {
+    return {
+      label: 'Đúng hẹn (<120p)',
+      cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+    }
+  }
+  if (stage === 'upcoming') {
+    return {
+      label: 'Chưa tới giờ nhắc',
+      cls: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+    }
+  }
+  return {
+    label: 'Bỏ qua',
+    cls: 'border-border bg-muted text-muted-foreground',
+  }
+}
+
+function getCaseTypeBadge(caseType: TonClassifiedCase['case_type'], isTh4b?: boolean) {
+  if (caseType === 'TH1') {
+    return {
+      label: isTh4b ? 'TH 1 (Hẹn Đỏ*)' : 'TH 1 · Hẹn Đỏ',
+      cls: 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300',
+    }
+  }
+  if (caseType === 'TH2') {
+    return {
+      label: 'TH 2 · Trống 4 cột',
+      cls: 'border-orange-500/40 bg-orange-500/15 text-orange-700 dark:text-orange-300',
+    }
+  }
+  if (caseType === 'TH3') {
+    return {
+      label: 'TH 3 · SLA 120p',
+      cls: 'border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
+    }
+  }
+  return {
+    label: 'TH 4a · Không nhắc',
+    cls: 'border-border bg-muted text-muted-foreground',
+  }
+}
+
+export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
+  liveEnabled,
+  sidecarDown,
+  defaultGroupId,
+  defaultGroupName,
+  groups,
+  onLoadGroups,
+  onSent,
+}) => {
+  const [statusData, setStatusData] = useState<TonAlertStatusResponse | null>(null)
+  const [cfg, setCfg] = useState<TonAlertConfig>(DEFAULT_TON_CONFIG)
+  const [savedSnapshot, setSavedSnapshot] = useState<string>('')
+  const [options, setOptions] = useState<TonOptionsResponse | null>(null)
+  const [groupMembersInfo, setGroupMembersInfo] = useState<TonGroupMembersResponse | null>(null)
+
+  const [loadingInit, setLoadingInit] = useState(true)
+  const [loadingOptions, setLoadingOptions] = useState(false)
+  const [loadingMembers, setLoadingMembers] = useState(false)
+  const [savingCfg, setSavingCfg] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [resettingState, setResettingState] = useState(false)
+
+  const [ignoreDedupPreview, setIgnoreDedupPreview] = useState(true)
+  const [preview, setPreview] = useState<TonPreviewResponse | null>(null)
+  const [resultTab, setResultTab] = useState<'messages' | 'cases'>('messages')
+  const [caseTypeFilter, setCaseTypeFilter] = useState<'ALL' | 'TH1' | 'TH2' | 'TH3' | 'IGNORED'>('ALL')
+  const [stageFilter, setStageFilter] = useState<'ALL' | 'overdue' | 'warn' | 'on_time' | 'upcoming'>('ALL')
+  const [caseSearch, setCaseSearch] = useState('')
+  const [blockSearch, setBlockSearch] = useState('')
+  const [showBlockPicker, setShowBlockPicker] = useState(false)
+
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [confirmIgnoreDedup, setConfirmIgnoreDedup] = useState(false)
+
+  const isDirty = useMemo(() => {
+    if (!savedSnapshot) return false
+    return JSON.stringify(cfg) !== savedSnapshot
+  }, [cfg, savedSnapshot])
+
+  const loadGroupMembers = useCallback(async (gid: string, refresh = false) => {
+    setLoadingMembers(true)
+    const res = await zaloAlertApi.getTonGroupMembers(gid || undefined, refresh)
+    setLoadingMembers(false)
+    if (res.ok) {
+      setGroupMembersInfo(res)
+      if (refresh) {
+        if (res.syncError) {
+          toast.warning(res.syncError)
+        } else {
+          toast.success(`Đã đồng bộ ${res.members?.length ?? 0} thành viên nhóm Zalo`)
+        }
+      }
+    } else if (refresh) {
+      toast.error(res.error || 'Không tải được danh sách thành viên nhóm')
+    }
+  }, [])
+
+  const loadOptions = useCallback(async (branch?: string) => {
+    setLoadingOptions(true)
+    const res = await zaloAlertApi.getTonOptions(branch)
+    setLoadingOptions(false)
+    if (res.ok) {
+      setOptions(res)
+    } else {
+      toast.error(res.error || 'Không tải được bộ lọc Chi nhánh / Block từ Supabase')
+    }
+  }, [])
+
+  const runPreview = useCallback(
+    async (overrideCfg?: TonAlertConfig, ignoreDedupVal?: boolean) => {
+      setPreviewing(true)
+      const res = await zaloAlertApi.previewTonAlerts({
+        config: overrideCfg ?? cfg,
+        ignore_dedup: ignoreDedupVal ?? ignoreDedupPreview,
+      })
+      setPreviewing(false)
+      if (res.ok) {
+        setPreview(res)
+      } else {
+        toast.error(res.error || 'Quét thử Tồn Bảo Trì thất bại')
+      }
+    },
+    [cfg, ignoreDedupPreview]
+  )
+
+  useEffect(() => {
+    let active = true
+    const init = async () => {
+      setLoadingInit(true)
+      const cfgRes = await zaloAlertApi.getTonConfig()
+      if (!active) return
+      const loadedCfg = cfgRes.ok && cfgRes.config ? { ...DEFAULT_TON_CONFIG, ...cfgRes.config } : DEFAULT_TON_CONFIG
+      setStatusData(cfgRes)
+      setCfg(loadedCfg)
+      setSavedSnapshot(JSON.stringify(loadedCfg))
+      setLoadingInit(false)
+
+      await Promise.all([
+        loadOptions(loadedCfg.branch),
+        loadGroupMembers(loadedCfg.group_id, false),
+      ])
+      if (!active) return
+      await runPreview(loadedCfg, true)
+    }
+    void init()
+    return () => {
+      active = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const handleBranchChange = async (newBranch: string) => {
+    const nextCfg: TonAlertConfig = {
+      ...cfg,
+      branch: newBranch,
+      partners: [],
+      blocks: [],
+    }
+    setCfg(nextCfg)
+    await loadOptions(newBranch)
+    await runPreview(nextCfg, ignoreDedupPreview)
+  }
+
+  const handleGroupChange = async (newGroupId: string) => {
+    const found = groups.find((g) => g.id === newGroupId)
+    const nextCfg: TonAlertConfig = {
+      ...cfg,
+      group_id: newGroupId,
+      group_name: newGroupId ? found?.name || '' : '',
+      fallback_zalo_id: '',
+      fallback_zalo_name: '',
+    }
+    setCfg(nextCfg)
+    await loadGroupMembers(newGroupId, false)
+  }
+
+  const handleFallbackChange = (uid: string) => {
+    const mem = (groupMembersInfo?.members || []).find((m) => m.id === uid)
+    setCfg((prev) => ({
+      ...prev,
+      fallback_zalo_id: uid,
+      fallback_zalo_name: mem ? mem.displayName || mem.zaloName || '' : '',
+    }))
+  }
+
+  const togglePartner = (name: string) => {
+    setCfg((prev) => {
+      const exists = prev.partners.includes(name)
+      return {
+        ...prev,
+        partners: exists ? prev.partners.filter((x) => x !== name) : [...prev.partners, name],
+      }
+    })
+  }
+
+  const toggleBlock = (name: string) => {
+    setCfg((prev) => {
+      const exists = prev.blocks.includes(name)
+      return {
+        ...prev,
+        blocks: exists ? prev.blocks.filter((x) => x !== name) : [...prev.blocks, name],
+      }
+    })
+  }
+
+  const handleSaveConfig = async () => {
+    setSavingCfg(true)
+    const res = await zaloAlertApi.saveTonConfig(cfg)
+    setSavingCfg(false)
+    if (res.ok && res.config) {
+      const saved = { ...DEFAULT_TON_CONFIG, ...res.config }
+      setStatusData(res)
+      setCfg(saved)
+      setSavedSnapshot(JSON.stringify(saved))
+      toast.success('Đã lưu cấu hình cảnh báo Tồn Bảo Trì')
+      await runPreview(saved, ignoreDedupPreview)
+    } else {
+      toast.error(res.error || 'Lưu cấu hình thất bại')
+    }
+  }
+
+  const handleResetState = async () => {
+    setResettingState(true)
+    const res = await zaloAlertApi.resetTonState()
+    setResettingState(false)
+    if (res.ok) {
+      toast.success(`Đã xóa ${res.cleared ?? 0} bản ghi nhớ chống trùng`)
+      const st = await zaloAlertApi.getTonConfig()
+      if (st.ok) setStatusData(st)
+      await runPreview(cfg, ignoreDedupPreview)
+    } else {
+      toast.error(res.error || 'Không xóa được trạng thái chống trùng')
+    }
+  }
+
+  const openSendDialog = async () => {
+    setConfirmIgnoreDedup(false)
+    // Quét lại bản thực (tôn trọng chống trùng) để người dùng thấy chính xác số tin sẽ gửi
+    await runPreview(cfg, false)
+    setIgnoreDedupPreview(false)
+    setConfirmOpen(true)
+  }
+
+  const handleConfirmSend = async () => {
+    setSending(true)
+    const res = await zaloAlertApi.sendTonAlerts({
+      confirm_send: true,
+      ignore_dedup: confirmIgnoreDedup,
+      config: cfg,
+    })
+    setSending(false)
+    setConfirmOpen(false)
+    if (res.ok) {
+      setPreview(res)
+      if ((res.sent ?? 0) > 0) {
+        toast.success(`Đã gửi thành công ${res.sent} tin cảnh báo Tồn Bảo Trì lên nhóm Zalo!`)
+      } else {
+        toast.info(res.message || 'Không có ca mới cần gửi ở lượt này.')
+      }
+      const st = await zaloAlertApi.getTonConfig()
+      if (st.ok) setStatusData(st)
+      onSent()
+    } else {
+      toast.error(res.error || 'Gửi cảnh báo Zalo thất bại')
+    }
+  }
+
+  const selectedBranchOpt = useMemo(
+    () => (options?.branches || []).find((b) => b.name.toLowerCase() === cfg.branch.toLowerCase()),
+    [options, cfg.branch]
+  )
+
+  const filteredBlocks = useMemo(() => {
+    const list = options?.blocks || []
+    const q = blockSearch.trim().toLowerCase()
+    if (!q) return list
+    return list.filter((b) => b.name.toLowerCase().includes(q))
+  }, [options, blockSearch])
+
+  const filteredCases = useMemo(() => {
+    const list = preview?.cases || []
+    const q = caseSearch.trim().toLowerCase()
+    return list.filter((c) => {
+      if (caseTypeFilter !== 'ALL' && c.case_type !== caseTypeFilter) return false
+      if (stageFilter !== 'ALL' && c.stage !== stageFilter) return false
+      if (q) {
+        const hay = `${c.so_hd} ${c.ten_day_du} ${c.nhan_su} ${c.block} ${c.nguon_tao} ${c.mention?.displayName || ''}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [preview, caseTypeFilter, stageFilter, caseSearch])
+
+  const membersList: ZaloMemberItem[] = groupMembersInfo?.members || []
+  const effectiveGroupLabel =
+    cfg.group_id
+      ? cfg.group_name || groupMembersInfo?.groupName || cfg.group_id
+      : defaultGroupName || defaultGroupId || 'Chưa chọn nhóm'
+
+  const summary = preview?.summary
+  const meta = preview?.meta
+
+  if (loadingInit) {
+    return (
+      <div className="flex items-center justify-center rounded-xl border border-border bg-card p-8 text-xs text-muted-foreground">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+        Đang tải cấu hình Tồn Bảo Trì (MYBAE)...
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-3">
+      {/* KHỐI 1: BỘ LỌC ĐA CHI NHÁNH & NHÓM ZALO NHẬN */}
+      <section className="space-y-3 rounded-xl border border-border bg-card p-3.5 shadow-xs">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-foreground">
+              <Database className="h-4 w-4 text-primary" />
+              Cảnh báo Tồn Bảo Trì (MYBAE → Supabase → Zalo)
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Chọn đúng <strong>Chi nhánh</strong>, <strong>Đối tác / Block</strong> và <strong>Nhóm Zalo nhận</strong> — dùng được cho nhiều chi nhánh mà không cần sửa code.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isDirty && (
+              <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[11px] text-amber-700 dark:text-amber-300">
+                Có thay đổi chưa lưu
+              </Badge>
+            )}
+            <Button size="sm" onClick={() => void handleSaveConfig()} disabled={savingCfg} className="h-8 text-xs">
+              {savingCfg ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
+              Lưu cấu hình
+            </Button>
+          </div>
+        </div>
+
+        {/* Hàng 1: Chi nhánh + Nhóm Zalo + Người dự phòng */}
+        <div className="grid gap-3 md:grid-cols-3">
+          {/* Chọn Chi nhánh */}
+          <div className="space-y-1">
+            <label className="flex items-center justify-between text-xs font-semibold text-foreground">
+              <span className="inline-flex items-center gap-1">
+                <Building2 className="h-3.5 w-3.5 text-primary" />
+                Chi nhánh dữ liệu (bắt buộc)
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadOptions(cfg.branch)}
+                className="text-[11px] font-normal text-primary hover:underline"
+                disabled={loadingOptions}
+              >
+                {loadingOptions ? 'Đang tải...' : 'Tải lại'}
+              </button>
+            </label>
+            <select
+              value={cfg.branch}
+              onChange={(e) => void handleBranchChange(e.target.value)}
+              className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+            >
+              {(options?.branches || [{ name: cfg.branch, count: 0, latestUpdatedAt: null, ageMinutes: null, isStale: false }]).map((b) => (
+                <option key={b.name} value={b.name}>
+                  {b.name} — {b.count} ca
+                  {b.latestUpdatedAt ? ` (${fmtShortTime(b.latestUpdatedAt)})` : ' (chưa có data)'}
+                  {b.isStale ? ' ⚠ Cũ' : ''}
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground">
+              {selectedBranchOpt?.latestUpdatedAt
+                ? `Đổ gần nhất: ${fmtShortTime(selectedBranchOpt.latestUpdatedAt)} (${fmtAge(selectedBranchOpt.ageMinutes)})`
+                : 'Chọn chi nhánh đang được QA/QS đổ dữ liệu mỗi 30 phút.'}
+            </p>
+          </div>
+
+          {/* Chọn Nhóm Zalo nhận cảnh báo */}
+          <div className="space-y-1">
+            <label className="flex items-center justify-between text-xs font-semibold text-foreground">
+              <span className="inline-flex items-center gap-1">
+                <Users className="h-3.5 w-3.5 text-sky-600" />
+                Nhóm Zalo nhận Tồn Bảo Trì
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onLoadGroups()
+                  void loadGroupMembers(cfg.group_id, true)
+                }}
+                className="text-[11px] font-normal text-primary hover:underline"
+                disabled={loadingMembers || sidecarDown}
+              >
+                {loadingMembers ? 'Đang đồng bộ...' : 'Tải nhóm & thành viên'}
+              </button>
+            </label>
+            <select
+              value={cfg.group_id}
+              onChange={(e) => void handleGroupChange(e.target.value)}
+              className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+            >
+              <option value="">
+                Dùng chung nhóm Zalo hiện tại ({defaultGroupName || defaultGroupId || 'Chưa chọn'})
+              </option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name || g.id}
+                </option>
+              ))}
+              {cfg.group_id && !groups.some((g) => g.id === cfg.group_id) && (
+                <option value={cfg.group_id}>{cfg.group_name || cfg.group_id}</option>
+              )}
+            </select>
+            <p className="text-[11px] text-muted-foreground">
+              Nhóm nhận: <strong className="text-foreground">{effectiveGroupLabel}</strong> ·{' '}
+              {membersList.length} thành viên đã đồng bộ.
+            </p>
+          </div>
+
+          {/* Chọn Người nhận dự phòng (Fallback) */}
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-foreground">
+              Người nhận dự phòng (khi không khớp tên KTV)
+            </label>
+            <select
+              value={cfg.fallback_zalo_id}
+              onChange={(e) => handleFallbackChange(e.target.value)}
+              className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+            >
+              <option value="">
+                Mặc định hệ thống ({groupMembersInfo?.fallbackName || 'Phong Nguyễn'})
+              </option>
+              {membersList.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName || m.zaloName || m.id}
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground">
+              Chi nhánh khác triển khai tự chọn Trưởng nhóm/Quản lý của chi nhánh mình tại đây.
+            </p>
+          </div>
+        </div>
+
+        {/* Cảnh báo dữ liệu chi nhánh bị cũ */}
+        {(selectedBranchOpt?.isStale || meta?.isStale) && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <strong>Dữ liệu chi nhánh {cfg.branch} đã cũ</strong> (cập nhật gần nhất:{' '}
+              {fmtShortTime(meta?.latestUpdatedAt || selectedBranchOpt?.latestUpdatedAt)} —{' '}
+              {fmtAge(meta?.dataAgeMinutes ?? selectedBranchOpt?.ageMinutes)}). Chế độ gửi tự động sẽ{' '}
+              <strong>tạm bỏ qua</strong> cho tới khi QA/QS đổ đợt dữ liệu mới để tránh gửi cảnh báo nhầm.
+            </div>
+          </div>
+        )}
+
+        {/* Hàng 2: Lọc Đối tác, Block & công tắc Chỉ KTV trong nhóm Zalo */}
+        <div className="grid gap-3 rounded-lg border border-border bg-muted/20 p-3 md:grid-cols-2">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-foreground">
+                <Filter className="h-3.5 w-3.5 text-primary" />
+                Lọc Đối tác &amp; Block ({cfg.branch})
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => setShowBlockPicker((v) => !v)}
+                >
+                  {showBlockPicker ? 'Thu gọn Block' : `Chọn Block (${cfg.blocks.length === 0 ? 'Tất cả' : cfg.blocks.length})`}
+                </Button>
+                {(cfg.partners.length > 0 || cfg.blocks.length > 0) && (
+                  <button
+                    type="button"
+                    className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                    onClick={() => setCfg((p) => ({ ...p, partners: [], blocks: [] }))}
+                  >
+                    Bỏ lọc
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Đối tác chips */}
+            {(options?.partners || []).length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-muted-foreground">Đối tác:</span>
+                <button
+                  type="button"
+                  onClick={() => setCfg((p) => ({ ...p, partners: [] }))}
+                  className={cn(
+                    'rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                    cfg.partners.length === 0
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:bg-muted'
+                  )}
+                >
+                  Tất cả
+                </button>
+                {(options?.partners || []).map((pt) => {
+                  const active = cfg.partners.includes(pt.name)
+                  return (
+                    <button
+                      key={pt.name}
+                      type="button"
+                      onClick={() => togglePartner(pt.name)}
+                      className={cn(
+                        'rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                        active
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-border bg-card text-muted-foreground hover:bg-muted'
+                      )}
+                    >
+                      {pt.name} ({pt.count})
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {/* Selected Block summary chips */}
+            {cfg.blocks.length > 0 && !showBlockPicker && (
+              <div className="flex flex-wrap gap-1">
+                {cfg.blocks.slice(0, 8).map((bk) => (
+                  <Badge
+                    key={bk}
+                    variant="secondary"
+                    className="cursor-pointer text-[10.5px]"
+                    onClick={() => toggleBlock(bk)}
+                  >
+                    {bk} ×
+                  </Badge>
+                ))}
+                {cfg.blocks.length > 8 && (
+                  <Badge variant="outline" className="text-[10.5px]">
+                    +{cfg.blocks.length - 8} Block khác
+                  </Badge>
+                )}
+              </div>
+            )}
+
+            {/* Block multi-select picker */}
+            {showBlockPicker && (
+              <div className="space-y-2 rounded-md border border-border bg-background p-2">
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    value={blockSearch}
+                    onChange={(e) => setBlockSearch(e.target.value)}
+                    placeholder="Tìm tên Block..."
+                    className="h-7 text-xs"
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-[11px]"
+                    onClick={() => setCfg((p) => ({ ...p, blocks: [] }))}
+                  >
+                    Tất cả
+                  </Button>
+                </div>
+                <div className="flex max-h-36 flex-wrap gap-1 overflow-y-auto">
+                  {filteredBlocks.map((bk) => {
+                    const active = cfg.blocks.includes(bk.name)
+                    return (
+                      <button
+                        key={bk.name}
+                        type="button"
+                        onClick={() => toggleBlock(bk.name)}
+                        className={cn(
+                          'rounded border px-1.5 py-0.5 text-[11px] transition-colors',
+                          active
+                            ? 'border-primary bg-primary/15 font-semibold text-primary'
+                            : 'border-border bg-card text-muted-foreground hover:bg-muted'
+                        )}
+                      >
+                        {bk.name} ({bk.count})
+                      </button>
+                    )
+                  })}
+                  {filteredBlocks.length === 0 && (
+                    <span className="text-[11px] text-muted-foreground">Không có Block phù hợp.</span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Công tắc lọc theo thành viên nhóm Zalo */}
+          <div className="flex flex-col justify-between gap-2">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background p-2.5">
+              <input
+                type="checkbox"
+                checked={cfg.only_group_members}
+                onChange={(e) => setCfg((p) => ({ ...p, only_group_members: e.target.checked }))}
+                className="mt-0.5 h-4 w-4 rounded border-input accent-primary"
+              />
+              <div className="space-y-0.5">
+                <span className="block text-xs font-semibold text-foreground">
+                  Chỉ lấy ca của nhân sự nằm trong nhóm Zalo nhận tin
+                </span>
+                <span className="block text-[11px] text-muted-foreground">
+                  Tự đối chiếu cột <em>Tên đầy đủ / Nhân sự</em> với {membersList.length} thành viên của nhóm{' '}
+                  <strong>{effectiveGroupLabel}</strong> — rất gọn khi mỗi đội dùng 1 nhóm Zalo riêng.
+                </span>
+              </div>
+            </label>
+            {cfg.only_group_members && membersList.length === 0 && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                ⚠ Nhóm nhận chưa đồng bộ thành viên — bấm <strong>“Tải nhóm &amp; thành viên”</strong> ở trên để lọc chính xác.
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Hàng 3: Quy tắc SLA (TH1 / TH2 / TH3) & Lịch tự động */}
+        <div className="grid gap-3 lg:grid-cols-2">
+          {/* Quy tắc nghiệp vụ */}
+          <div className="space-y-2 rounded-lg border border-border bg-background p-3">
+            <p className="text-xs font-bold text-foreground">Quy tắc 3 trường hợp cảnh báo (đã chốt)</p>
+            <div className="grid gap-2 text-xs">
+              <label className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/70 px-2.5 py-1.5">
+                <span className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={cfg.th1_enabled}
+                    onChange={(e) => setCfg((p) => ({ ...p, th1_enabled: e.target.checked }))}
+                    className="h-3.5 w-3.5 accent-primary"
+                  />
+                  <span>
+                    <strong className="text-red-700 dark:text-red-400">TH 1 (Hẹn Đỏ):</strong> Có Ngày + Múi hẹn đỏ (gồm cả ca trống Hẹn Xanh) · tính theo <strong>giờ kết thúc múi</strong>
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                  Nhắc trước
+                  <Input
+                    type="number"
+                    min={5}
+                    max={720}
+                    value={cfg.th1_warn_minutes}
+                    onChange={(e) => setCfg((p) => ({ ...p, th1_warn_minutes: Number(e.target.value) || 60 }))}
+                    className="h-6 w-16 px-1.5 text-center text-xs"
+                  />
+                  phút
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2 rounded border border-border/70 px-2.5 py-1.5">
+                <input
+                  type="checkbox"
+                  checked={cfg.th2_enabled}
+                  onChange={(e) => setCfg((p) => ({ ...p, th2_enabled: e.target.checked }))}
+                  className="h-3.5 w-3.5 accent-primary"
+                />
+                <span>
+                  <strong className="text-orange-700 dark:text-orange-400">TH 2 (Trống 4 cột hẹn):</strong> Cảnh báo ngay từng HĐ · SLA <strong>{cfg.sla_minutes}p</strong> từ Thời gian tạo (báo còn bao lâu quá hẹn)
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2 rounded border border-border/70 px-2.5 py-1.5">
+                <input
+                  type="checkbox"
+                  checked={cfg.th3_enabled}
+                  onChange={(e) => setCfg((p) => ({ ...p, th3_enabled: e.target.checked }))}
+                  className="h-3.5 w-3.5 accent-primary"
+                />
+                <span>
+                  <strong className="text-indigo-700 dark:text-indigo-400">TH 3 (Hẹn Xanh + 3 nguồn):</strong> HiFPT / Auto CL nhánh 2 / CPELAB · SLA <strong>{cfg.sla_minutes}p</strong> từ Thời gian tạo (gom tin)
+                </span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                Nhắc mốc sắp quá hẹn ≤
+                <Input
+                  type="number"
+                  min={5}
+                  max={115}
+                  value={cfg.sla_warn_remaining_minutes}
+                  onChange={(e) => setCfg((p) => ({ ...p, sla_warn_remaining_minutes: Number(e.target.value) || 30 }))}
+                  className="h-6 w-14 px-1 text-center text-xs"
+                />
+                p
+              </span>
+              <span className="inline-flex items-center gap-1">
+                Nhắc lại quá hẹn mỗi
+                <Input
+                  type="number"
+                  min={15}
+                  max={720}
+                  value={cfg.overdue_repeat_minutes}
+                  onChange={(e) => setCfg((p) => ({ ...p, overdue_repeat_minutes: Number(e.target.value) || 60 }))}
+                  className="h-6 w-14 px-1 text-center text-xs"
+                />
+                p
+              </span>
+              <span className="inline-flex items-center gap-1">
+                Tối đa HĐ/tin gom:
+                <Input
+                  type="number"
+                  min={5}
+                  max={30}
+                  value={cfg.max_cases_per_message}
+                  onChange={(e) => setCfg((p) => ({ ...p, max_cases_per_message: Number(e.target.value) || 15 }))}
+                  className="h-6 w-14 px-1 text-center text-xs"
+                />
+              </span>
+            </div>
+          </div>
+
+          {/* Tự động hóa */}
+          <div className="space-y-2 rounded-lg border border-border bg-background p-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold text-foreground">Tự động quét &amp; Chế độ an toàn</p>
+              <Badge
+                variant="outline"
+                className={cn(
+                  'text-[10.5px]',
+                  !cfg.dry_run_mode && liveEnabled
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-400/40 bg-slate-500/10 text-slate-700 dark:text-slate-300'
+                )}
+              >
+                {!cfg.dry_run_mode && liveEnabled ? 'Tự động: GỬI THẬT' : 'Tự động: CHỈ THỬ'}
+              </Badge>
+            </div>
+
+            <div className="grid gap-2 text-xs">
+              <label className="flex items-center gap-2 rounded border border-border/70 px-2.5 py-1.5">
+                <input
+                  type="checkbox"
+                  checked={cfg.auto_on_import}
+                  onChange={(e) => setCfg((p) => ({ ...p, auto_on_import: e.target.checked }))}
+                  className="h-3.5 w-3.5 accent-primary"
+                />
+                <span>
+                  Tự động quét ngay sau mỗi đợt <strong>QA/QS đổ data Tồn Bảo Trì (30p/lần)</strong> của chi nhánh{' '}
+                  <strong>{cfg.branch}</strong>
+                </span>
+              </label>
+
+              <label className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/70 px-2.5 py-1.5">
+                <span className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={cfg.schedule_enabled}
+                    onChange={(e) => setCfg((p) => ({ ...p, schedule_enabled: e.target.checked }))}
+                    className="h-3.5 w-3.5 accent-primary"
+                  />
+                  <span>Quét nhắc lại định kỳ để bắt mốc ≤{cfg.sla_warn_remaining_minutes}p &amp; Quá hẹn</span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                  Mỗi
+                  <Input
+                    type="number"
+                    min={5}
+                    max={120}
+                    value={cfg.schedule_interval_minutes}
+                    onChange={(e) => setCfg((p) => ({ ...p, schedule_interval_minutes: Number(e.target.value) || 15 }))}
+                    className="h-6 w-14 px-1 text-center text-xs"
+                  />
+                  phút
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2 rounded border border-border/70 px-2.5 py-1.5">
+                <input
+                  type="checkbox"
+                  checked={!cfg.dry_run_mode}
+                  disabled={!liveEnabled}
+                  onChange={(e) => setCfg((p) => ({ ...p, dry_run_mode: !e.target.checked }))}
+                  className="h-3.5 w-3.5 accent-amber-600"
+                />
+                <span>
+                  Cho phép <strong>chạy tự động GỬI THẬT lên nhóm Zalo</strong>{' '}
+                  {!liveEnabled && <em className="text-muted-foreground">(đang khóa ZALO_LIVE_SEND=false)</em>}
+                </span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px] text-muted-foreground">
+              <span>Đang nhớ chống trùng: <strong className="text-foreground">{statusData?.dedupTrackedCount ?? 0}</strong> ca</span>
+              {statusData?.last_run_at && (
+                <span>
+                  Lần chạy gần nhất: <strong className="text-foreground">{fmtShortTime(statusData.last_run_at)}</strong> ({statusData.last_mode || '—'}, gửi {statusData.last_sent ?? 0} tin)
+                </span>
+              )}
+              {statusData?.next_schedule_at && (
+                <span>Kế tiếp: <strong className="text-foreground">{fmtShortTime(statusData.next_schedule_at)}</strong></span>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* KHỐI 2: THỐNG KÊ NHANH & NÚT QUÉT / GỬI */}
+      <section className="space-y-3 rounded-xl border border-border bg-card p-3.5 shadow-xs">
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => {
+              setCaseTypeFilter('TH1')
+              setResultTab('cases')
+            }}
+            className={cn(
+              'rounded-lg border p-2.5 text-left transition-colors hover:bg-muted/40',
+              caseTypeFilter === 'TH1' ? 'border-red-500/60 bg-red-500/5' : 'border-border'
+            )}
+          >
+            <div className="flex items-center justify-between text-[11px] font-semibold text-red-700 dark:text-red-400">
+              <span>TH 1 · Hẹn Đỏ</span>
+              <Badge variant="outline" className="h-4 border-red-500/30 px-1.5 text-[10px]">
+                Cần báo: {summary?.th1.due ?? 0}
+              </Badge>
+            </div>
+            <p className="mt-1 text-xl font-bold text-foreground">{summary?.th1.total ?? 0}</p>
+            <p className="text-[11px] text-muted-foreground">
+              Quá hẹn: <strong className="text-red-600">{summary?.th1.overdue ?? 0}</strong> · Sắp hạn:{' '}
+              <strong className="text-amber-600">{summary?.th1.warn ?? 0}</strong> · Chưa tới: {summary?.th1.upcoming ?? 0}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCaseTypeFilter('TH2')
+              setResultTab('cases')
+            }}
+            className={cn(
+              'rounded-lg border p-2.5 text-left transition-colors hover:bg-muted/40',
+              caseTypeFilter === 'TH2' ? 'border-orange-500/60 bg-orange-500/5' : 'border-border'
+            )}
+          >
+            <div className="flex items-center justify-between text-[11px] font-semibold text-orange-700 dark:text-orange-400">
+              <span>TH 2 · Trống 4 cột (Báo ngay)</span>
+              <Badge variant="outline" className="h-4 border-orange-500/30 px-1.5 text-[10px]">
+                Cần báo: {summary?.th2.due ?? 0}
+              </Badge>
+            </div>
+            <p className="mt-1 text-xl font-bold text-foreground">{summary?.th2.total ?? 0}</p>
+            <p className="text-[11px] text-muted-foreground">
+              Quá 120p: <strong className="text-red-600">{summary?.th2.overdue ?? 0}</strong> · Sắp quá:{' '}
+              <strong className="text-amber-600">{summary?.th2.warn ?? 0}</strong> · Đúng hẹn:{' '}
+              <strong className="text-emerald-600">{summary?.th2.on_time ?? 0}</strong>
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCaseTypeFilter('TH3')
+              setResultTab('cases')
+            }}
+            className={cn(
+              'rounded-lg border p-2.5 text-left transition-colors hover:bg-muted/40',
+              caseTypeFilter === 'TH3' ? 'border-indigo-500/60 bg-indigo-500/5' : 'border-border'
+            )}
+          >
+            <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-700 dark:text-indigo-400">
+              <span>TH 3 · Hẹn Xanh 3 nguồn</span>
+              <Badge variant="outline" className="h-4 border-indigo-500/30 px-1.5 text-[10px]">
+                Cần báo: {summary?.th3.due ?? 0}
+              </Badge>
+            </div>
+            <p className="mt-1 text-xl font-bold text-foreground">{summary?.th3.total ?? 0}</p>
+            <p className="text-[11px] text-muted-foreground">
+              Quá 120p: <strong className="text-red-600">{summary?.th3.overdue ?? 0}</strong> · Sắp quá:{' '}
+              <strong className="text-amber-600">{summary?.th3.warn ?? 0}</strong> · Đúng hẹn:{' '}
+              <strong className="text-emerald-600">{summary?.th3.on_time ?? 0}</strong>
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCaseTypeFilter('IGNORED')
+              setResultTab('cases')
+            }}
+            className={cn(
+              'rounded-lg border p-2.5 text-left transition-colors hover:bg-muted/40',
+              caseTypeFilter === 'IGNORED' ? 'border-primary/60 bg-muted/40' : 'border-border'
+            )}
+          >
+            <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+              <span>TH 4a · Không nhắc</span>
+              <span className="text-[10px]">Tổng {cfg.branch}: {summary?.totalInBranch ?? 0}</span>
+            </div>
+            <p className="mt-1 text-xl font-bold text-muted-foreground">{summary?.ignored ?? 0}</p>
+            <p className="text-[11px] text-muted-foreground">
+              Sau lọc phạm vi: <strong className="text-foreground">{summary?.afterScopeFilter ?? 0}</strong> ca
+              {(summary?.excludedByGroupMembers ?? 0) > 0 && ` · Lọc nhóm: -${summary?.excludedByGroupMembers}`}
+            </p>
+          </button>
+        </div>
+
+        {/* Thanh nút thao tác */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void runPreview(cfg, ignoreDedupPreview)}
+              disabled={previewing}
+              className="h-8 text-xs"
+            >
+              {previewing ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Quét thử &amp; Xem trước
+            </Button>
+
+            <Button
+              size="sm"
+              onClick={() => void openSendDialog()}
+              disabled={sending || sidecarDown || !liveEnabled}
+              className="h-8 bg-amber-600 text-xs text-white hover:bg-amber-700"
+            >
+              {sending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}
+              Gửi cảnh báo thật lên Zalo
+            </Button>
+
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void handleResetState()}
+              disabled={resettingState || (statusData?.dedupTrackedCount ?? 0) === 0}
+              className="h-8 text-xs text-muted-foreground"
+            >
+              {resettingState ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Xóa nhớ chống trùng
+            </Button>
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={ignoreDedupPreview}
+              onChange={(e) => {
+                const val = e.target.checked
+                setIgnoreDedupPreview(val)
+                void runPreview(cfg, val)
+              }}
+              className="h-3.5 w-3.5 accent-primary"
+            />
+            <span>Xem toàn bộ ca đủ điều kiện (bỏ qua chống trùng khi xem thử)</span>
+          </label>
+        </div>
+      </section>
+
+      {/* KHỐI 3: KẾT QUẢ XEM TRƯỚC TIN ZALO & BẢNG CHI TIẾT CA TỒN */}
+      <section className="space-y-3 rounded-xl border border-border bg-card p-3.5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setResultTab('messages')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-semibold transition-colors',
+                resultTab === 'messages'
+                  ? 'border-primary/40 bg-primary text-primary-foreground'
+                  : 'border-border bg-card text-muted-foreground hover:bg-muted'
+              )}
+            >
+              <Eye className="h-3.5 w-3.5" />
+              Xem trước tin Zalo ({preview?.messages?.length ?? 0} tin · {summary?.totalDueCases ?? 0} ca)
+            </button>
+            <button
+              type="button"
+              onClick={() => setResultTab('cases')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-semibold transition-colors',
+                resultTab === 'cases'
+                  ? 'border-primary/40 bg-primary text-primary-foreground'
+                  : 'border-border bg-card text-muted-foreground hover:bg-muted'
+              )}
+            >
+              <ListChecks className="h-3.5 w-3.5" />
+              Danh sách ca tồn ({preview?.cases?.length ?? 0})
+            </button>
+          </div>
+
+          {meta && (
+            <span className="text-[11px] text-muted-foreground">
+              Quét lúc {fmtShortTime(meta.evaluatedAt)} · Nhóm nhận: <strong className="text-foreground">{meta.targetGroupName || 'Chưa chọn'}</strong>
+            </span>
+          )}
+        </div>
+
+        {resultTab === 'messages' ? (
+          <div className="space-y-2.5">
+            {(preview?.messages || []).length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
+                <CheckCircle2 className="mb-2 h-6 w-6 text-emerald-500" />
+                <p className="font-semibold text-foreground">Không có tin nhắn nào cần gửi theo bộ lọc hiện tại.</p>
+                <p className="mt-1">
+                  Thử bật tùy chọn “Xem toàn bộ ca đủ điều kiện” hoặc kiểm tra lại bộ lọc Chi nhánh / Block / Thành viên nhóm.
+                </p>
+              </div>
+            ) : (
+              (preview?.messages || []).map((msg, idx) => (
+                <ZaloMessagePreview key={`${msg.ruleName || 'ton'}-${idx}`} item={msg} index={idx} />
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+                <Input
+                  value={caseSearch}
+                  onChange={(e) => setCaseSearch(e.target.value)}
+                  placeholder="Tìm Số HĐ, tên KTV, Block, Nguồn tạo..."
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+
+              <select
+                value={caseTypeFilter}
+                onChange={(e) => setCaseTypeFilter(e.target.value as typeof caseTypeFilter)}
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                <option value="ALL">Tất cả loại TH</option>
+                <option value="TH1">TH 1 · Hẹn Đỏ</option>
+                <option value="TH2">TH 2 · Trống 4 cột</option>
+                <option value="TH3">TH 3 · SLA 120p</option>
+                <option value="IGNORED">TH 4a · Không nhắc</option>
+              </select>
+
+              <select
+                value={stageFilter}
+                onChange={(e) => setStageFilter(e.target.value as typeof stageFilter)}
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                <option value="ALL">Tất cả trạng thái SLA</option>
+                <option value="overdue">Quá hẹn</option>
+                <option value="warn">Sắp quá hẹn</option>
+                <option value="on_time">Đúng hẹn (&lt;120p)</option>
+                <option value="upcoming">Chưa tới giờ nhắc</option>
+              </select>
+            </div>
+
+            <div className="max-h-[420px] overflow-auto rounded-lg border border-border">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-muted/90 text-[11px] text-muted-foreground backdrop-blur">
+                  <tr>
+                    <th className="px-2.5 py-2 font-semibold">Số HĐ</th>
+                    <th className="px-2.5 py-2 font-semibold">Phân loại</th>
+                    <th className="px-2.5 py-2 font-semibold">Lịch hẹn / Tạo lúc</th>
+                    <th className="px-2.5 py-2 font-semibold">Trạng thái SLA</th>
+                    <th className="px-2.5 py-2 font-semibold">Nhân sự → Tag Zalo</th>
+                    <th className="px-2.5 py-2 font-semibold">Block / Nguồn</th>
+                    <th className="px-2.5 py-2 font-semibold">Phát tin</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {filteredCases.slice(0, 200).map((c) => {
+                    const typeMeta = getCaseTypeBadge(c.case_type, c.is_th4b_merged)
+                    const stageMeta = getStageBadge(c.stage)
+                    return (
+                      <tr key={c.case_key} className="hover:bg-muted/30">
+                        <td className="whitespace-nowrap px-2.5 py-2 font-mono font-semibold text-foreground">
+                          {c.so_hd}
+                        </td>
+                        <td className="whitespace-nowrap px-2.5 py-2">
+                          <Badge variant="outline" className={cn('text-[10.5px]', typeMeta.cls)}>
+                            {typeMeta.label}
+                          </Badge>
+                        </td>
+                        <td className="px-2.5 py-2 text-[11px] text-muted-foreground">
+                          {c.case_type === 'TH1' ? (
+                            <div>
+                              <span className="font-semibold text-foreground">{c.ngay_hen_do}</span> · {c.mui_hen_do}
+                            </div>
+                          ) : (
+                            <div>Tạo: {c.tg_tao || '—'}</div>
+                          )}
+                        </td>
+                        <td className="px-2.5 py-2">
+                          <div className="flex flex-col gap-0.5">
+                            <Badge variant="outline" className={cn('w-fit text-[10.5px]', stageMeta.cls)}>
+                              {stageMeta.label}
+                            </Badge>
+                            <span className="text-[11px] text-muted-foreground">{c.status_label}</span>
+                          </div>
+                        </td>
+                        <td className="px-2.5 py-2 text-[11px]">
+                          <div className="font-medium text-foreground">{c.ten_day_du || c.nhan_su || '—'}</div>
+                          {c.mention && (
+                            <span
+                              className={cn(
+                                'inline-block rounded px-1 py-0.5 text-[10.5px] font-semibold',
+                                c.mention.isFallback
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                              )}
+                            >
+                              @{c.mention.displayName}
+                              {c.mention.isFallback ? ' (dự phòng)' : ''}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-2.5 py-2 text-[11px] text-muted-foreground">
+                          <div className="font-medium text-foreground">{c.block || '—'}</div>
+                          <div className="max-w-[180px] truncate" title={c.nguon_tao}>
+                            {c.nguon_tao || '—'}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-2.5 py-2 text-[11px]">
+                          {c.should_send ? (
+                            <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-[10.5px] text-emerald-700 dark:text-emerald-300">
+                              Sẽ gửi
+                            </Badge>
+                          ) : (
+                            <span className="text-muted-foreground">{c.dedup_reason === 'not_eligible' ? '—' : 'Đã nhắc'}</span>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {filteredCases.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
+                        Không có ca nào khớp bộ lọc.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {filteredCases.length > 200 && (
+              <p className="text-[11px] text-muted-foreground">
+                Đang hiển thị 200/{filteredCases.length} ca — dùng ô tìm kiếm hoặc bộ lọc phía trên để thu hẹp.
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* DIALOG XÁC NHẬN GỬI CẢNH BÁO THẬT */}
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <BellRing className="h-4 w-4 text-amber-600" />
+              Xác nhận gửi cảnh báo Tồn Bảo Trì lên Zalo
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Tin nhắn sẽ được gửi thật qua phiên Zalo đang kết nối và ghi đầy đủ vào tab <strong>Nhật ký quét → Đối soát</strong>.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Chi nhánh dữ liệu:</span>
+              <strong className="text-foreground">{cfg.branch}</strong>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Nhóm Zalo nhận tin:</span>
+              <strong className="text-foreground">{effectiveGroupLabel}</strong>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Số ca / tin dự kiến (tôn trọng chống trùng):</span>
+              <strong className="text-foreground">
+                {summary?.totalDueCases ?? 0} ca → {preview?.messages?.length ?? 0} tin
+              </strong>
+            </div>
+            {meta?.isStale && (
+              <div className="flex items-start gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-800 dark:text-amber-300">
+                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>Dữ liệu chi nhánh {cfg.branch} đã cũ ({fmtAge(meta.dataAgeMinutes)}). Hãy chắc chắn bạn muốn gửi thủ công.</span>
+              </div>
+            )}
+            <label className="flex cursor-pointer items-center gap-2 pt-1 text-[11.5px] text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={confirmIgnoreDedup}
+                onChange={(e) => setConfirmIgnoreDedup(e.target.checked)}
+                className="h-3.5 w-3.5 accent-amber-600"
+              />
+              <span>Bỏ qua nhớ chống trùng (gửi lại cả các ca đã nhắc ở mốc này)</span>
+            </label>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setConfirmOpen(false)} disabled={sending}>
+              Hủy
+            </Button>
+            <Button
+              size="sm"
+              className="bg-amber-600 text-white hover:bg-amber-700"
+              onClick={() => void handleConfirmSend()}
+              disabled={sending}
+            >
+              {sending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}
+              Gửi ngay lên Zalo
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}

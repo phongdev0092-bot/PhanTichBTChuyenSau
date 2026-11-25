@@ -27,7 +27,7 @@ const AUTOSTART_SCHEDULE = (process.env.ZALO_AUTOSTART_SCHEDULE || "false").trim
 const MAX_SEND_PER_SCAN = Math.max(1, Number(process.env.ZALO_MAX_SEND_PER_SCAN || 20) || 20);
 const MAX_SEND_PER_HOUR = Math.max(1, Number(process.env.ZALO_MAX_SEND_PER_HOUR || 60) || 60);
 const HOURLY_SENDS_PATH = path.join(RUNTIME_DIR, "hourly-sends.json");
-const MAX_JSON_BODY_BYTES = 64 * 1024;
+const MAX_JSON_BODY_BYTES = 256 * 1024;
 
 let activeZaloApi = null;
 let scanInProgress = false;
@@ -957,17 +957,48 @@ async function ensureZaloApi() {
     return activeZaloApi;
 }
 
-async function syncMembersForCurrentGroup() {
-    if (!config.zalo.groupId) {
-        const err = new Error("Chưa chọn nhóm Zalo nhận cảnh báo");
+function getGroupMembersCachePath(groupId) {
+    if (!groupId || groupId === config.zalo.groupId) {
+        return config.storage.groupMembersPath;
+    }
+    if (!/^\d{5,30}$/.test(groupId)) {
+        const err = new Error("groupId không hợp lệ (phải là chuỗi số 5–30 chữ số).");
+        err.statusCode = 400;
+        throw err;
+    }
+    return path.join(RUNTIME_DIR, `group-members-${groupId}.json`);
+}
+
+function readCachedGroupMembers(groupId) {
+    const cachePath = getGroupMembersCachePath(groupId);
+    try {
+        const parsed = JSON.parse(fs.readFileSync(cachePath, "utf8"));
+        if (parsed && Array.isArray(parsed.members)) {
+            return {
+                groupId: String(parsed.groupId || groupId || config.zalo.groupId || ""),
+                groupName: String(parsed.groupName || ""),
+                updatedAt: parsed.updatedAt || null,
+                members: parsed.members,
+            };
+        }
+    } catch {
+        // chưa có cache cho nhóm này
+    }
+    return null;
+}
+
+async function syncMembersForGroupId(targetGroupId, { saveToPrimary = false } = {}) {
+    const gid = String(targetGroupId || "").trim();
+    if (!gid || !/^\d{5,30}$/.test(gid)) {
+        const err = new Error("Chưa chọn nhóm Zalo hợp lệ (groupId phải gồm 5–30 chữ số).");
         err.statusCode = 400;
         throw err;
     }
     const api = await ensureZaloApi();
-    const gInfo = await api.getGroupInfo(config.zalo.groupId);
-    const group = gInfo.gridInfoMap?.[config.zalo.groupId];
+    const gInfo = await api.getGroupInfo(gid);
+    const group = gInfo.gridInfoMap?.[gid];
     if (!group) {
-        const err = new Error(`Không lấy được thông tin nhóm ${config.zalo.groupId}`);
+        const err = new Error(`Không lấy được thông tin nhóm ${gid}`);
         err.statusCode = 404;
         throw err;
     }
@@ -986,21 +1017,98 @@ async function syncMembersForCurrentGroup() {
             });
         }
     }
-    await atomicWriteFile(
-        config.storage.groupMembersPath,
-        JSON.stringify(
-            {
-                updatedAt: new Date().toISOString(),
-                groupId: config.zalo.groupId,
-                groupName: group.name || config.zalo.groupName,
-                total: members.length,
-                members,
-            },
-            null,
-            2
-        )
-    );
-    return members.length;
+    const payload = {
+        updatedAt: new Date().toISOString(),
+        groupId: gid,
+        groupName: group.name || (gid === config.zalo.groupId ? config.zalo.groupName : ""),
+        total: members.length,
+        members,
+    };
+    const targetPath = saveToPrimary ? config.storage.groupMembersPath : getGroupMembersCachePath(gid);
+    await atomicWriteFile(targetPath, JSON.stringify(payload, null, 2));
+    return payload;
+}
+
+async function syncMembersForCurrentGroup() {
+    if (!config.zalo.groupId) {
+        const err = new Error("Chưa chọn nhóm Zalo nhận cảnh báo");
+        err.statusCode = 400;
+        throw err;
+    }
+    const payload = await syncMembersForGroupId(config.zalo.groupId, { saveToPrimary: true });
+    return payload.total;
+}
+
+function validateSendBatchPayload(body) {
+    assertAllowedKeys(body, ["groupId", "groupName", "trigger", "mailType", "dryRun", "messages"]);
+    const groupId = typeof body.groupId === "string" ? body.groupId.trim() : "";
+    if (groupId && !/^\d{5,30}$/.test(groupId)) {
+        const err = new Error("groupId không hợp lệ (phải là chuỗi số 5–30 chữ số).");
+        err.statusCode = 400;
+        throw err;
+    }
+    const groupName = typeof body.groupName === "string" ? body.groupName.trim().slice(0, 120) : "";
+    const trigger = typeof body.trigger === "string" ? body.trigger.trim().slice(0, 40) : "ton_manual";
+    const mailType = typeof body.mailType === "string" ? body.mailType.trim().slice(0, 40) : "ton_bao_tri";
+    const dryRun = Boolean(body.dryRun);
+    if (!Array.isArray(body.messages) || body.messages.length === 0) {
+        const err = new Error("messages phải là mảng không rỗng.");
+        err.statusCode = 400;
+        throw err;
+    }
+    if (body.messages.length > 30) {
+        const err = new Error("Tối đa 30 tin nhắn mỗi đợt gửi.");
+        err.statusCode = 400;
+        throw err;
+    }
+    const messages = body.messages.map((item, idx) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) {
+            const err = new Error(`Tin nhắn #${idx + 1} không hợp lệ.`);
+            err.statusCode = 400;
+            throw err;
+        }
+        const msg = typeof item.msg === "string" ? item.msg : "";
+        if (!msg.trim() || msg.length > 4000) {
+            const err = new Error(`Nội dung tin nhắn #${idx + 1} phải từ 1 đến 4000 ký tự.`);
+            err.statusCode = 400;
+            throw err;
+        }
+        const urgency = [0, 1, 2].includes(Number(item.urgency)) ? Number(item.urgency) : 0;
+        const caseCount = Math.max(0, Number(item.caseCount || 0) || 0);
+        const ruleName = typeof item.ruleName === "string" ? item.ruleName.trim().slice(0, 100) : "";
+        const styles = Array.isArray(item.styles)
+            ? item.styles
+                  .filter(
+                      (s) =>
+                          s &&
+                          typeof s === "object" &&
+                          Number.isInteger(s.start) &&
+                          Number.isInteger(s.len) &&
+                          s.start >= 0 &&
+                          s.len > 0 &&
+                          typeof s.st === "string"
+                  )
+                  .slice(0, 300)
+                  .map((s) => ({ start: s.start, len: s.len, st: s.st }))
+            : [];
+        const mentions = Array.isArray(item.mentions)
+            ? item.mentions
+                  .filter(
+                      (m) =>
+                          m &&
+                          typeof m === "object" &&
+                          Number.isInteger(m.pos) &&
+                          Number.isInteger(m.len) &&
+                          m.pos >= 0 &&
+                          m.len > 0 &&
+                          (String(m.uid) === "-1" || /^\d{5,30}$/.test(String(m.uid || "")))
+                  )
+                  .slice(0, 100)
+                  .map((m) => ({ pos: m.pos, uid: String(m.uid), len: m.len }))
+            : [];
+        return { msg, styles, mentions, urgency, caseCount, ruleName };
+    });
+    return { groupId, groupName, trigger, mailType, dryRun, messages };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -1188,6 +1296,248 @@ const server = http.createServer(async (req, res) => {
                 ],
             });
             sendJson(res, 200, { ok: true, sent: 1, groupId: targetGroupId });
+            return;
+        }
+
+        if (method === "GET" && pathname === "/internal/groups/members") {
+            loadRuntimeOverrides();
+            const requestedGroupId = (url.searchParams.get("groupId") || "").trim();
+            const refresh = ["1", "true", "yes"].includes((url.searchParams.get("refresh") || "").trim().toLowerCase());
+            const targetGroupId = requestedGroupId || config.zalo.groupId || "";
+            if (requestedGroupId && !/^\d{5,30}$/.test(requestedGroupId)) {
+                sendJson(res, 400, { ok: false, error: "groupId không hợp lệ (phải là chuỗi số 5–30 chữ số)." });
+                return;
+            }
+            const ctx = loadMemberContext();
+            let cached = targetGroupId ? readCachedGroupMembers(targetGroupId) : null;
+            let syncedLive = false;
+            let syncError = "";
+
+            if (targetGroupId && (refresh || !cached)) {
+                if (activeZaloApi || (await hasSavedSession())) {
+                    try {
+                        cached = await syncMembersForGroupId(targetGroupId, {
+                            saveToPrimary: targetGroupId === config.zalo.groupId,
+                        });
+                        syncedLive = true;
+                    } catch (err) {
+                        syncError = err?.message || "Không đồng bộ được thành viên nhóm từ Zalo";
+                    }
+                } else if (refresh) {
+                    syncError = "Chưa đăng nhập Zalo (quét QR ở tab Kết nối Zalo trước).";
+                }
+            }
+
+            const membersList = cached?.members || (targetGroupId === config.zalo.groupId ? ctx.members : []);
+            const resolvedGroupName =
+                cached?.groupName || (targetGroupId === config.zalo.groupId ? config.zalo.groupName : "");
+            sendJson(res, 200, {
+                ok: true,
+                groupId: targetGroupId,
+                groupName: resolvedGroupName,
+                updatedAt: cached?.updatedAt || null,
+                syncedLive,
+                syncError,
+                members: membersList,
+                manualMap: ctx.manualMap || {},
+                legacyUidNames: ctx.legacyUidNames || {},
+                fallbackUid: config.sheet.fallbackZaloId || "",
+                fallbackName: config.sheet.fallbackName || "Phong Nguyễn",
+                liveSendAllowed: LIVE_SEND_ALLOWED,
+            });
+            return;
+        }
+
+        if (method === "POST" && pathname === "/internal/send-batch") {
+            loadRuntimeOverrides();
+            const body = await readJsonBody(req);
+            const payload = validateSendBatchPayload(body);
+            const targetGroupId = payload.groupId || config.zalo.groupId;
+            const resolvedGroupName =
+                payload.groupName ||
+                (targetGroupId === config.zalo.groupId ? config.zalo.groupName : "") ||
+                targetGroupId;
+
+            if (!targetGroupId) {
+                sendJson(res, 400, { ok: false, error: "Chưa chọn nhóm Zalo nhận cảnh báo." });
+                return;
+            }
+
+            const totalCases = payload.messages.reduce((acc, m) => acc + Number(m.caseCount || 0), 0);
+            const hasAtAll = payload.messages.some((m) => m.mentions.some((x) => String(x.uid) === "-1"));
+
+            if (payload.dryRun) {
+                const nowIso = new Date().toISOString();
+                await appendMetadataLog({
+                    mode: "dry_run",
+                    trigger: payload.trigger,
+                    mailType: payload.mailType,
+                    found: payload.messages.length,
+                    processed: payload.messages.length,
+                    sent: 0,
+                    caseCount: totalCases,
+                    hasAtAll,
+                    status: "ok",
+                    zaloSendStatus: "dry_run",
+                    targetGroupName: resolvedGroupName,
+                    details: payload.messages.map((m) => ({
+                        mailType: payload.mailType,
+                        ruleName: m.ruleName,
+                        targetGroupName: resolvedGroupName,
+                        date: nowIso,
+                        sent: false,
+                        sentAt: null,
+                        caseCount: m.caseCount,
+                        urgency: m.urgency,
+                        hasAtAll: m.mentions.some((x) => String(x.uid) === "-1"),
+                        mentions: m.mentions,
+                        styles: m.styles,
+                        msg: m.msg,
+                    })),
+                });
+                sendJson(res, 200, {
+                    ok: true,
+                    dryRun: true,
+                    sent: 0,
+                    totalRequested: payload.messages.length,
+                    sentIndices: [],
+                    groupId: targetGroupId,
+                    groupName: resolvedGroupName,
+                });
+                return;
+            }
+
+            if (!LIVE_SEND_ALLOWED) {
+                sendJson(res, 403, {
+                    ok: false,
+                    code: "LIVE_SEND_DISABLED",
+                    error: "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+                });
+                return;
+            }
+
+            const quota = getHourlyQuotaState();
+            if (quota.hourlyLimitReached) {
+                await appendMetadataLog({
+                    mode: "live",
+                    trigger: payload.trigger,
+                    mailType: payload.mailType,
+                    found: payload.messages.length,
+                    processed: 0,
+                    sent: 0,
+                    caseCount: totalCases,
+                    hasAtAll,
+                    status: "hourly_limit",
+                    targetGroupName: resolvedGroupName,
+                    errorCode: "MAX_SEND_PER_HOUR_REACHED",
+                });
+                sendJson(res, 429, {
+                    ok: false,
+                    code: "MAX_SEND_PER_HOUR_REACHED",
+                    error: `Đã chạm trần gửi theo giờ (${quota.sentLastHour}/${quota.maxSendPerHour}).`,
+                });
+                return;
+            }
+
+            const remainingHourly = Math.max(1, MAX_SEND_PER_HOUR - quota.sentLastHour);
+            const cap = Math.min(MAX_SEND_PER_SCAN, remainingHourly);
+            const toSend = payload.messages.slice(0, cap);
+            const limited = payload.messages.length > cap;
+
+            const api = await ensureZaloApi();
+            const sentIndices = [];
+            const detailLogs = [];
+            let firstErr = "";
+
+            for (let i = 0; i < toSend.length; i++) {
+                const item = toSend[i];
+                const zaloPayload = { msg: item.msg };
+                if (item.styles.length > 0) zaloPayload.styles = item.styles;
+                if (item.mentions.length > 0) zaloPayload.mentions = item.mentions;
+                if (item.urgency > 0) zaloPayload.urgency = item.urgency;
+                try {
+                    await sendAlertToGroup(api, targetGroupId, zaloPayload);
+                    const sentAtIso = new Date().toISOString();
+                    sentIndices.push(i);
+                    detailLogs.push({
+                        mailType: payload.mailType,
+                        ruleName: item.ruleName,
+                        targetGroupName: resolvedGroupName,
+                        date: sentAtIso,
+                        sent: true,
+                        sentAt: sentAtIso,
+                        caseCount: item.caseCount,
+                        urgency: item.urgency,
+                        hasAtAll: item.mentions.some((x) => String(x.uid) === "-1"),
+                        mentions: item.mentions,
+                        styles: item.styles,
+                        msg: item.msg,
+                    });
+                    if (i < toSend.length - 1) {
+                        await new Promise((r) => setTimeout(r, 450));
+                    }
+                } catch (err) {
+                    if (!firstErr) firstErr = err?.message || "Gửi tin nhắn Zalo thất bại";
+                    detailLogs.push({
+                        mailType: payload.mailType,
+                        ruleName: item.ruleName,
+                        targetGroupName: resolvedGroupName,
+                        date: new Date().toISOString(),
+                        sent: false,
+                        sentAt: null,
+                        caseCount: item.caseCount,
+                        urgency: item.urgency,
+                        hasAtAll: item.mentions.some((x) => String(x.uid) === "-1"),
+                        mentions: item.mentions,
+                        styles: item.styles,
+                        msg: item.msg,
+                    });
+                }
+            }
+
+            if (sentIndices.length > 0) {
+                await recordHourlySends(sentIndices.length);
+            }
+            const lastSentAt = detailLogs.filter((d) => d.sent).map((d) => d.sentAt).pop() || null;
+            await appendMetadataLog({
+                mode: "live",
+                trigger: payload.trigger,
+                mailType: payload.mailType,
+                found: payload.messages.length,
+                processed: toSend.length,
+                sent: sentIndices.length,
+                zaloSentAt: lastSentAt,
+                caseCount: totalCases,
+                hasAtAll,
+                status: sentIndices.length > 0 ? "ok" : "error",
+                zaloSendStatus: sentIndices.length > 0 ? "sent" : "error",
+                targetGroupName: resolvedGroupName,
+                errorCode: sentIndices.length === 0 ? "SEND_FAILED" : "",
+                details: detailLogs,
+            });
+
+            if (sentIndices.length === 0) {
+                sendJson(res, 502, {
+                    ok: false,
+                    sent: 0,
+                    sentIndices: [],
+                    error: firstErr || "Không gửi được tin nhắn nào lên nhóm Zalo.",
+                });
+                return;
+            }
+
+            sendJson(res, 200, {
+                ok: true,
+                dryRun: false,
+                sent: sentIndices.length,
+                totalRequested: payload.messages.length,
+                limited,
+                sentIndices,
+                sentAt: lastSentAt,
+                groupId: targetGroupId,
+                groupName: resolvedGroupName,
+                partialError: firstErr || null,
+            });
             return;
         }
 

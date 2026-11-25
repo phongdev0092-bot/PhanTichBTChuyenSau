@@ -1,4 +1,10 @@
 import type {
+  TonAlertConfig,
+  TonAlertStatusResponse,
+  TonGroupMembersResponse,
+  TonOptionsResponse,
+  TonPreviewResponse,
+  TonSendResponse,
   ZaloCurrentGroupResponse,
   ZaloGroupItem,
   ZaloKtvMapResponse,
@@ -140,4 +146,52 @@ export const zaloAlertApi = {
     qs.set('pageSize', String(params.pageSize ?? 20))
     return requestJson<ZaloLogsResponse>(`${BASE}/logs?${qs.toString()}`)
   },
+
+  // Tồn Bảo Trì (MYBAE)
+  getTonConfig: () => requestJson<TonAlertStatusResponse>(`${BASE}/ton/config`),
+
+  saveTonConfig: (patch: Partial<TonAlertConfig>) =>
+    requestJson<TonAlertStatusResponse>(`${BASE}/ton/config`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  getTonOptions: (branch?: string) => {
+    const qs = branch ? `?branch=${encodeURIComponent(branch)}` : ''
+    return requestJson<TonOptionsResponse>(`${BASE}/ton/options${qs}`)
+  },
+
+  getTonGroupMembers: (groupId?: string, refresh = false) => {
+    const qs = new URLSearchParams()
+    if (groupId) qs.set('groupId', groupId)
+    if (refresh) qs.set('refresh', '1')
+    const q = qs.toString()
+    return requestJson<TonGroupMembersResponse>(`${BASE}/ton/group-members${q ? `?${q}` : ''}`)
+  },
+
+  previewTonAlerts: (opts?: {
+    config?: Partial<TonAlertConfig>
+    ignore_dedup?: boolean
+    refresh_members?: boolean
+  }) =>
+    requestJson<TonPreviewResponse>(`${BASE}/ton/preview`, {
+      method: 'POST',
+      body: JSON.stringify(opts ?? {}),
+    }),
+
+  sendTonAlerts: (opts: {
+    confirm_send: boolean
+    ignore_dedup?: boolean
+    config?: Partial<TonAlertConfig>
+  }) =>
+    requestJson<TonSendResponse>(`${BASE}/ton/send`, {
+      method: 'POST',
+      body: JSON.stringify(opts),
+    }),
+
+  resetTonState: () =>
+    requestJson<{ ok: boolean; cleared?: number; error?: string }>(`${BASE}/ton/state/reset`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
 }

@@ -1,0 +1,404 @@
+"""
+Tests toàn diện cho tính năng Cảnh báo Zalo Tồn Bảo Trì (tích hợp MYBAE -> Supabase):
+1. Phân loại TH1 (đủ 4 cột + gộp TH4b chỉ có Hẹn Đỏ), TH2 (trống 4 cột), TH3 (Hẹn Xanh + 3 nguồn đặc biệt), TH4a (bỏ qua).
+2. Tính hạn TH1 theo giờ kết thúc Múi hẹn đỏ (kể cả 22:00 - 24:00) và ngưỡng nhắc cấu hình.
+3. Tính SLA 120p cho TH2 & TH3 (on_time / warn <=30p / overdue >=120p).
+4. Bộ lọc đa chi nhánh (Chi nhánh, Đối tác, Block, Chỉ KTV trong nhóm Zalo) & phát hiện dữ liệu cũ (isStale).
+5. Khớp thành viên Zalo 5 bậc + ktv-map + legacy-uid-names + người dự phòng tùy chỉnh theo chi nhánh.
+6. Kiểm tra độ lệch UTF-16 cho styles và mentions (sau emoji đa byte) để khớp 100% với zca-js & React.
+7. Chống gửi trùng theo mốc leo thang (on_time -> warn -> overdue) và chu kỳ lặp quá hạn.
+8. Bảo mật Flask API /api/mail/zalo/ton/* (401, 403 non-Admin, 404 PUBLIC_EDITION, CSRF, validation, LIVE_SEND guard).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
+import app as flask_app_module
+from modules import ton_bao_tri_alert as ton
+from modules.ton_bao_tri_alert import VN_TZ
+
+
+def _make_row(
+    so_hd: str,
+    *,
+    chi_nhanh: str = "SG01",
+    doi_tac: str = "DT-A",
+    block: str = "BLK-01",
+    ten_day_du: str = "Nguyễn Minh An",
+    nhan_su: str = "an.nm",
+    nx: str = "",
+    mx: str = "",
+    nd: str = "",
+    md: str = "",
+    tg_tao: str = "25/11/2026 09:00:00",
+    nguon_tao: str = "SR-HTKT",
+    created_at: str = "2026-11-25T03:30:00+00:00",
+) -> dict:
+    return {
+        "so_hd": so_hd,
+        "nhan_vien": nhan_su,
+        "created_at": created_at,
+        "data": {
+            "Số HĐ": so_hd,
+            "chi_nhanh": chi_nhanh,
+            "Chi nhánh": chi_nhanh,
+            "Đói tác": doi_tac,
+            "Block": block,
+            "Tên đầy đủ": ten_day_du,
+            "Nhân sự": nhan_su,
+            "Ngày hẹn Xanh": nx,
+            "Múi hẹn xanh": mx,
+            "Ngày hẹn đỏ": nd,
+            "Múi hẹn đỏ": md,
+            "Thời gian tạo": tg_tao,
+            "Nguồn tạo": nguon_tao,
+        },
+    }
+
+
+def _utf16_slice(text: str, start: int, length: int) -> str:
+    raw = text.encode("utf-16-le")
+    return raw[start * 2 : (start + length) * 2].decode("utf-16-le")
+
+
+class TestTonBaoTriAlertEngine(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp(prefix="ton_alert_test_")
+        self.orig_env = dict(os.environ)
+        os.environ["ZALO_RUNTIME_DIR"] = self.tmp_dir
+        self.now = datetime(2026, 11, 25, 10, 30, 0, tzinfo=VN_TZ)
+        self.member_ctx = {
+            "groupId": "999999999999",
+            "groupName": "Nhóm Test SG01",
+            "members": [
+                {"id": "100000001", "displayName": "Minh An", "zaloName": "Minh An"},
+                {"id": "100000002", "displayName": "Hoàng Bình", "zaloName": "Hoang Binh"},
+                {"id": "100000099", "displayName": "Quản Lý Test", "zaloName": "Quan Ly Test"},
+            ],
+            "manualMap": {"Trần Văn Cường": "555555555"},
+            "legacyUidNames": {"555555555": {"displayName": "Hoàng Bình", "zaloName": "Hoang Binh"}},
+            "fallbackUid": "100000099",
+            "fallbackName": "Quản Lý Test",
+        }
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.orig_env)
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_01_classify_th1_and_th4b_merged_end_of_slot(self):
+        cfg = ton.load_ton_config()
+
+        # TH1 đầy đủ 4 cột — Quá hẹn đỏ (kết thúc 10:00, hiện tại 10:30 -> quá 30p)
+        r_overdue = _make_row("SGH000001", nx="25/11/2026", mx="08:00 - 10:00", nd="25/11/2026", md="08:00 - 10:00")
+        c_ov = ton.classify_ton_row(r_overdue, self.now, cfg)
+        self.assertEqual(c_ov["case_type"], "TH1")
+        self.assertFalse(c_ov["is_th4b_merged"])
+        self.assertEqual(c_ov["stage"], "overdue")
+        self.assertEqual(c_ov["overdue_minutes"], 30)
+        self.assertTrue(c_ov["alert_eligible"])
+
+        # TH4b (trống Hẹn Xanh, CÓ Hẹn Đỏ) — Gộp vào TH1! Kết thúc 11:15 -> còn 45p (<= 60p warn)
+        r_th4b = _make_row("SGH000002", nx="", mx="", nd="25/11/2026", md="09:15 - 11:15")
+        c_4b = ton.classify_ton_row(r_th4b, self.now, cfg)
+        self.assertEqual(c_4b["case_type"], "TH1")
+        self.assertTrue(c_4b["is_th4b_merged"])
+        self.assertEqual(c_4b["stage"], "warn")
+        self.assertEqual(c_4b["remaining_minutes"], 45)
+        self.assertTrue(c_4b["alert_eligible"])
+
+        # TH1 còn xa (kết thúc 16:00 -> còn 330p > 60p -> upcoming, chưa nhắc)
+        r_far = _make_row("SGH000003", nx="25/11/2026", mx="14:00 - 16:00", nd="25/11/2026", md="14:00 - 16:00")
+        c_far = ton.classify_ton_row(r_far, self.now, cfg)
+        self.assertEqual(c_far["case_type"], "TH1")
+        self.assertEqual(c_far["stage"], "upcoming")
+        self.assertFalse(c_far["alert_eligible"])
+
+        # Múi 22:00 - 24:00 xử lý không lỗi sang 00:00 hôm sau
+        dl_midnight = ton.parse_red_slot_deadline("25/11/2026", "22:00 - 24:00")
+        self.assertEqual(dl_midnight, datetime(2026, 11, 26, 0, 0, 0, tzinfo=VN_TZ))
+
+    def test_02_classify_th2_empty_4_cols_sla_120(self):
+        cfg = ton.load_ton_config()
+
+        # Tạo lúc 09:45 -> tuổi 45p, còn 75p -> ĐÚNG HẸN (on_time)
+        r_ok = _make_row("SGH000010", tg_tao="25/11/2026 09:45:00")
+        c_ok = ton.classify_ton_row(r_ok, self.now, cfg)
+        self.assertEqual(c_ok["case_type"], "TH2")
+        self.assertEqual(c_ok["stage"], "on_time")
+        self.assertEqual(c_ok["remaining_minutes"], 75)
+        self.assertTrue(c_ok["alert_eligible"])
+
+        # Tạo lúc 08:50 -> tuổi 100p, còn 20p (<=30p) -> warn
+        r_warn = _make_row("SGH000011", tg_tao="25/11/2026 08:50:00")
+        c_warn = ton.classify_ton_row(r_warn, self.now, cfg)
+        self.assertEqual(c_warn["case_type"], "TH2")
+        self.assertEqual(c_warn["stage"], "warn")
+        self.assertEqual(c_warn["remaining_minutes"], 20)
+
+        # Tạo lúc 08:00 -> tuổi 150p -> QUÁ HẸN 30p
+        r_ov = _make_row("SGH000012", tg_tao="25/11/2026 08:00:00")
+        c_ov = ton.classify_ton_row(r_ov, self.now, cfg)
+        self.assertEqual(c_ov["case_type"], "TH2")
+        self.assertEqual(c_ov["stage"], "overdue")
+        self.assertEqual(c_ov["overdue_minutes"], 30)
+
+    def test_03_classify_th3_sources_and_th4a_ignored(self):
+        cfg = ton.load_ton_config()
+
+        for src in (
+            "SR - Omni (HiFPT)",
+            "SR HTKT- Auto CL nhánh 2 tổng đài",
+            "SR HTKT - Auto CL nhánh 2 tổng đài",
+            "CPELAB",
+        ):
+            r = _make_row("SGH000020", nx="26/11/2026", mx="14:00 - 16:00", tg_tao="25/11/2026 09:30:00", nguon_tao=src)
+            c = ton.classify_ton_row(r, self.now, cfg)
+            self.assertEqual(c["case_type"], "TH3", f"Nguồn '{src}' phải vào TH3")
+            self.assertEqual(c["stage"], "on_time")
+            self.assertEqual(c["remaining_minutes"], 60)
+
+        # TH4a: Hẹn Xanh, trống Hẹn Đỏ, nguồn khác -> IGNORED (không nhắc)
+        for other_src in ("SR-HTKT", "SR - CSCĐ", "SR - HiFPT", "VoiceChat"):
+            r = _make_row("SGH000029", nx="25/11/2026", mx="14:00 - 16:00", tg_tao="25/11/2026 07:00:00", nguon_tao=other_src)
+            c = ton.classify_ton_row(r, self.now, cfg)
+            self.assertEqual(c["case_type"], "IGNORED", f"Nguồn '{other_src}' phải bỏ qua (TH4a)")
+            self.assertFalse(c["alert_eligible"])
+
+    def test_04_utf16_offsets_and_grouping_behavior(self):
+        rows = [
+            # TH2 -> 1 tin riêng
+            _make_row("SGH000101", ten_day_du="Nguyễn Minh An", tg_tao="25/11/2026 09:45:00", nguon_tao="Tao tu Inside"),
+            # TH1 quá hạn + TH1 sắp hạn -> gom thành 1 tin TH1
+            _make_row("SGH000102", ten_day_du="Lê Hoàng Bình", nd="25/11/2026", md="08:00 - 10:00"),
+            _make_row("SGH000103", ten_day_du="Trần Văn Cường", nd="25/11/2026", md="09:00 - 11:00"),
+            # TH3 quá hạn + đúng hẹn -> gom thành 1 tin TH3 (người không khớp -> fallback Quản Lý Test)
+            _make_row(
+                "SGH000104",
+                ten_day_du="Người Ngoài Nhóm",
+                nx="25/11/2026",
+                mx="14:00 - 16:00",
+                tg_tao="25/11/2026 08:00:00",
+                nguon_tao="SR - Omni (HiFPT)",
+            ),
+            _make_row(
+                "SGH000105",
+                ten_day_du="Nguyễn Minh An",
+                nx="25/11/2026",
+                mx="14:00 - 16:00",
+                tg_tao="25/11/2026 09:40:00",
+                nguon_tao="CPELAB",
+            ),
+        ]
+
+        res = ton.evaluate_ton_alerts(
+            member_ctx=self.member_ctx,
+            rows_override=rows,
+            state_override={},
+            now_dt=self.now,
+        )
+        msgs = res["messages"]
+        self.assertEqual(len(msgs), 3)  # 1 TH2 riêng + 1 TH1 gom + 1 TH3 gom
+        self.assertEqual([m["caseType"] for m in msgs], ["TH2", "TH1", "TH3"])
+        self.assertEqual(msgs[0]["caseCount"], 1)
+        self.assertEqual(msgs[1]["caseCount"], 2)
+        self.assertEqual(msgs[2]["caseCount"], 2)
+
+        # Kiểm tra 100% vị trí UTF-16 của mentions cắt đúng chuỗi @Tên (không lệch do emoji!)
+        for m in msgs:
+            self.assertGreater(len(m["mentions"]), 0)
+            for ment in m["mentions"]:
+                sliced = _utf16_slice(m["msg"], ment["pos"], ment["len"])
+                self.assertTrue(sliced.startswith("@"), f"Mention lệch UTF-16: got {sliced!r}")
+                self.assertIn(ment["uid"], ("100000001", "100000002", "100000099"))
+
+        # Kiểm tra legacy-uid translation (Trần Văn Cường -> 555555555 -> Hoàng Bình 100000002)
+        c_cuong = next(c for c in res["cases"] if c["so_hd"] == "SGH000103")
+        self.assertEqual(c_cuong["mention"]["uid"], "100000002")
+        self.assertTrue(c_cuong["mention"]["matchedInGroup"])
+
+        # Kiểm tra fallback người dự phòng
+        c_out = next(c for c in res["cases"] if c["so_hd"] == "SGH000104")
+        self.assertEqual(c_out["mention"]["uid"], "100000099")
+        self.assertTrue(c_out["mention"]["isFallback"])
+
+    def test_05_multibranch_scope_filters_and_stale_detection(self):
+        old_ts = "2026-11-16T07:00:00+00:00"
+        fresh_ts = "2026-11-25T03:20:00+00:00"  # 10:20 VN -> cách 10:30 là 10p
+        rows_all = [
+            _make_row("SGH000201", chi_nhanh="SG01", doi_tac="DT-A", block="BLK-01", ten_day_du="Nguyễn Minh An", created_at=fresh_ts),
+            _make_row("SGH000202", chi_nhanh="SG01", doi_tac="DT-B", block="BLK-02", ten_day_du="Người Ngoài Nhóm", created_at=fresh_ts),
+            _make_row("SG8000301", chi_nhanh="SG8", doi_tac="DT-C", block="BLK-88", created_at=old_ts),
+            _make_row("OLD000401", chi_nhanh="", created_at="2026-09-27T01:00:00+00:00"),
+        ]
+
+        opts = ton.get_ton_filter_options(selected_branch="SG01", all_rows_override=rows_all, now_dt=self.now)
+        self.assertEqual(opts["legacyEmptyBranchCount"], 1)
+        by_branch = {b["name"]: b for b in opts["branches"]}
+        self.assertEqual(by_branch["SG01"]["count"], 2)
+        self.assertFalse(by_branch["SG01"]["isStale"])
+        self.assertEqual(by_branch["SG8"]["count"], 1)
+        self.assertTrue(by_branch["SG8"]["isStale"])
+        self.assertEqual({p["name"] for p in opts["partners"]}, {"DT-A", "DT-B"})
+        self.assertEqual({b["name"] for b in opts["blocks"]}, {"BLK-01", "BLK-02"})
+
+        # Lọc theo only_group_members=True -> chỉ giữ ca có KTV thuộc nhóm (Nguyễn Minh An)
+        sg01_rows = [r for r in rows_all if r["data"]["chi_nhanh"] == "SG01"]
+        res = ton.evaluate_ton_alerts(
+            cfg_override={"branch": "SG01", "only_group_members": True},
+            member_ctx=self.member_ctx,
+            rows_override=sg01_rows,
+            state_override={},
+            now_dt=self.now,
+        )
+        self.assertEqual(res["summary"]["afterScopeFilter"], 1)
+        self.assertEqual(res["summary"]["excludedByGroupMembers"], 1)
+        self.assertEqual(res["cases"][0]["so_hd"], "SGH000201")
+
+    def test_06_dedup_escalation_and_overdue_repeat(self):
+        cfg = ton.load_ton_config()
+        case_on_time = {"alert_eligible": True, "stage": "on_time"}
+        case_warn = {"alert_eligible": True, "stage": "warn"}
+        case_overdue = {"alert_eligible": True, "stage": "overdue"}
+
+        # Mới phát hiện on_time -> gửi
+        ok, reason = ton.evaluate_dedup_decision(case_on_time, None, self.now, cfg)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "new_on_time")
+
+        # Đã gửi on_time, vẫn on_time -> không gửi lại
+        state_ot = {"stage": "on_time", "last_sent_at": (self.now - timedelta(minutes=20)).isoformat()}
+        ok, _ = ton.evaluate_dedup_decision(case_on_time, state_ot, self.now, cfg)
+        self.assertFalse(ok)
+
+        # Leo thang on_time -> warn (<= 30p) -> gửi ngay!
+        ok, reason = ton.evaluate_dedup_decision(case_warn, state_ot, self.now, cfg)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "escalated_warn")
+
+        # Leo thang warn -> overdue -> gửi ngay!
+        state_warn = {"stage": "warn", "last_sent_at": (self.now - timedelta(minutes=10)).isoformat()}
+        ok, reason = ton.evaluate_dedup_decision(case_overdue, state_warn, self.now, cfg)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "escalated_overdue")
+
+        # Đã gửi overdue cách 20p (< 60p repeat) -> chưa gửi lại
+        state_ov_recent = {"stage": "overdue", "last_sent_at": (self.now - timedelta(minutes=20)).isoformat()}
+        ok, _ = ton.evaluate_dedup_decision(case_overdue, state_ov_recent, self.now, cfg)
+        self.assertFalse(ok)
+
+        # Đã gửi overdue cách 65p (>= 60p repeat) -> nhắc lại
+        state_ov_old = {"stage": "overdue", "last_sent_at": (self.now - timedelta(minutes=65)).isoformat()}
+        ok, reason = ton.evaluate_dedup_decision(case_overdue, state_ov_old, self.now, cfg)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "repeat_overdue")
+
+
+class TestTonBaoTriAlertApi(unittest.TestCase):
+    def setUp(self):
+        self.client = flask_app_module.app.test_client()
+        self.tmp_dir = tempfile.mkdtemp(prefix="ton_api_test_")
+        self.orig_env = dict(os.environ)
+        os.environ["ZALO_RUNTIME_DIR"] = self.tmp_dir
+        os.environ["ZALO_LIVE_SEND"] = "false"
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.orig_env)
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def _admin_headers(self):
+        return {"Origin": "http://localhost", "Content-Type": "application/json"}
+
+    def test_01_guards_auth_admin_public_and_csrf(self):
+        # 401 chưa đăng nhập
+        r = self.client.get("/api/mail/zalo/ton/config")
+        self.assertEqual(r.status_code, 401)
+
+        # 403 User thường
+        with patch("modules.zalo_alert_api._verify_current_session", return_value=({"username": "u1", "role": "User"}, None)):
+            r = self.client.get("/api/mail/zalo/ton/config")
+            self.assertEqual(r.status_code, 403)
+
+        # 404 khi PUBLIC_EDITION=1
+        os.environ["PUBLIC_EDITION"] = "1"
+        r = self.client.get("/api/mail/zalo/ton/config")
+        self.assertEqual(r.status_code, 404)
+        os.environ.pop("PUBLIC_EDITION", None)
+
+        # 403 CSRF thiếu Origin trên PUT
+        with patch("modules.zalo_alert_api._verify_current_session", return_value=({"username": "adm", "role": "Admin"}, None)):
+            r = self.client.put("/api/mail/zalo/ton/config", json={"branch": "SG01"})
+            self.assertEqual(r.status_code, 403)
+
+    def test_02_config_save_validation_and_send_guards(self):
+        with patch("modules.zalo_alert_api._verify_current_session", return_value=({"username": "adm", "role": "Admin"}, None)):
+            # Lưu cấu hình hợp lệ
+            r = self.client.put(
+                "/api/mail/zalo/ton/config",
+                json={"branch": "SG8", "th1_warn_minutes": 45, "only_group_members": True},
+                headers=self._admin_headers(),
+            )
+            self.assertEqual(r.status_code, 200)
+            body = r.get_json()
+            self.assertTrue(body["ok"])
+            self.assertEqual(body["config"]["branch"], "SG8")
+            self.assertEqual(body["config"]["th1_warn_minutes"], 45)
+            self.assertTrue(body["config"]["only_group_members"])
+
+            # Reject group_id sai định dạng
+            r_bad = self.client.put(
+                "/api/mail/zalo/ton/config",
+                json={"group_id": "../etc/passwd"},
+                headers=self._admin_headers(),
+            )
+            self.assertEqual(r_bad.status_code, 400)
+
+            # /ton/send bị chặn 403 khi ZALO_LIVE_SEND=false
+            r_locked = self.client.post(
+                "/api/mail/zalo/ton/send",
+                json={"confirm_send": True},
+                headers=self._admin_headers(),
+            )
+            self.assertEqual(r_locked.status_code, 403)
+
+            # /ton/send đòi confirm_send=true khi ZALO_LIVE_SEND=true
+            os.environ["ZALO_LIVE_SEND"] = "true"
+            r_no_conf = self.client.post(
+                "/api/mail/zalo/ton/send",
+                json={"confirm_send": False},
+                headers=self._admin_headers(),
+            )
+            self.assertEqual(r_no_conf.status_code, 400)
+
+            # /ton/state/reset hoạt động bình thường
+            ton.save_dedup_state({"sg01|SGH1|t": {"stage": "warn", "last_sent_at": "2026-11-25T10:00:00+07:00"}})
+            r_reset = self.client.post(
+                "/api/mail/zalo/ton/state/reset",
+                json={},
+                headers=self._admin_headers(),
+            )
+            self.assertEqual(r_reset.status_code, 200)
+            self.assertEqual(r_reset.get_json()["cleared"], 1)
+            self.assertEqual(len(ton.load_dedup_state()), 0)
+
+    def test_03_stale_data_skipped_on_auto_trigger(self):
+        old_row = _make_row("SGH000999", created_at="2026-11-16T07:00:00+00:00")
+        with (
+            patch.object(ton.supabase_db, "fetch_all_records", return_value=[old_row]),
+            patch.object(ton, "fetch_sidecar_member_context", return_value={"members": [], "manualMap": {}, "legacyUidNames": {}}),
+        ):
+            code, res = ton.run_ton_alert_cycle(trigger="ton_auto_import", dry_run_override=False)
+            self.assertEqual(code, 200)
+            self.assertEqual(res.get("skipped"), "STALE_DATA")
+            self.assertEqual(res.get("sent"), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

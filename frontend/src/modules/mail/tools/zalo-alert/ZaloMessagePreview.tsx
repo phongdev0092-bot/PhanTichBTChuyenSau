@@ -34,6 +34,7 @@ function getUrgencyMeta(urgency: number) {
 
 function getTypeLabel(item: ZaloPreviewItem) {
   if (item.mailType === 'soc_sr') return 'SOC - SR'
+  if (item.mailType === 'ton_bao_tri') return item.ruleName || 'Tồn Bảo Trì (MYBAE)'
   if (item.mailType === 'custom') return item.ruleName ? `Luồng: ${item.ruleName}` : 'Luồng tùy chỉnh'
   if (item.mailType === 'quick_send') return 'Tin nhắn nhanh'
   return 'Inside New V5'

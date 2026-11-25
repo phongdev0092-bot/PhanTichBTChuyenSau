@@ -22,6 +22,7 @@ from flask import Blueprint, jsonify, request
 import config
 from modules.auth_app import _check_origin_csrf, _is_public_edition, _verify_current_session
 from modules.auth_state import AuthStateUnavailableError
+from modules import ton_bao_tri_alert
 
 log = logging.getLogger("zalo_alert_api")
 
@@ -374,13 +375,18 @@ def _mark_sidecar_dead_if_exited() -> bool:
     return False
 
 
-def _proxy_sidecar(method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 10.0, no_store: bool = False):
+def _call_sidecar_json(
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    timeout: float = 10.0,
+) -> tuple[int, dict[str, Any]]:
     try:
         port, token = _ensure_sidecar_running()
     except RuntimeError as exc:
         msg = str(exc)
         code = msg.split(":", 1)[0] if ":" in msg else "SIDECAR_ERROR"
-        return jsonify({"ok": False, "code": code, "sidecarRunning": False, "error": msg}), 503
+        return 503, {"ok": False, "code": code, "sidecarRunning": False, "error": msg}
 
     url = f"http://127.0.0.1:{port}{path}"
     data_bytes = json.dumps(body).encode("utf-8") if body is not None else None
@@ -392,45 +398,53 @@ def _proxy_sidecar(method: str, path: str, body: dict[str, Any] | None = None, t
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8")
-            flask_resp = jsonify(json.loads(raw))
-            if no_store:
-                flask_resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
-                flask_resp.headers["Pragma"] = "no-cache"
-            return flask_resp, resp.status
+            return resp.status, json.loads(raw)
     except urllib.error.HTTPError as err:
         raw = err.read().decode("utf-8", errors="replace")
         try:
-            return jsonify(json.loads(raw)), err.code
+            return err.code, json.loads(raw)
         except Exception:
-            return jsonify({"ok": False, "error": raw or "Lỗi phản hồi từ sidecar Node."}), err.code
+            return err.code, {"ok": False, "error": raw or "Lỗi phản hồi từ sidecar Node."}
     except TimeoutError:
-        return jsonify({
+        return 504, {
             "ok": False,
             "code": "SIDECAR_TIMEOUT",
             "error": "Sidecar Zalo xử lý quá thời gian cho phép. Vui lòng thử lại sau.",
-        }), 504
+        }
     except urllib.error.URLError as exc:
         if isinstance(getattr(exc, "reason", None), TimeoutError):
-            return jsonify({
+            return 504, {
                 "ok": False,
                 "code": "SIDECAR_TIMEOUT",
                 "error": "Sidecar Zalo xử lý quá thời gian cho phép. Vui lòng thử lại sau.",
-            }), 504
+            }
         died = _mark_sidecar_dead_if_exited()
-        return jsonify({
+        return 502, {
             "ok": False,
             "code": "SIDECAR_NOT_RUNNING" if died else "SIDECAR_UNREACHABLE",
             "sidecarRunning": False,
             "error": "Sidecar Zalo không chạy hoặc đã dừng; hệ thống sẽ tự khởi động lại ở lượt gọi tiếp theo.",
-        }), 502
+        }
     except Exception as exc:
         _mark_sidecar_dead_if_exited()
-        return jsonify({
+        return 502, {
             "ok": False,
             "code": "SIDECAR_UNREACHABLE",
             "sidecarRunning": False,
             "error": f"Không kết nối được sidecar Zalo: {exc}",
-        }), 502
+        }
+
+
+ton_bao_tri_alert.register_sidecar_caller(_call_sidecar_json)
+
+
+def _proxy_sidecar(method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 10.0, no_store: bool = False):
+    status, payload = _call_sidecar_json(method, path, body=body, timeout=timeout)
+    flask_resp = jsonify(payload)
+    if no_store and status == 200:
+        flask_resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        flask_resp.headers["Pragma"] = "no-cache"
+    return flask_resp, status
 
 
 @zalo_alert_bp.route("/status", methods=["GET"])
@@ -569,3 +583,106 @@ def api_zalo_send_quick():
             "error": "Bắt buộc xác nhận gửi tin nhắn (confirm_send=true).",
         }), 400
     return _proxy_sidecar("POST", "/internal/send-quick", body, timeout=30.0)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  CẢNH BÁO ZALO TỒN BẢO TRÌ (TÍCH HỢP MYBAE -> SUPABASE ton_bao_tri)
+# ─────────────────────────────────────────────────────────────────────────────
+@zalo_alert_bp.route("/ton/config", methods=["GET", "PUT"])
+def api_zalo_ton_config():
+    if request.method == "PUT":
+        body = request.get_json(silent=True) or {}
+        try:
+            saved = ton_bao_tri_alert.save_ton_config(body)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        status = ton_bao_tri_alert.get_ton_runtime_status()
+        status["config"] = saved
+        status["liveSendAllowed"] = is_live_send_enabled()
+        return jsonify({"ok": True, **status})
+
+    status = ton_bao_tri_alert.get_ton_runtime_status()
+    status["liveSendAllowed"] = is_live_send_enabled()
+    return jsonify({"ok": True, **status})
+
+
+@zalo_alert_bp.route("/ton/options", methods=["GET"])
+def api_zalo_ton_options():
+    branch = (request.args.get("branch") or "").strip() or None
+    try:
+        opts = ton_bao_tri_alert.get_ton_filter_options(selected_branch=branch)
+        return jsonify({"ok": True, **opts})
+    except Exception as exc:
+        log.exception("Lỗi tải bộ lọc động Tồn Bảo Trì: %s", exc)
+        return jsonify({"ok": False, "error": f"Không tải được dữ liệu bộ lọc: {exc}"}), 500
+
+
+@zalo_alert_bp.route("/ton/group-members", methods=["GET"])
+def api_zalo_ton_group_members():
+    group_id = (request.args.get("groupId") or "").strip()
+    refresh = (request.args.get("refresh") or "").strip()
+    qs = []
+    if group_id:
+        qs.append(f"groupId={group_id}")
+    if refresh in ("1", "true", "yes"):
+        qs.append("refresh=1")
+    path = "/internal/groups/members" + (f"?{'&'.join(qs)}" if qs else "")
+    return _proxy_sidecar("GET", path, timeout=60.0)
+
+
+@zalo_alert_bp.route("/ton/preview", methods=["POST"])
+def api_zalo_ton_preview():
+    body = request.get_json(silent=True) or {}
+    ignore_dedup = bool(body.get("ignore_dedup", True))
+    cfg_override = body.get("config") if isinstance(body.get("config"), dict) else None
+    try:
+        effective_cfg = ton_bao_tri_alert.load_ton_config()
+        if cfg_override:
+            effective_cfg = ton_bao_tri_alert._sanitize_config({**effective_cfg, **cfg_override})
+        member_ctx = ton_bao_tri_alert.fetch_sidecar_member_context(
+            group_id=effective_cfg.get("group_id", ""),
+            refresh=bool(body.get("refresh_members", False)),
+        )
+        result = ton_bao_tri_alert.evaluate_ton_alerts(
+            cfg_override=effective_cfg,
+            member_ctx=member_ctx,
+            ignore_dedup=ignore_dedup,
+        )
+        return jsonify({"ok": True, "liveSendAllowed": is_live_send_enabled(), **result})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        log.exception("Lỗi quét thử Tồn Bảo Trì: %s", exc)
+        return jsonify({"ok": False, "error": f"Không xem trước được dữ liệu Tồn Bảo Trì: {exc}"}), 500
+
+
+@zalo_alert_bp.route("/ton/send", methods=["POST"])
+def api_zalo_ton_send():
+    if not is_live_send_enabled():
+        return jsonify({
+            "ok": False,
+            "code": "LIVE_SEND_DISABLED",
+            "error": "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+        }), 403
+    body = request.get_json(silent=True) or {}
+    if body.get("confirm_send") is not True:
+        return jsonify({
+            "ok": False,
+            "code": "CONFIRM_REQUIRED",
+            "error": "Bắt buộc xác nhận gửi cảnh báo thật (confirm_send=true).",
+        }), 400
+    ignore_dedup = bool(body.get("ignore_dedup", False))
+    cfg_override = body.get("config") if isinstance(body.get("config"), dict) else None
+    status_code, payload = ton_bao_tri_alert.run_ton_alert_cycle(
+        trigger="ton_manual",
+        dry_run_override=False,
+        ignore_dedup=ignore_dedup,
+        cfg_override=cfg_override,
+    )
+    return jsonify(payload), status_code
+
+
+@zalo_alert_bp.route("/ton/state/reset", methods=["POST"])
+def api_zalo_ton_state_reset():
+    cleared = ton_bao_tri_alert.reset_dedup_state()
+    return jsonify({"ok": True, "cleared": cleared})

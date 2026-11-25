@@ -1,0 +1,1636 @@
+"""
+ton_bao_tri_alert.py — Bộ máy phân loại SLA, lọc đa chi nhánh và tạo cảnh báo Zalo
+cho dữ liệu Tồn Bảo Trì (MYBAE -> Supabase ton_bao_tri).
+
+Tái sử dụng duy nhất 1 phiên Zalo từ sidecar Node.js hiện tại (không mở phiên thứ 2).
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+import re
+import threading
+import time
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+from modules import branch_manager, supabase_db
+
+log = logging.getLogger("ton_bao_tri_alert")
+
+VN_TZ = timezone(timedelta(hours=7))
+
+# 3 nguồn tạo đặc biệt của TH 3 (đã chốt với nghiệp vụ)
+TH3_RAW_SOURCES = (
+    "SR - Omni (HiFPT)",
+    "SR HTKT- Auto CL nhánh 2 tổng đài",
+    "CPELAB",
+)
+
+# Hằng số TextStyle khớp 100% với zca-js và ZaloMessagePreview.tsx
+STYLE_BOLD = "b"
+STYLE_RED = "c_db342e"
+STYLE_ORANGE = "c_f27806"
+STYLE_GREEN = "c_15a85f"
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "branch": "SG01",
+    "partners": [],
+    "blocks": [],
+    "only_group_members": False,
+    "group_id": "",
+    "group_name": "",
+    "fallback_zalo_id": "",
+    "fallback_zalo_name": "",
+    "th1_enabled": True,
+    "th1_warn_minutes": 60,
+    "th2_enabled": True,
+    "th3_enabled": True,
+    "sla_minutes": 120,
+    "sla_warn_remaining_minutes": 30,
+    "overdue_repeat_minutes": 60,
+    "stale_data_minutes": 120,
+    "max_cases_per_message": 15,
+    "auto_on_import": False,
+    "schedule_enabled": False,
+    "schedule_interval_minutes": 15,
+    "dry_run_mode": True,
+}
+
+_state_lock = threading.Lock()
+_config_lock = threading.Lock()
+_run_lock = threading.Lock()
+
+_scheduler_thread: threading.Thread | None = None
+_scheduler_stop_event = threading.Event()
+_scheduler_wake_event = threading.Event()
+
+_last_run_meta: dict[str, Any] = {
+    "last_run_at": None,
+    "last_trigger": "",
+    "last_mode": "",
+    "last_sent": 0,
+    "last_alertable": 0,
+    "last_error": "",
+    "next_schedule_at": None,
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  ĐƯỜNG DẪN RUNTIME & GHI FILE NGUYÊN TỬ
+# ─────────────────────────────────────────────────────────────────────────────
+def _get_runtime_dir() -> str:
+    raw = (os.getenv("ZALO_RUNTIME_DIR") or "").strip()
+    if raw:
+        return os.path.abspath(raw)
+    import config
+
+    return os.path.join(config.get_app_dir(), "runtime", "zalo_alert")
+
+
+def get_config_path() -> str:
+    return os.path.join(_get_runtime_dir(), "ton-alert-config.json")
+
+
+def get_state_path() -> str:
+    return os.path.join(_get_runtime_dir(), "ton-alert-state.json")
+
+
+def _atomic_write_json(path: str, payload: Any) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp_path = f"{path}.tmp.{os.getpid()}.{int(time.time() * 1000)}"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, path)
+
+
+def load_ton_config() -> dict[str, Any]:
+    with _config_lock:
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        path = get_config_path()
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    for key in DEFAULT_CONFIG:
+                        if key in raw:
+                            cfg[key] = raw[key]
+            except Exception as exc:
+                log.warning("Không đọc được ton-alert-config.json (%s), dùng mặc định.", exc)
+        return _sanitize_config(cfg)
+
+
+def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+
+def _clean_str_list(val: Any, max_items: int = 200, max_len: int = 120) -> list[str]:
+    if not isinstance(val, list):
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in val:
+        s = str(item or "").strip()
+        if not s or len(s) > max_len:
+            continue
+        if s not in seen:
+            seen.add(s)
+            out.append(s)
+        if len(out) >= max_items:
+            break
+    return out
+
+
+def _sanitize_config(raw: dict[str, Any]) -> dict[str, Any]:
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    if not isinstance(raw, dict):
+        return cfg
+
+    branch = str(raw.get("branch") or "SG01").strip()[:80]
+    cfg["branch"] = branch or "SG01"
+    cfg["partners"] = _clean_str_list(raw.get("partners"), max_items=100)
+    cfg["blocks"] = _clean_str_list(raw.get("blocks"), max_items=300)
+    cfg["only_group_members"] = bool(raw.get("only_group_members", False))
+
+    gid = str(raw.get("group_id") or "").strip()
+    if gid and not re.fullmatch(r"\d{5,30}", gid):
+        raise ValueError("group_id không hợp lệ (phải để trống hoặc là chuỗi số 5–30 chữ số).")
+    cfg["group_id"] = gid
+    cfg["group_name"] = str(raw.get("group_name") or "").strip()[:120]
+
+    fb_id = str(raw.get("fallback_zalo_id") or "").strip()
+    if fb_id and not re.fullmatch(r"\d{5,30}", fb_id):
+        raise ValueError("fallback_zalo_id không hợp lệ (phải để trống hoặc là chuỗi số 5–30 chữ số).")
+    cfg["fallback_zalo_id"] = fb_id
+    cfg["fallback_zalo_name"] = str(raw.get("fallback_zalo_name") or "").strip()[:80]
+
+    cfg["th1_enabled"] = bool(raw.get("th1_enabled", True))
+    cfg["th1_warn_minutes"] = _clamp_int(raw.get("th1_warn_minutes"), 60, 5, 720)
+    cfg["th2_enabled"] = bool(raw.get("th2_enabled", True))
+    cfg["th3_enabled"] = bool(raw.get("th3_enabled", True))
+    cfg["sla_minutes"] = _clamp_int(raw.get("sla_minutes"), 120, 30, 480)
+    cfg["sla_warn_remaining_minutes"] = _clamp_int(raw.get("sla_warn_remaining_minutes"), 30, 5, 240)
+    if cfg["sla_warn_remaining_minutes"] >= cfg["sla_minutes"]:
+        cfg["sla_warn_remaining_minutes"] = max(5, cfg["sla_minutes"] // 4)
+    cfg["overdue_repeat_minutes"] = _clamp_int(raw.get("overdue_repeat_minutes"), 60, 15, 720)
+    cfg["stale_data_minutes"] = _clamp_int(raw.get("stale_data_minutes"), 120, 30, 1440)
+    cfg["max_cases_per_message"] = _clamp_int(raw.get("max_cases_per_message"), 15, 5, 30)
+    cfg["auto_on_import"] = bool(raw.get("auto_on_import", False))
+    cfg["schedule_enabled"] = bool(raw.get("schedule_enabled", False))
+    cfg["schedule_interval_minutes"] = _clamp_int(raw.get("schedule_interval_minutes"), 15, 5, 120)
+    cfg["dry_run_mode"] = bool(raw.get("dry_run_mode", True))
+    return cfg
+
+
+def save_ton_config(patch: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(patch, dict):
+        raise ValueError("Dữ liệu cấu hình không hợp lệ.")
+    current = load_ton_config()
+    merged = {**current, **patch}
+    sanitized = _sanitize_config(merged)
+    with _config_lock:
+        _atomic_write_json(get_config_path(), sanitized)
+    _scheduler_wake_event.set()
+    if sanitized.get("schedule_enabled"):
+        ensure_ton_scheduler_started()
+    return sanitized
+
+
+def load_dedup_state() -> dict[str, dict[str, Any]]:
+    with _state_lock:
+        path = get_state_path()
+        if not os.path.isfile(path):
+            return {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict) and isinstance(raw.get("entries"), dict):
+                return dict(raw["entries"])
+            if isinstance(raw, dict):
+                return {k: v for k, v in raw.items() if isinstance(v, dict)}
+        except Exception as exc:
+            log.warning("Không đọc được ton-alert-state.json: %s", exc)
+        return {}
+
+
+def save_dedup_state(entries: dict[str, dict[str, Any]], now_dt: datetime | None = None) -> None:
+    now = now_dt or datetime.now(VN_TZ)
+    cutoff = now - timedelta(days=7)
+    pruned: dict[str, dict[str, Any]] = {}
+    for k, v in entries.items():
+        if not isinstance(v, dict):
+            continue
+        ts_str = str(v.get("last_sent_at") or "")
+        keep = True
+        if ts_str:
+            dt = _parse_iso_datetime(ts_str)
+            if dt and dt < cutoff:
+                keep = False
+        if keep:
+            pruned[k] = v
+    with _state_lock:
+        _atomic_write_json(
+            get_state_path(),
+            {"updated_at": now.isoformat(), "entries": pruned},
+        )
+
+
+def reset_dedup_state() -> int:
+    existing = load_dedup_state()
+    count = len(existing)
+    save_dedup_state({})
+    return count
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  CHUẨN HÓA CHUỖI, THỜI GIAN & KHỚP THÀNH VIÊN ZALO (PARITY 5 BẬC)
+# ─────────────────────────────────────────────────────────────────────────────
+def utf16_len(text: str) -> int:
+    """Độ dài chuỗi theo UTF-16 code units — khớp 100% với JS String.length & zca-js."""
+    if not text:
+        return 0
+    return len(text.encode("utf-16-le")) // 2
+
+
+def strip_accents(text: str) -> str:
+    if not text:
+        return ""
+    s = unicodedata.normalize("NFC", str(text).strip())
+    s = s.replace("đ", "d").replace("Đ", "D")
+    nfd = unicodedata.normalize("NFD", s)
+    s = "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def _normalize_source(src: str) -> str:
+    s = strip_accents(src)
+    s = re.sub(r"\s*-\s*", " - ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+_TH3_NORMALIZED_SOURCES = frozenset(_normalize_source(s) for s in TH3_RAW_SOURCES)
+
+
+def is_th3_source(src: str) -> bool:
+    return _normalize_source(src) in _TH3_NORMALIZED_SOURCES
+
+
+def _is_non_empty(val: Any) -> bool:
+    if val is None:
+        return False
+    s = str(val).strip()
+    return bool(s) and s.lower() not in ("none", "nan", "null", "-", "—")
+
+
+def _parse_iso_datetime(raw: str) -> datetime | None:
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=VN_TZ)
+        return dt.astimezone(VN_TZ)
+    except Exception:
+        return None
+
+
+def parse_vn_datetime(raw: Any) -> datetime | None:
+    if not _is_non_empty(raw):
+        return None
+    s = str(raw).strip()
+    for fmt in (
+        "%d/%m/%Y %H:%M:%S",
+        "%d/%m/%Y %H:%M",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%d-%m-%Y %H:%M:%S",
+        "%d-%m-%Y %H:%M",
+    ):
+        try:
+            return datetime.strptime(s, fmt).replace(tzinfo=VN_TZ)
+        except ValueError:
+            continue
+    return _parse_iso_datetime(s)
+
+
+def parse_vn_date(raw: Any) -> datetime | None:
+    if not _is_non_empty(raw):
+        return None
+    s = str(raw).strip().split(" ")[0]
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(s, fmt).replace(tzinfo=VN_TZ)
+        except ValueError:
+            continue
+    return None
+
+
+def parse_red_slot_deadline(ngay_hen_do: str, mui_hen_do: str) -> datetime | None:
+    """
+    Tính hạn chót TH 1 theo GIỜ KẾT THÚC của Múi hẹn đỏ (VD: '14:00 - 16:00' -> 16:00).
+    Hỗ trợ các dạng: '08:00 - 10:00', '14:00-16:00', '16:00', '22:00 - 24:00'.
+    """
+    base_date = parse_vn_date(ngay_hen_do)
+    if base_date is None:
+        return None
+    times = re.findall(r"(\d{1,2})\s*[:hH]\s*(\d{2})", str(mui_hen_do or ""))
+    if not times:
+        return None
+    hh_str, mm_str = times[-1]
+    hh, mm = int(hh_str), int(mm_str)
+    if hh == 24 and mm == 0:
+        return (base_date + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        return None
+    return base_date.replace(hour=hh, minute=mm, second=0, microsecond=0)
+
+
+def format_duration_vi(minutes: int) -> str:
+    m = max(0, int(round(minutes)))
+    if m < 60:
+        return f"{m}p"
+    hours, rem = divmod(m, 60)
+    if rem == 0:
+        return f"{hours}h"
+    return f"{hours}h{rem:02d}p"
+
+
+def _find_member_by_name_in_group(name: str, members: list[dict[str, Any]]) -> tuple[dict[str, str] | None, int]:
+    """Khớp Bậc 2–5 tương đương member-matcher.js."""
+    if not name or not members:
+        return None, 0
+    target_norm = strip_accents(name)
+    if not target_norm:
+        return None, 0
+
+    # Bậc 2: Khớp chính xác toàn bộ tên (bỏ dấu)
+    for m in members:
+        dn = strip_accents(m.get("displayName") or "")
+        zn = strip_accents(m.get("zaloName") or "")
+        if dn == target_norm or zn == target_norm:
+            return {"uid": str(m.get("id") or ""), "displayName": m.get("displayName") or m.get("zaloName") or name}, 2
+
+    words = [w for w in target_norm.split(" ") if w]
+    if len(words) >= 2:
+        last_two = " ".join(words[-2:])
+        first_last = f"{words[0]} {words[-1]}"
+        last_first = f"{words[-1]} {words[0]}"
+
+        # Bậc 3: Khớp 2 chữ cuối
+        by_last_two = []
+        for m in members:
+            dn = strip_accents(m.get("displayName") or "")
+            zn = strip_accents(m.get("zaloName") or "")
+            if dn == last_two or zn == last_two or dn.endswith(f" {last_two}"):
+                by_last_two.append(m)
+        if len(by_last_two) == 1:
+            m0 = by_last_two[0]
+            return {"uid": str(m0.get("id") or ""), "displayName": m0.get("displayName") or m0.get("zaloName") or name}, 3
+
+        # Bậc 4: Khớp Họ + Tên hoặc Tên + Họ
+        by_first_last = []
+        for m in members:
+            dn = strip_accents(m.get("displayName") or "")
+            zn = strip_accents(m.get("zaloName") or "")
+            if dn in (first_last, last_first) or zn in (first_last, last_first):
+                by_first_last.append(m)
+        if len(by_first_last) == 1:
+            m0 = by_first_last[0]
+            return {"uid": str(m0.get("id") or ""), "displayName": m0.get("displayName") or m0.get("zaloName") or name}, 4
+
+    # Bậc 5: Khớp duy nhất tên gọi (chữ cuối)
+    if words and len(words[-1]) >= 2:
+        last_word = words[-1]
+        by_last_word = []
+        for m in members:
+            dn_words = strip_accents(m.get("displayName") or "").split(" ")
+            if dn_words and dn_words[-1] == last_word:
+                by_last_word.append(m)
+        if len(by_last_word) == 1:
+            m0 = by_last_word[0]
+            return {"uid": str(m0.get("id") or ""), "displayName": m0.get("displayName") or m0.get("zaloName") or name}, 5
+
+    return None, 0
+
+
+def _translate_legacy_uid(
+    uid: str,
+    members: list[dict[str, Any]],
+    legacy_uid_names: dict[str, Any],
+) -> dict[str, str] | None:
+    if not uid or not members:
+        return None
+    legacy = legacy_uid_names.get(str(uid))
+    if not isinstance(legacy, dict):
+        return None
+    for cand in (legacy.get("displayName"), legacy.get("zaloName")):
+        if cand:
+            found, _ = _find_member_by_name_in_group(str(cand), members)
+            if found:
+                return found
+    return None
+
+
+def resolve_staff_member(
+    full_name: str,
+    account_name: str,
+    member_ctx: dict[str, Any],
+    fallback_uid: str = "",
+    fallback_name: str = "",
+) -> dict[str, Any]:
+    """
+    Khớp nhân sự của ca Tồn Bảo Trì với thành viên trong nhóm Zalo nhận tin.
+    Trả về: { uid, displayName, matchedInGroup, isFallback, matchTier }.
+    """
+    members: list[dict[str, Any]] = member_ctx.get("members") or []
+    manual_map: dict[str, str] = member_ctx.get("manualMap") or {}
+    legacy_uid_names: dict[str, Any] = member_ctx.get("legacyUidNames") or {}
+
+    candidates = []
+    if _is_non_empty(full_name):
+        candidates.append(str(full_name).strip())
+    if _is_non_empty(account_name):
+        acc = str(account_name).strip()
+        if acc not in candidates:
+            candidates.append(acc)
+
+    # 1. Thử manualMap (ktv-map.json) + dịch UID cũ -> thành viên nhóm hiện tại
+    for cand in candidates:
+        cand_norm = strip_accents(cand)
+        for map_key, uid in manual_map.items():
+            if strip_accents(map_key) == cand_norm and uid:
+                uid_str = str(uid).strip()
+                direct = next((m for m in members if str(m.get("id") or "") == uid_str), None)
+                if direct:
+                    return {
+                        "uid": str(direct["id"]),
+                        "displayName": direct.get("displayName") or direct.get("zaloName") or cand,
+                        "matchedInGroup": True,
+                        "isFallback": False,
+                        "matchTier": 1,
+                    }
+                translated = _translate_legacy_uid(uid_str, members, legacy_uid_names)
+                if translated:
+                    return {
+                        "uid": translated["uid"],
+                        "displayName": translated["displayName"],
+                        "matchedInGroup": True,
+                        "isFallback": False,
+                        "matchTier": 1,
+                    }
+                if not members:
+                    return {
+                        "uid": uid_str,
+                        "displayName": cand,
+                        "matchedInGroup": False,
+                        "isFallback": False,
+                        "matchTier": 1,
+                    }
+
+    # 2–5. Khớp trực tiếp theo tên trong danh sách thành viên nhóm
+    for cand in candidates:
+        found, tier = _find_member_by_name_in_group(cand, members)
+        if found:
+            return {
+                "uid": found["uid"],
+                "displayName": found["displayName"],
+                "matchedInGroup": True,
+                "isFallback": False,
+                "matchTier": tier,
+            }
+
+    # Fallback: Người nhận dự phòng do chi nhánh chọn, hoặc mặc định từ sidecar (Phong Nguyễn)
+    eff_fb_uid = str(fallback_uid or member_ctx.get("fallbackUid") or "").strip()
+    eff_fb_name = str(fallback_name or member_ctx.get("fallbackName") or "Phong Nguyễn").strip() or "Phong Nguyễn"
+
+    if eff_fb_uid:
+        direct_fb = next((m for m in members if str(m.get("id") or "") == eff_fb_uid), None)
+        if direct_fb:
+            return {
+                "uid": str(direct_fb["id"]),
+                "displayName": direct_fb.get("displayName") or direct_fb.get("zaloName") or eff_fb_name,
+                "matchedInGroup": False,
+                "isFallback": True,
+                "matchTier": 0,
+            }
+        translated_fb = _translate_legacy_uid(eff_fb_uid, members, legacy_uid_names)
+        if translated_fb:
+            return {
+                "uid": translated_fb["uid"],
+                "displayName": translated_fb["displayName"],
+                "matchedInGroup": False,
+                "isFallback": True,
+                "matchTier": 0,
+            }
+
+    fb_by_name, _ = _find_member_by_name_in_group(eff_fb_name, members)
+    if fb_by_name:
+        return {
+            "uid": fb_by_name["uid"],
+            "displayName": fb_by_name["displayName"],
+            "matchedInGroup": False,
+            "isFallback": True,
+            "matchTier": 0,
+        }
+
+    return {
+        "uid": eff_fb_uid if re.fullmatch(r"\d{5,30}", eff_fb_uid) else "",
+        "displayName": eff_fb_name,
+        "matchedInGroup": False,
+        "isFallback": True,
+        "matchTier": 0,
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  PHÂN LOẠI CA TỒN (TH1 / TH2 / TH3 / IGNORED) & CHỐNG NHẮC TRÙNG
+# ─────────────────────────────────────────────────────────────────────────────
+def extract_ton_fields(record: dict[str, Any]) -> dict[str, str]:
+    d = record.get("data") if isinstance(record.get("data"), dict) else record
+    if not isinstance(d, dict):
+        d = {}
+
+    so_hd = ""
+    for k in ("Số HĐ", "Số HD", "SỐ HĐ", "so_hd", "F"):
+        if _is_non_empty(d.get(k)):
+            so_hd = str(d[k]).strip()
+            break
+    if not so_hd and _is_non_empty(record.get("so_hd")):
+        so_hd = str(record["so_hd"]).strip()
+
+    chi_nhanh = ""
+    for k in ("chi_nhanh", "Chi nhánh", "Chi Nhánh"):
+        if _is_non_empty(d.get(k)):
+            chi_nhanh = str(d[k]).strip()
+            break
+
+    doi_tac = ""
+    for k in ("Đói tác", "Đối tác", "doi_tac"):
+        if _is_non_empty(d.get(k)):
+            doi_tac = str(d[k]).strip()
+            break
+
+    nhan_su = ""
+    for k in ("Nhân sự", "Nhân viên", "nhan_vien"):
+        if _is_non_empty(d.get(k)):
+            nhan_su = str(d[k]).strip()
+            break
+    if not nhan_su and _is_non_empty(record.get("nhan_vien")):
+        nhan_su = str(record["nhan_vien"]).strip()
+
+    ten_day_du = str(d.get("Tên đầy đủ") or "").strip() if _is_non_empty(d.get("Tên đầy đủ")) else ""
+
+    return {
+        "so_hd": so_hd,
+        "chi_nhanh": chi_nhanh,
+        "doi_tac": doi_tac,
+        "block": str(d.get("Block") or "").strip() if _is_non_empty(d.get("Block")) else "",
+        "nhan_su": nhan_su,
+        "ten_day_du": ten_day_du,
+        "ngay_hen_xanh": str(d.get("Ngày hẹn Xanh") or "").strip() if _is_non_empty(d.get("Ngày hẹn Xanh")) else "",
+        "mui_hen_xanh": str(d.get("Múi hẹn xanh") or "").strip() if _is_non_empty(d.get("Múi hẹn xanh")) else "",
+        "ngay_hen_do": str(d.get("Ngày hẹn đỏ") or "").strip() if _is_non_empty(d.get("Ngày hẹn đỏ")) else "",
+        "mui_hen_do": str(d.get("Múi hẹn đỏ") or "").strip() if _is_non_empty(d.get("Múi hẹn đỏ")) else "",
+        "tg_tao": str(d.get("Thời gian tạo") or "").strip() if _is_non_empty(d.get("Thời gian tạo")) else "",
+        "nguon_tao": str(d.get("Nguồn tạo") or "").strip() if _is_non_empty(d.get("Nguồn tạo")) else "",
+        "do_uu_tien": str(d.get("Độ Ưu Tiên") or "").strip() if _is_non_empty(d.get("Độ Ưu Tiên")) else "",
+        "kh_giuc": str(d.get("KH Giục Tiến Độ") or "").strip() if _is_non_empty(d.get("KH Giục Tiến Độ")) else "",
+        "ton_gio": str(d.get("Tồn giờ") or "").strip() if _is_non_empty(d.get("Tồn giờ")) else "",
+        "created_at": str(record.get("created_at") or "").strip(),
+    }
+
+
+def classify_ton_row(
+    record: dict[str, Any],
+    now_dt: datetime,
+    cfg: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Phân loại 1 dòng ton_bao_tri thành TH1 / TH2 / TH3 / IGNORED theo đúng quy tắc đã chốt:
+    - TH1: Có Ngày hẹn đỏ + Múi hẹn đỏ (gộp cả 4 cột đầy đủ và TH4b trống Hẹn Xanh).
+           Tính theo GIỜ KẾT THÚC của Múi hẹn đỏ.
+    - TH2: Trống cả 4 cột hẹn -> cảnh báo ngay, SLA 120 phút từ Thời gian tạo.
+    - TH3: Chỉ có Hẹn Xanh, trống Hẹn Đỏ, Nguồn tạo thuộc 3 nguồn đặc biệt -> SLA 120 phút từ Thời gian tạo.
+    - IGNORED (TH4a): Các ca còn lại -> bỏ qua, không nhắc.
+    """
+    f = extract_ton_fields(record)
+    has_nx = bool(f["ngay_hen_xanh"])
+    has_mx = bool(f["mui_hen_xanh"])
+    has_nd = bool(f["ngay_hen_do"])
+    has_md = bool(f["mui_hen_do"])
+
+    branch_key = strip_accents(f["chi_nhanh"] or cfg.get("branch") or "SG01")
+    case_key = f"{branch_key}|{f['so_hd'].upper()}|{f['tg_tao']}"
+
+    base: dict[str, Any] = {
+        **f,
+        "case_key": case_key,
+        "case_type": "IGNORED",
+        "stage": "ignored",
+        "status_label": "Bỏ qua (không thuộc điều kiện nhắc)",
+        "deadline_iso": None,
+        "deadline_display": "",
+        "remaining_minutes": None,
+        "overdue_minutes": None,
+        "age_minutes": None,
+        "alert_eligible": False,
+        "is_th4b_merged": False,
+    }
+
+    # TH 1: Cứ có Ngày hẹn đỏ + Múi hẹn đỏ (bao gồm cả TH4b trống Hẹn Xanh)
+    if has_nd and has_md:
+        base["case_type"] = "TH1"
+        base["is_th4b_merged"] = not (has_nx and has_mx)
+        deadline_dt = parse_red_slot_deadline(f["ngay_hen_do"], f["mui_hen_do"])
+        warn_win = int(cfg.get("th1_warn_minutes", 60))
+        if deadline_dt is not None:
+            diff_min = round((deadline_dt - now_dt).total_seconds() / 60)
+            base["deadline_iso"] = deadline_dt.isoformat()
+            base["deadline_display"] = f"{f['ngay_hen_do']} ({f['mui_hen_do']})"
+            if diff_min <= 0:
+                ov = abs(diff_min)
+                base["stage"] = "overdue"
+                base["overdue_minutes"] = ov
+                base["remaining_minutes"] = 0
+                base["status_label"] = f"Quá hẹn đỏ {format_duration_vi(ov)}"
+                base["alert_eligible"] = bool(cfg.get("th1_enabled", True))
+            elif diff_min <= warn_win:
+                base["stage"] = "warn"
+                base["remaining_minutes"] = diff_min
+                base["overdue_minutes"] = 0
+                base["status_label"] = f"Sắp đến hạn đỏ (còn {format_duration_vi(diff_min)})"
+                base["alert_eligible"] = bool(cfg.get("th1_enabled", True))
+            else:
+                base["stage"] = "upcoming"
+                base["remaining_minutes"] = diff_min
+                base["overdue_minutes"] = 0
+                base["status_label"] = f"Chưa tới khung nhắc (còn {format_duration_vi(diff_min)})"
+                base["alert_eligible"] = False
+        else:
+            base["stage"] = "warn"
+            base["deadline_display"] = f"{f['ngay_hen_do']} ({f['mui_hen_do']})"
+            base["status_label"] = "Có Hẹn Đỏ (cần kiểm tra mốc giờ)"
+            base["alert_eligible"] = bool(cfg.get("th1_enabled", True))
+        return base
+
+    # TH 2: Trống cả 4 cột hẹn
+    if not has_nx and not has_mx and not has_nd and not has_md:
+        base["case_type"] = "TH2"
+        _apply_sla_120(base, f["tg_tao"], now_dt, cfg, enabled=bool(cfg.get("th2_enabled", True)))
+        return base
+
+    # TH 3: Có Hẹn Xanh + trống Hẹn Đỏ + Nguồn tạo thuộc 3 nguồn đặc biệt
+    if has_nx and has_mx and not has_nd and not has_md and is_th3_source(f["nguon_tao"]):
+        base["case_type"] = "TH3"
+        _apply_sla_120(base, f["tg_tao"], now_dt, cfg, enabled=bool(cfg.get("th3_enabled", True)))
+        return base
+
+    return base
+
+
+def _apply_sla_120(
+    item: dict[str, Any],
+    tg_tao_str: str,
+    now_dt: datetime,
+    cfg: dict[str, Any],
+    enabled: bool,
+) -> None:
+    sla_min = int(cfg.get("sla_minutes", 120))
+    warn_rem = int(cfg.get("sla_warn_remaining_minutes", 30))
+    created_dt = parse_vn_datetime(tg_tao_str)
+
+    if created_dt is None:
+        item["stage"] = "warn"
+        item["status_label"] = "Chưa đọc được Thời gian tạo — cần kiểm tra ngay"
+        item["alert_eligible"] = enabled
+        return
+
+    deadline_dt = created_dt + timedelta(minutes=sla_min)
+    age_min = max(0, round((now_dt - created_dt).total_seconds() / 60))
+    rem_min = round((deadline_dt - now_dt).total_seconds() / 60)
+
+    item["age_minutes"] = age_min
+    item["deadline_iso"] = deadline_dt.isoformat()
+    item["deadline_display"] = deadline_dt.strftime("%H:%M %d/%m")
+    item["alert_eligible"] = enabled
+
+    if rem_min <= 0:
+        ov = abs(rem_min)
+        item["stage"] = "overdue"
+        item["remaining_minutes"] = 0
+        item["overdue_minutes"] = ov
+        item["status_label"] = f"QUÁ HẸN {format_duration_vi(ov)} (hạn {deadline_dt.strftime('%H:%M')})"
+    elif rem_min <= warn_rem:
+        item["stage"] = "warn"
+        item["remaining_minutes"] = rem_min
+        item["overdue_minutes"] = 0
+        item["status_label"] = f"ĐÚNG HẸN — Sắp quá hẹn, còn {format_duration_vi(rem_min)} (hạn {deadline_dt.strftime('%H:%M')})"
+    else:
+        item["stage"] = "on_time"
+        item["remaining_minutes"] = rem_min
+        item["overdue_minutes"] = 0
+        item["status_label"] = f"ĐÚNG HẸN — Còn {format_duration_vi(rem_min)} quá hẹn (hạn {deadline_dt.strftime('%H:%M')})"
+
+
+_STAGE_RANK = {"upcoming": 0, "on_time": 1, "warn": 2, "overdue": 3}
+
+
+def evaluate_dedup_decision(
+    case: dict[str, Any],
+    state_entry: dict[str, Any] | None,
+    now_dt: datetime,
+    cfg: dict[str, Any],
+    ignore_dedup: bool = False,
+) -> tuple[bool, str]:
+    """
+    Quyết định 1 ca đủ điều kiện có nên phát tin ở lượt này không (chống spam theo mốc).
+    Trả về (should_send, reason).
+    """
+    if not case.get("alert_eligible"):
+        return False, "not_eligible"
+
+    if ignore_dedup:
+        return True, "preview_all"
+
+    stage = str(case.get("stage") or "")
+    if not state_entry:
+        return True, f"new_{stage}"
+
+    prev_stage = str(state_entry.get("stage") or "")
+    prev_rank = _STAGE_RANK.get(prev_stage, -1)
+    curr_rank = _STAGE_RANK.get(stage, 0)
+
+    # Leo thang mức độ (on_time -> warn -> overdue) luôn nhắc ngay
+    if curr_rank > prev_rank:
+        return True, f"escalated_{stage}"
+
+    # Nếu đang quá hẹn: chỉ nhắc lại sau chu kỳ overdue_repeat_minutes
+    if stage == "overdue":
+        repeat_min = int(cfg.get("overdue_repeat_minutes", 60))
+        last_sent = _parse_iso_datetime(str(state_entry.get("last_sent_at") or ""))
+        if last_sent is None:
+            return True, "repeat_overdue"
+        elapsed = (now_dt - last_sent).total_seconds() / 60
+        if elapsed >= repeat_min:
+            return True, "repeat_overdue"
+        return False, f"cooldown_overdue_{max(1, round(repeat_min - elapsed))}p"
+
+    return False, f"already_notified_{prev_stage}"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  TẠO NỘI DUNG TIN NHẮN ZALO CHUẨN UTF-16 (TH1 GOM, TH2 RIÊNG, TH3 GOM)
+# ─────────────────────────────────────────────────────────────────────────────
+class _ZaloMessageBuilder:
+    def __init__(self) -> None:
+        self._parts: list[str] = []
+        self._utf16_pos = 0
+        self.styles: list[dict[str, Any]] = []
+        self.mentions: list[dict[str, Any]] = []
+
+    def append(self, text: str, style_list: tuple[str, ...] | list[str] = ()) -> None:
+        if not text:
+            return
+        start = self._utf16_pos
+        ulen = utf16_len(text)
+        self._parts.append(text)
+        self._utf16_pos += ulen
+        for st in style_list:
+            if ulen > 0:
+                self.styles.append({"start": start, "len": ulen, "st": st})
+
+    def add_mention(self, uid: str, label: str) -> None:
+        clean_label = str(label or "KTV").strip() or "KTV"
+        mention_text = f"@{clean_label}"
+        pos = self._utf16_pos
+        ulen = utf16_len(mention_text)
+        self.append(mention_text, (STYLE_BOLD,))
+        uid_str = str(uid or "").strip()
+        if uid_str == "-1" or re.fullmatch(r"\d{5,30}", uid_str):
+            self.mentions.append({"pos": pos, "uid": uid_str, "len": ulen})
+
+    def build_text(self) -> str:
+        return "".join(self._parts)
+
+
+def _chunk_list(items: list[Any], chunk_size: int) -> list[list[Any]]:
+    size = max(1, int(chunk_size))
+    return [items[i : i + size] for i in range(0, len(items), size)]
+
+
+def _short_date_hm(tg_tao: str) -> str:
+    dt = parse_vn_datetime(tg_tao)
+    if dt:
+        return dt.strftime("%H:%M %d/%m")
+    return tg_tao
+
+
+def _short_day_month(ngay_str: str) -> str:
+    dt = parse_vn_date(ngay_str)
+    if dt:
+        return dt.strftime("%d/%m")
+    return ngay_str
+
+
+def build_ton_alert_messages(
+    due_cases: list[dict[str, Any]],
+    now_dt: datetime,
+    cfg: dict[str, Any],
+    target_group_name: str = "",
+) -> list[dict[str, Any]]:
+    """
+    Đóng gói danh sách ca cần báo thành các tin nhắn Zalo hoàn chỉnh:
+    - TH2: mỗi hợp đồng 1 tin nhắn cảnh báo ngay.
+    - TH1: gom thành tin tổng hợp (chia mỗi max_cases_per_message ca).
+    - TH3: gom thành tin tổng hợp (chia mỗi max_cases_per_message ca).
+    """
+    messages: list[dict[str, Any]] = []
+    branch_label = str(cfg.get("branch") or "SG01").strip()
+    max_per_msg = int(cfg.get("max_cases_per_message", 15))
+    time_hm = now_dt.strftime("%H:%M")
+    day_dm = now_dt.strftime("%d/%m")
+    now_iso = now_dt.isoformat()
+
+    # 1) TH 2 — Cảnh báo ngay từng ca (ưu tiên gửi trước)
+    th2_cases = sorted(
+        [c for c in due_cases if c.get("case_type") == "TH2"],
+        key=lambda x: (0 if x.get("stage") == "overdue" else 1, x.get("remaining_minutes") if x.get("remaining_minutes") is not None else 9999),
+    )
+    for c in th2_cases:
+        b = _ZaloMessageBuilder()
+        is_overdue = c.get("stage") == "overdue"
+        is_warn = c.get("stage") == "warn"
+        urgency = 2 if is_overdue else 1
+
+        if is_overdue:
+            b.append(
+                f"🚨 [TỒN BẢO TRÌ | CHƯA CÓ LỊCH HẸN — QUÁ HẸN] {branch_label} · {time_hm}\n",
+                (STYLE_BOLD, STYLE_RED),
+            )
+        else:
+            b.append(
+                f"⚠️ [TỒN BẢO TRÌ | CHƯA CÓ LỊCH HẸN] {branch_label} · Phát hiện lúc {time_hm}\n",
+                (STYLE_BOLD, STYLE_ORANGE),
+            )
+
+        b.append("📄 Hợp đồng: ")
+        b.append(c["so_hd"], (STYLE_BOLD,))
+        if c.get("block"):
+            b.append(f" · Block: {c['block']}")
+        b.append("\n")
+
+        if c.get("tg_tao"):
+            b.append(f"🕒 Thời gian tạo: {c['tg_tao']}\n")
+
+        b.append("⏳ Trạng thái: ")
+        if is_overdue:
+            b.append(c["status_label"], (STYLE_BOLD, STYLE_RED))
+        elif is_warn:
+            b.append(c["status_label"], (STYLE_BOLD, STYLE_ORANGE))
+        else:
+            b.append(c["status_label"], (STYLE_BOLD, STYLE_GREEN))
+        b.append("\n")
+
+        if c.get("nguon_tao"):
+            b.append(f"📌 Nguồn tạo: {c['nguon_tao']}\n")
+
+        staff_name = c.get("ten_day_du") or c.get("nhan_su") or ""
+        mention = c.get("mention") or {}
+        if staff_name and mention.get("isFallback"):
+            b.append(f"👤 Nhân sự trên phiếu: {staff_name} (chưa khớp nhóm → báo quản lý)\n")
+
+        b.append("\n👉 Yêu cầu ")
+        b.add_mention(mention.get("uid", ""), mention.get("displayName", "Phong Nguyễn"))
+        if is_overdue:
+            b.append(" XỬ LÝ KHẨN CẤP tránh khiếu nại lên cao!")
+        else:
+            dl_short = c.get("deadline_display", "").split(" ")[0]
+            suffix = f" trước {dl_short}" if dl_short else ""
+            b.append(f" liên hệ KH cập nhật lịch hẹn / xử lý ngay{suffix}!")
+
+        messages.append({
+            "mailType": "ton_bao_tri",
+            "caseType": "TH2",
+            "ruleName": "TH2 - Chưa có lịch hẹn (SLA 120p)",
+            "targetGroupName": target_group_name,
+            "date": now_iso,
+            "msg": b.build_text(),
+            "styles": b.styles,
+            "mentions": b.mentions,
+            "urgency": urgency,
+            "hasAtAll": False,
+            "caseCount": 1,
+            "caseKeys": [c["case_key"]],
+            "caseStages": {c["case_key"]: c["stage"]},
+        })
+
+    # 2) TH 1 — Gom theo đợt Hẹn Đỏ
+    th1_cases = sorted(
+        [c for c in due_cases if c.get("case_type") == "TH1"],
+        key=lambda x: (
+            0 if x.get("stage") == "overdue" else 1,
+            -(x.get("overdue_minutes") or 0),
+            x.get("remaining_minutes") if x.get("remaining_minutes") is not None else 9999,
+        ),
+    )
+    th1_chunks = _chunk_list(th1_cases, max_per_msg)
+    for part_idx, chunk in enumerate(th1_chunks):
+        b = _ZaloMessageBuilder()
+        overdue_list = [x for x in chunk if x.get("stage") == "overdue"]
+        warn_list = [x for x in chunk if x.get("stage") != "overdue"]
+        has_overdue = len(overdue_list) > 0
+        part_tag = f" ({part_idx + 1}/{len(th1_chunks)})" if len(th1_chunks) > 1 else ""
+
+        b.append(
+            f"🔴 [TỒN BẢO TRÌ | HẸN ĐỎ] {branch_label} · Đợt {time_hm} ({day_dm}){part_tag}\n",
+            (STYLE_BOLD, STYLE_RED if has_overdue else STYLE_ORANGE),
+        )
+        b.append(f"📊 Có {len(chunk)} ca Hẹn Đỏ cần bám sát:\n")
+
+        seq = 0
+        if overdue_list:
+            b.append(f"\n🚨 QUÁ HẸN ĐỎ ({len(overdue_list)} ca)\n", (STYLE_BOLD, STYLE_RED))
+            for c in overdue_list:
+                seq += 1
+                m = c.get("mention") or {}
+                b.append(f"{seq}. ")
+                b.append(c["so_hd"], (STYLE_BOLD,))
+                b.append(
+                    f" — Hẹn đỏ: {_short_day_month(c['ngay_hen_do'])} ({c['mui_hen_do']}) · Quá {format_duration_vi(c.get('overdue_minutes') or 0)} | "
+                )
+                b.add_mention(m.get("uid", ""), m.get("displayName", "Phong Nguyễn"))
+                if m.get("isFallback") and (c.get("ten_day_du") or c.get("nhan_su")):
+                    b.append(f" [{c.get('ten_day_du') or c.get('nhan_su')}]")
+                b.append("\n")
+
+        if warn_list:
+            b.append(f"\n⚠️ SẮP ĐẾN HẠN ĐỎ ({len(warn_list)} ca)\n", (STYLE_BOLD, STYLE_ORANGE))
+            for c in warn_list:
+                seq += 1
+                m = c.get("mention") or {}
+                rem_txt = (
+                    f"Còn {format_duration_vi(c['remaining_minutes'])}"
+                    if c.get("remaining_minutes") is not None
+                    else "Cần kiểm tra"
+                )
+                b.append(f"{seq}. ")
+                b.append(c["so_hd"], (STYLE_BOLD,))
+                b.append(
+                    f" — Hẹn đỏ: {_short_day_month(c['ngay_hen_do'])} ({c['mui_hen_do']}) · {rem_txt} | "
+                )
+                b.add_mention(m.get("uid", ""), m.get("displayName", "Phong Nguyễn"))
+                if m.get("isFallback") and (c.get("ten_day_du") or c.get("nhan_su")):
+                    b.append(f" [{c.get('ten_day_du') or c.get('nhan_su')}]")
+                b.append("\n")
+
+        b.append("\n👉 Yêu cầu các KTV được gắn thẻ ưu tiên xử lý dứt điểm trước mốc Hẹn Đỏ!")
+
+        messages.append({
+            "mailType": "ton_bao_tri",
+            "caseType": "TH1",
+            "ruleName": f"TH1 - Hẹn Đỏ{part_tag}",
+            "targetGroupName": target_group_name,
+            "date": now_iso,
+            "msg": b.build_text(),
+            "styles": b.styles,
+            "mentions": b.mentions,
+            "urgency": 2 if has_overdue else 1,
+            "hasAtAll": False,
+            "caseCount": len(chunk),
+            "caseKeys": [c["case_key"] for c in chunk],
+            "caseStages": {c["case_key"]: c["stage"] for c in chunk},
+        })
+
+    # 3) TH 3 — Gom theo đợt SLA 120p (Hẹn Xanh + 3 nguồn đặc biệt)
+    th3_cases = sorted(
+        [c for c in due_cases if c.get("case_type") == "TH3"],
+        key=lambda x: (
+            0 if x.get("stage") == "overdue" else (1 if x.get("stage") == "warn" else 2),
+            -(x.get("overdue_minutes") or 0),
+            x.get("remaining_minutes") if x.get("remaining_minutes") is not None else 9999,
+        ),
+    )
+    th3_chunks = _chunk_list(th3_cases, max_per_msg)
+    for part_idx, chunk in enumerate(th3_chunks):
+        b = _ZaloMessageBuilder()
+        overdue_list = [x for x in chunk if x.get("stage") == "overdue"]
+        warn_list = [x for x in chunk if x.get("stage") == "warn"]
+        ontime_list = [x for x in chunk if x.get("stage") == "on_time"]
+        has_overdue = len(overdue_list) > 0
+        part_tag = f" ({part_idx + 1}/{len(th3_chunks)})" if len(th3_chunks) > 1 else ""
+
+        b.append(
+            f"⚠️ [TỒN BẢO TRÌ | SLA 120P — HẸN XANH] {branch_label} · Đợt {time_hm} ({day_dm}){part_tag}\n",
+            (STYLE_BOLD, STYLE_RED if has_overdue else STYLE_ORANGE),
+        )
+        b.append("📌 Nguồn: HiFPT / Auto CL nhánh 2 / CPELAB\n")
+
+        seq = 0
+        if overdue_list:
+            b.append(f"\n🚨 QUÁ HẸN 120P ({len(overdue_list)} ca)\n", (STYLE_BOLD, STYLE_RED))
+            for c in overdue_list:
+                seq += 1
+                m = c.get("mention") or {}
+                b.append(f"{seq}. ")
+                b.append(c["so_hd"], (STYLE_BOLD,))
+                b.append(
+                    f" | Tạo: {_short_date_hm(c['tg_tao'])} · Quá {format_duration_vi(c.get('overdue_minutes') or 0)} | {c['nguon_tao']} | "
+                )
+                b.add_mention(m.get("uid", ""), m.get("displayName", "Phong Nguyễn"))
+                if m.get("isFallback") and (c.get("ten_day_du") or c.get("nhan_su")):
+                    b.append(f" [{c.get('ten_day_du') or c.get('nhan_su')}]")
+                b.append("\n")
+
+        if warn_list:
+            b.append(
+                f"\n⚠️ SẮP QUÁ HẸN (<= {cfg.get('sla_warn_remaining_minutes', 30)}P) ({len(warn_list)} ca)\n",
+                (STYLE_BOLD, STYLE_ORANGE),
+            )
+            for c in warn_list:
+                seq += 1
+                m = c.get("mention") or {}
+                dl_hm = c.get("deadline_display", "").split(" ")[0]
+                b.append(f"{seq}. ")
+                b.append(c["so_hd"], (STYLE_BOLD,))
+                b.append(
+                    f" | Tạo: {_short_date_hm(c['tg_tao'])} · Còn {format_duration_vi(c.get('remaining_minutes') or 0)} (hạn {dl_hm}) | {c['nguon_tao']} | "
+                )
+                b.add_mention(m.get("uid", ""), m.get("displayName", "Phong Nguyễn"))
+                if m.get("isFallback") and (c.get("ten_day_du") or c.get("nhan_su")):
+                    b.append(f" [{c.get('ten_day_du') or c.get('nhan_su')}]")
+                b.append("\n")
+
+        if ontime_list:
+            b.append(f"\n🟢 ĐÚNG HẸN (< 120P) ({len(ontime_list)} ca)\n", (STYLE_BOLD, STYLE_GREEN))
+            for c in ontime_list:
+                seq += 1
+                m = c.get("mention") or {}
+                dl_hm = c.get("deadline_display", "").split(" ")[0]
+                b.append(f"{seq}. ")
+                b.append(c["so_hd"], (STYLE_BOLD,))
+                b.append(
+                    f" | Tạo: {_short_date_hm(c['tg_tao'])} · Còn {format_duration_vi(c.get('remaining_minutes') or 0)} (hạn {dl_hm}) | {c['nguon_tao']} | "
+                )
+                b.add_mention(m.get("uid", ""), m.get("displayName", "Phong Nguyễn"))
+                if m.get("isFallback") and (c.get("ten_day_du") or c.get("nhan_su")):
+                    b.append(f" [{c.get('ten_day_du') or c.get('nhan_su')}]")
+                b.append("\n")
+
+        b.append("\n👉 Yêu cầu các KTV ưu tiên kiểm tra và hoàn tất trong hạn 120 phút!")
+
+        messages.append({
+            "mailType": "ton_bao_tri",
+            "caseType": "TH3",
+            "ruleName": f"TH3 - SLA 120p Hẹn Xanh{part_tag}",
+            "targetGroupName": target_group_name,
+            "date": now_iso,
+            "msg": b.build_text(),
+            "styles": b.styles,
+            "mentions": b.mentions,
+            "urgency": 2 if has_overdue else 1,
+            "hasAtAll": False,
+            "caseCount": len(chunk),
+            "caseKeys": [c["case_key"] for c in chunk],
+            "caseStages": {c["case_key"]: c["stage"] for c in chunk},
+        })
+
+    return messages
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  TRUY VẤN TÙY CHỌN LỌC ĐỘNG & ĐÁNH GIÁ TOÀN BỘ CA TỒN
+# ─────────────────────────────────────────────────────────────────────────────
+def get_ton_filter_options(
+    selected_branch: str | None = None,
+    all_rows_override: list[dict[str, Any]] | None = None,
+    now_dt: datetime | None = None,
+) -> dict[str, Any]:
+    """
+    Trả về danh sách Chi nhánh động (kèm số dòng & độ tươi dữ liệu),
+    cùng danh sách Đối tác & Block thuộc chi nhánh đang chọn.
+    """
+    now = now_dt or datetime.now(VN_TZ)
+    cfg = load_ton_config()
+    stale_threshold = int(cfg.get("stale_data_minutes", 120))
+    target_branch = str(selected_branch or cfg.get("branch") or "SG01").strip() or "SG01"
+
+    rows = (
+        all_rows_override
+        if all_rows_override is not None
+        else supabase_db.fetch_all_records("ton_bao_tri", limit=20000)
+    )
+
+    branch_stats: dict[str, dict[str, Any]] = {}
+    legacy_empty_count = 0
+
+    for b in branch_manager.load_branches():
+        bn = str(b or "").strip()
+        if bn and bn not in branch_stats:
+            branch_stats[bn] = {"name": bn, "count": 0, "latest_dt": None}
+
+    partners_map: dict[str, int] = {}
+    blocks_map: dict[str, int] = {}
+
+    for r in rows:
+        f = extract_ton_fields(r)
+        cn = f["chi_nhanh"]
+        if not cn:
+            legacy_empty_count += 1
+            continue
+        entry = branch_stats.setdefault(cn, {"name": cn, "count": 0, "latest_dt": None})
+        entry["count"] += 1
+        dt = _parse_iso_datetime(f["created_at"])
+        if dt and (entry["latest_dt"] is None or dt > entry["latest_dt"]):
+            entry["latest_dt"] = dt
+
+        if _branches_match(cn, target_branch):
+            if f["doi_tac"]:
+                partners_map[f["doi_tac"]] = partners_map.get(f["doi_tac"], 0) + 1
+            if f["block"]:
+                blocks_map[f["block"]] = blocks_map.get(f["block"], 0) + 1
+
+    branches_out = []
+    for entry in sorted(branch_stats.values(), key=lambda x: (-x["count"], x["name"])):
+        ldt = entry["latest_dt"]
+        age_min = round((now - ldt).total_seconds() / 60) if ldt else None
+        branches_out.append({
+            "name": entry["name"],
+            "count": entry["count"],
+            "latestUpdatedAt": ldt.isoformat() if ldt else None,
+            "ageMinutes": age_min,
+            "isStale": bool(age_min is not None and age_min > stale_threshold),
+        })
+
+    return {
+        "selectedBranch": target_branch,
+        "legacyEmptyBranchCount": legacy_empty_count,
+        "branches": branches_out,
+        "partners": [{"name": k, "count": v} for k, v in sorted(partners_map.items(), key=lambda x: (-x[1], x[0]))],
+        "blocks": [{"name": k, "count": v} for k, v in sorted(blocks_map.items(), key=lambda x: (-x[1], x[0]))],
+    }
+
+
+def _branches_match(a: str, b: str) -> bool:
+    sa = str(a or "").strip()
+    sb = str(b or "").strip()
+    if not sa or not sb:
+        return False
+    if branch_manager.is_sg01_branch(sa) and branch_manager.is_sg01_branch(sb):
+        return True
+    return strip_accents(sa) == strip_accents(sb)
+
+
+def evaluate_ton_alerts(
+    cfg_override: dict[str, Any] | None = None,
+    member_ctx: dict[str, Any] | None = None,
+    rows_override: list[dict[str, Any]] | None = None,
+    state_override: dict[str, dict[str, Any]] | None = None,
+    now_dt: datetime | None = None,
+    ignore_dedup: bool = False,
+) -> dict[str, Any]:
+    """
+    Chạy đầy đủ pipeline: tải dữ liệu theo Chi nhánh -> lọc Đối tác/Block/KTV nhóm ->
+    phân loại TH1/TH2/TH3 -> lọc chống trùng -> build danh sách tin nhắn Zalo.
+    Hoàn toàn thuần túy nếu truyền override (dễ kiểm thử unit test).
+    """
+    now = now_dt or datetime.now(VN_TZ)
+    base_cfg = load_ton_config()
+    cfg = _sanitize_config({**base_cfg, **(cfg_override or {})})
+    ctx = member_ctx or {"members": [], "manualMap": {}, "legacyUidNames": {}}
+    dedup_state = state_override if state_override is not None else load_dedup_state()
+
+    branch = cfg["branch"]
+    rows = (
+        rows_override
+        if rows_override is not None
+        else supabase_db.fetch_all_records("ton_bao_tri", limit=20000, branch=branch)
+    )
+
+    # Tính độ tươi dữ liệu
+    latest_dt: datetime | None = None
+    for r in rows:
+        dt = _parse_iso_datetime(str(r.get("created_at") or ""))
+        if dt and (latest_dt is None or dt > latest_dt):
+            latest_dt = dt
+    data_age_minutes = round((now - latest_dt).total_seconds() / 60) if latest_dt else None
+    is_stale = bool(data_age_minutes is not None and data_age_minutes > int(cfg.get("stale_data_minutes", 120)))
+
+    partners_filter = {strip_accents(p) for p in cfg.get("partners") or []}
+    blocks_filter = {strip_accents(b) for b in cfg.get("blocks") or []}
+    only_group = bool(cfg.get("only_group_members", False))
+    members_available = len(ctx.get("members") or [])
+
+    classified_cases: list[dict[str, Any]] = []
+    due_cases: list[dict[str, Any]] = []
+    excluded_by_scope = 0
+    excluded_by_group_members = 0
+
+    summary: dict[str, Any] = {
+        "th1": {"total": 0, "overdue": 0, "warn": 0, "upcoming": 0, "due": 0},
+        "th2": {"total": 0, "overdue": 0, "warn": 0, "on_time": 0, "due": 0},
+        "th3": {"total": 0, "overdue": 0, "warn": 0, "on_time": 0, "due": 0},
+        "ignored": 0,
+        "totalInBranch": len(rows),
+        "afterScopeFilter": 0,
+        "excludedByScope": 0,
+        "excludedByGroupMembers": 0,
+        "totalDueCases": 0,
+        "totalMessages": 0,
+    }
+
+    for r in rows:
+        item = classify_ton_row(r, now, cfg)
+
+        if partners_filter and strip_accents(item["doi_tac"]) not in partners_filter:
+            excluded_by_scope += 1
+            continue
+        if blocks_filter and strip_accents(item["block"]) not in blocks_filter:
+            excluded_by_scope += 1
+            continue
+
+        mention = resolve_staff_member(
+            item["ten_day_du"],
+            item["nhan_su"],
+            ctx,
+            fallback_uid=cfg.get("fallback_zalo_id", ""),
+            fallback_name=cfg.get("fallback_zalo_name", ""),
+        )
+        item["mention"] = mention
+
+        if only_group and not mention["matchedInGroup"]:
+            excluded_by_group_members += 1
+            continue
+
+        should_send, dedup_reason = evaluate_dedup_decision(
+            item,
+            dedup_state.get(item["case_key"]),
+            now,
+            cfg,
+            ignore_dedup=ignore_dedup,
+        )
+        item["should_send"] = should_send
+        item["dedup_reason"] = dedup_reason
+
+        ctype = item["case_type"]
+        stage = item["stage"]
+        if ctype == "TH1":
+            summary["th1"]["total"] += 1
+            if stage in summary["th1"]:
+                summary["th1"][stage] += 1
+            if should_send:
+                summary["th1"]["due"] += 1
+        elif ctype == "TH2":
+            summary["th2"]["total"] += 1
+            if stage in summary["th2"]:
+                summary["th2"][stage] += 1
+            if should_send:
+                summary["th2"]["due"] += 1
+        elif ctype == "TH3":
+            summary["th3"]["total"] += 1
+            if stage in summary["th3"]:
+                summary["th3"][stage] += 1
+            if should_send:
+                summary["th3"]["due"] += 1
+        else:
+            summary["ignored"] += 1
+
+        if should_send:
+            due_cases.append(item)
+        classified_cases.append(item)
+
+    # Sắp xếp bảng hiển thị: TH2 -> TH1 -> TH3 -> IGNORED, ưu tiên quá hạn lên đầu
+    type_order = {"TH2": 0, "TH1": 1, "TH3": 2, "IGNORED": 3}
+    stage_order = {"overdue": 0, "warn": 1, "on_time": 2, "upcoming": 3, "ignored": 4}
+    classified_cases.sort(
+        key=lambda x: (
+            type_order.get(x["case_type"], 9),
+            stage_order.get(x["stage"], 9),
+            -(x.get("overdue_minutes") or 0),
+            x.get("remaining_minutes") if x.get("remaining_minutes") is not None else 99999,
+        )
+    )
+
+    target_group_id = cfg.get("group_id") or str(ctx.get("groupId") or "")
+    target_group_name = cfg.get("group_name") or str(ctx.get("groupName") or "") or target_group_id
+
+    messages = build_ton_alert_messages(due_cases, now, cfg, target_group_name=target_group_name)
+
+    summary["afterScopeFilter"] = len(classified_cases)
+    summary["excludedByScope"] = excluded_by_scope
+    summary["excludedByGroupMembers"] = excluded_by_group_members
+    summary["totalDueCases"] = len(due_cases)
+    summary["totalMessages"] = len(messages)
+
+    return {
+        "config": cfg,
+        "meta": {
+            "branch": branch,
+            "evaluatedAt": now.isoformat(),
+            "latestUpdatedAt": latest_dt.isoformat() if latest_dt else None,
+            "dataAgeMinutes": data_age_minutes,
+            "isStale": is_stale,
+            "targetGroupId": target_group_id,
+            "targetGroupName": target_group_name,
+            "groupMembersCount": members_available,
+            "onlyGroupMembersWarning": bool(only_group and members_available == 0),
+        },
+        "summary": summary,
+        "cases": classified_cases,
+        "messages": messages,
+    }
+
+
+def commit_sent_messages_to_state(
+    messages: list[dict[str, Any]],
+    sent_indices: list[int],
+    now_dt: datetime | None = None,
+) -> int:
+    """Chỉ cập nhật trạng thái chống trùng cho đúng các tin nhắn đã gửi thành công."""
+    if not sent_indices:
+        return 0
+    now = now_dt or datetime.now(VN_TZ)
+    now_iso = now.isoformat()
+    state = load_dedup_state()
+    updated = 0
+    for idx in sent_indices:
+        if 0 <= idx < len(messages):
+            msg_obj = messages[idx]
+            case_type = str(msg_obj.get("caseType") or "")
+            case_stages = msg_obj.get("caseStages") or {}
+            for key in msg_obj.get("caseKeys") or []:
+                prev = state.get(key) or {}
+                state[key] = {
+                    "case_type": case_type,
+                    "stage": case_stages.get(key, prev.get("stage", "")),
+                    "last_sent_at": now_iso,
+                    "send_count": int(prev.get("send_count", 0)) + 1,
+                }
+                updated += 1
+    save_dedup_state(state, now_dt=now)
+    return updated
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  ĐIỀU PHỐI CHẠY TỰ ĐỘNG (SAU IMPORT 30P & ĐỊNH KỲ)
+# ─────────────────────────────────────────────────────────────────────────────
+_sidecar_caller: Callable[[str, str, dict[str, Any] | None, float], tuple[int, dict[str, Any]]] | None = None
+
+
+def register_sidecar_caller(
+    caller: Callable[[str, str, dict[str, Any] | None, float], tuple[int, dict[str, Any]]]
+) -> None:
+    """Đăng ký hàm gọi sidecar nội bộ (từ zalo_alert_api.py) để tránh import vòng."""
+    global _sidecar_caller
+    _sidecar_caller = caller
+
+
+def fetch_sidecar_member_context(group_id: str = "", refresh: bool = False) -> dict[str, Any]:
+    if _sidecar_caller is None:
+        return {"members": [], "manualMap": {}, "legacyUidNames": {}}
+    qs = []
+    if group_id:
+        qs.append(f"groupId={group_id}")
+    if refresh:
+        qs.append("refresh=1")
+    path = "/internal/groups/members" + (f"?{'&'.join(qs)}" if qs else "")
+    code, data = _sidecar_caller("GET", path, None, 30.0)
+    if code == 200 and isinstance(data, dict) and data.get("ok"):
+        return data
+    return {"members": [], "manualMap": {}, "legacyUidNames": {}, "syncError": data.get("error", "") if isinstance(data, dict) else ""}
+
+
+def get_ton_runtime_status() -> dict[str, Any]:
+    cfg = load_ton_config()
+    state = load_dedup_state()
+    return {
+        "config": cfg,
+        "dedupTrackedCount": len(state),
+        "schedulerAlive": bool(_scheduler_thread and _scheduler_thread.is_alive()),
+        **_last_run_meta,
+    }
+
+
+def run_ton_alert_cycle(
+    trigger: str = "ton_manual",
+    dry_run_override: bool | None = None,
+    ignore_dedup: bool = False,
+    cfg_override: dict[str, Any] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """
+    Thực thi 1 chu kỳ đánh giá & gửi cảnh báo Tồn Bảo Trì qua sidecar Zalo duy nhất.
+    """
+    if not _run_lock.acquire(blocking=False):
+        return 409, {"ok": False, "error": "Đang có tiến trình quét Tồn Bảo Trì khác chạy, vui lòng thử lại sau."}
+
+    try:
+        cfg = load_ton_config()
+        if cfg_override:
+            cfg = _sanitize_config({**cfg, **cfg_override})
+
+        effective_dry_run = cfg["dry_run_mode"] if dry_run_override is None else bool(dry_run_override)
+        member_ctx = fetch_sidecar_member_context(group_id=cfg.get("group_id", ""), refresh=False)
+
+        # Xóa cache supabase ngắn hạn để luôn lấy đúng dữ liệu mới nhất vừa đổ
+        supabase_db._cache_store.clear()
+        supabase_db._cache_times.clear()
+
+        result = evaluate_ton_alerts(
+            cfg_override=cfg,
+            member_ctx=member_ctx,
+            ignore_dedup=ignore_dedup,
+        )
+
+        now_iso = datetime.now(VN_TZ).isoformat()
+        messages = result["messages"]
+        meta = result["meta"]
+
+        # Chống gửi tự động khi dữ liệu của chi nhánh đã cũ (VD chi nhánh chưa đổ data > 2h)
+        if trigger in ("ton_auto_import", "ton_schedule") and meta.get("isStale"):
+            _last_run_meta.update({
+                "last_run_at": now_iso,
+                "last_trigger": trigger,
+                "last_mode": "skipped_stale",
+                "last_sent": 0,
+                "last_alertable": len(messages),
+                "last_error": f"Bỏ qua tự động gửi vì dữ liệu chi nhánh {meta['branch']} đã cũ ({meta['dataAgeMinutes']} phút).",
+            })
+            return 200, {
+                "ok": True,
+                "skipped": "STALE_DATA",
+                "dryRun": effective_dry_run,
+                "sent": 0,
+                **result,
+            }
+
+        if not messages:
+            _last_run_meta.update({
+                "last_run_at": now_iso,
+                "last_trigger": trigger,
+                "last_mode": "dry_run" if effective_dry_run else "live",
+                "last_sent": 0,
+                "last_alertable": 0,
+                "last_error": "",
+            })
+            return 200, {
+                "ok": True,
+                "dryRun": effective_dry_run,
+                "sent": 0,
+                "message": "Không có ca Tồn Bảo Trì mới hoặc tới mốc cần gửi cảnh báo.",
+                **result,
+            }
+
+        if _sidecar_caller is None:
+            return 503, {"ok": False, "error": "Sidecar Zalo chưa sẵn sàng."}
+
+        batch_payload = {
+            "groupId": meta.get("targetGroupId") or "",
+            "groupName": meta.get("targetGroupName") or "",
+            "trigger": trigger,
+            "mailType": "ton_bao_tri",
+            "dryRun": effective_dry_run,
+            "messages": [
+                {
+                    "msg": m["msg"],
+                    "styles": m["styles"],
+                    "mentions": m["mentions"],
+                    "urgency": m["urgency"],
+                    "caseCount": m["caseCount"],
+                    "ruleName": m["ruleName"],
+                }
+                for m in messages
+            ],
+        }
+        status_code, send_res = _sidecar_caller("POST", "/internal/send-batch", batch_payload, 120.0)
+        sent_count = int(send_res.get("sent", 0)) if isinstance(send_res, dict) else 0
+        sent_indices = send_res.get("sentIndices") if isinstance(send_res, dict) else []
+
+        if status_code == 200 and not effective_dry_run and sent_indices:
+            commit_sent_messages_to_state(messages, sent_indices)
+
+        _last_run_meta.update({
+            "last_run_at": now_iso,
+            "last_trigger": trigger,
+            "last_mode": "dry_run" if effective_dry_run else "live",
+            "last_sent": sent_count,
+            "last_alertable": result["summary"]["totalDueCases"],
+            "last_error": "" if status_code == 200 else str((send_res or {}).get("error") or f"HTTP {status_code}"),
+        })
+
+        return status_code, {
+            "ok": status_code == 200 and bool((send_res or {}).get("ok", False)),
+            "dryRun": effective_dry_run,
+            "sent": sent_count,
+            "limited": bool((send_res or {}).get("limited", False)),
+            "sentAt": (send_res or {}).get("sentAt"),
+            "error": (send_res or {}).get("error") if status_code != 200 else None,
+            "partialError": (send_res or {}).get("partialError"),
+            **result,
+        }
+    except Exception as exc:
+        log.exception("Lỗi chạy chu kỳ cảnh báo Tồn Bảo Trì: %s", exc)
+        _last_run_meta["last_error"] = str(exc)
+        return 500, {"ok": False, "error": str(exc)}
+    finally:
+        _run_lock.release()
+
+
+def trigger_ton_alert_after_import(chi_nhanh: str) -> None:
+    """
+    Hook không chặn (fire-and-forget) gọi cuối _import_ton_bao_tri_file() và manual upload.
+    Chỉ kích hoạt khi cấu hình bật auto_on_import=True và khớp chi nhánh đang theo dõi.
+    """
+    try:
+        from modules.auth_app import _is_public_edition
+
+        if _is_public_edition():
+            return
+    except Exception:
+        pass
+
+    cfg = load_ton_config()
+    if not cfg.get("auto_on_import"):
+        return
+    if not _branches_match(chi_nhanh, cfg.get("branch", "SG01")):
+        return
+
+    def _worker():
+        try:
+            time.sleep(1.5)
+            code, res = run_ton_alert_cycle(trigger="ton_auto_import")
+            log.info(
+                "Tự động quét Tồn Bảo Trì sau import (%s): HTTP %s, sent=%s, dryRun=%s",
+                chi_nhanh,
+                code,
+                res.get("sent", 0),
+                res.get("dryRun", True),
+            )
+        except Exception as exc:
+            log.warning("Lỗi tự động quét Tồn Bảo Trì sau import: %s", exc)
+
+    threading.Thread(target=_worker, daemon=True, name="ton-alert-after-import").start()
+
+
+def _scheduler_loop() -> None:
+    last_tick = 0.0
+    while not _scheduler_stop_event.is_set():
+        cfg = load_ton_config()
+        if not cfg.get("schedule_enabled"):
+            _last_run_meta["next_schedule_at"] = None
+            _scheduler_wake_event.wait(timeout=30.0)
+            _scheduler_wake_event.clear()
+            continue
+
+        interval_sec = max(300, int(cfg.get("schedule_interval_minutes", 15)) * 60)
+        now_mono = time.monotonic()
+        if last_tick == 0.0:
+            last_tick = now_mono
+        remaining = interval_sec - (now_mono - last_tick)
+        if remaining <= 0:
+            last_tick = time.monotonic()
+            try:
+                run_ton_alert_cycle(trigger="ton_schedule")
+            except Exception as exc:
+                log.warning("Lỗi lịch quét định kỳ Tồn Bảo Trì: %s", exc)
+            remaining = interval_sec
+
+        next_dt = datetime.now(VN_TZ) + timedelta(seconds=remaining)
+        _last_run_meta["next_schedule_at"] = next_dt.isoformat()
+        _scheduler_wake_event.wait(timeout=min(30.0, max(1.0, remaining)))
+        _scheduler_wake_event.clear()
+
+
+def ensure_ton_scheduler_started() -> None:
+    global _scheduler_thread
+    try:
+        from modules.auth_app import _is_public_edition
+
+        if _is_public_edition():
+            return
+    except Exception:
+        pass
+    if _scheduler_thread is not None and _scheduler_thread.is_alive():
+        _scheduler_wake_event.set()
+        return
+    _scheduler_stop_event.clear()
+    _scheduler_thread = threading.Thread(target=_scheduler_loop, daemon=True, name="ton-alert-scheduler")
+    _scheduler_thread.start()
+
+
+def maybe_autostart_ton_scheduler() -> None:
+    cfg = load_ton_config()
+    if cfg.get("schedule_enabled"):
+        ensure_ton_scheduler_started()

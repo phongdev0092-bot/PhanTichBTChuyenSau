@@ -4,6 +4,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  Database,
   Eye,
   FileSpreadsheet,
   Link2Off,
@@ -41,6 +42,7 @@ import { zaloAlertApi } from './api'
 import { ZaloMessagePreview } from './ZaloMessagePreview'
 import { ZaloQuickSendTab } from './ZaloQuickSendTab'
 import { ZaloRulesTab } from './ZaloRulesTab'
+import { ZaloTonBaoTriTab } from './ZaloTonBaoTriTab'
 import type {
   ZaloCurrentGroupResponse,
   ZaloGroupItem,
@@ -54,7 +56,7 @@ import type {
   ZaloStatusResponse,
 } from './types'
 
-type SubTabId = 'control' | 'rules' | 'quick_send' | 'setup' | 'logs'
+type SubTabId = 'control' | 'ton_bao_tri' | 'rules' | 'quick_send' | 'setup' | 'logs'
 
 const PanelCard: React.FC<{ className?: string; children: React.ReactNode }> = ({ className, children }) => (
   <section className={cn('rounded-xl border border-border bg-card p-3.5 shadow-xs', className)}>{children}</section>
@@ -130,6 +132,7 @@ function getZaloSendStatusMeta(row: ZaloLogItem) {
 function fmtMailTypeLabel(mailType: string): string {
   if (mailType === 'inside_v5') return 'Inside New V5'
   if (mailType === 'soc_sr') return 'SOC - SR'
+  if (mailType === 'ton_bao_tri') return 'Tồn Bảo Trì (MYBAE)'
   if (mailType === 'custom') return 'Luồng tùy chỉnh'
   if (mailType === 'quick_send') return 'Gửi nhanh'
   if (mailType === 'mixed') return 'Nhiều loại'
@@ -510,6 +513,7 @@ export const ZaloAlertTool: React.FC = () => {
 
   const subTabs: { id: SubTabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'control', label: isEn ? 'Overview & Preview' : 'Tổng quan & Quét thử', icon: Eye },
+    { id: 'ton_bao_tri', label: isEn ? 'Backlog (MYBAE)' : 'Tồn Bảo Trì (MYBAE)', icon: Database },
     { id: 'rules', label: isEn ? 'Rules & New Flows' : 'Quy tắc & Luồng mới', icon: Settings2 },
     { id: 'quick_send', label: isEn ? 'Quick Send' : 'Gửi tin nhanh', icon: MessageSquarePlus },
     { id: 'setup', label: isEn ? 'Zalo QR & KTV Map' : 'Kết nối Zalo & Ánh xạ KTV', icon: QrCode },
@@ -909,6 +913,22 @@ export const ZaloAlertTool: React.FC = () => {
             )}
           </PanelCard>
         </div>
+      )}
+
+      {/* TAB TỒN BẢO TRÌ (MYBAE) */}
+      {activeTab === 'ton_bao_tri' && (
+        <ZaloTonBaoTriTab
+          liveEnabled={liveEnabled}
+          sidecarDown={sidecarDown}
+          defaultGroupId={status?.config?.groupId || ''}
+          defaultGroupName={status?.config?.groupName || ''}
+          groups={groups}
+          onLoadGroups={() => void handleFetchGroups()}
+          onSent={() => {
+            void loadStatus(true)
+            void loadLogs()
+          }}
+        />
       )}
 
       {/* TAB 2: QUY TẮC & LUỒNG MỚI */}

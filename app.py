@@ -63,6 +63,7 @@ from modules.auth_state import AuthStateUnavailableError
 from modules.app_meta_api import app_meta_bp
 from modules.mobile_app_api import mobile_app_bp
 from modules.zalo_alert_api import maybe_autostart_sidecar, zalo_alert_bp
+from modules.ton_bao_tri_alert import maybe_autostart_ton_scheduler, trigger_ton_alert_after_import
 app.register_blueprint(auth_bp)
 app.register_blueprint(mobile_app_bp)
 app.register_blueprint(app_meta_bp)
@@ -854,6 +855,7 @@ def api_supabase_import():
 
             ok, msg, inserted_count = import_records("ton_bao_tri", records)
             if ok:
+                trigger_ton_alert_after_import(chi_nhanh)
                 msg_custom = f"✅ Đã làm mới thành công {inserted_count} bản ghi Tồn Bảo Trì cho Chi Nhánh '{chi_nhanh}' (Dữ liệu cũ đã được xóa sạch theo quy tắc ca tồn)."
                 return jsonify({"success": True, "message": msg_custom, "count": inserted_count, "chi_nhanh": chi_nhanh})
             else:
@@ -1037,6 +1039,7 @@ def _import_ton_bao_tri_file(path, chi_nhanh):
     ok, msg, inserted = import_records("ton_bao_tri", records)
     if not ok:
         return False, msg, 0
+    trigger_ton_alert_after_import(chi_nhanh)
     return True, f"✅ Đã import tự động {inserted} bản ghi Tồn Bảo Trì cho Chi Nhánh '{chi_nhanh}'.", inserted
 
 
@@ -3644,6 +3647,7 @@ if __name__ == "__main__":
     config.validate_required_env()
     start_scheduler()
     maybe_autostart_sidecar()
+    maybe_autostart_ton_scheduler()
     display_host = "localhost" if APP_HOST in ("127.0.0.1", "0.0.0.0") else APP_HOST
     log.info(f"🚀 MYBAE AUTO Dashboard khởi động tại http://{display_host}:{FLASK_PORT} (bind {APP_HOST})")
     def open_browser():
