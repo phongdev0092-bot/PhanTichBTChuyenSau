@@ -76,6 +76,57 @@ function fmtTime(iso?: string | null): string {
   }
 }
 
+function getTodayYmdVn(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date())
+  } catch {
+    return new Date().toISOString().slice(0, 10)
+  }
+}
+
+function getZaloSendStatusMeta(row: ZaloLogItem) {
+  const st = row.zaloSendStatus || (row.sent > 0 ? 'sent' : row.mode === 'dry_run' ? 'dry_run' : 'no_mail')
+  if (st === 'sent') {
+    return {
+      label: `Đã gửi Zalo (${row.sent})`,
+      cls: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    }
+  }
+  if (st === 'dry_run') {
+    return {
+      label: 'Chỉ quét thử',
+      cls: 'border-slate-400/40 bg-slate-500/10 text-slate-700 dark:text-slate-300',
+    }
+  }
+  if (st === 'fallback_dry_run') {
+    return {
+      label: `Chuyển thử${row.errorCode ? ` (${row.errorCode})` : ''}`,
+      cls: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+    }
+  }
+  if (st === 'busy') {
+    return {
+      label: 'Bỏ qua (đang quét)',
+      cls: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+    }
+  }
+  if (st === 'error') {
+    return {
+      label: `Gửi lỗi${row.errorCode ? ` (${row.errorCode})` : ''}`,
+      cls: 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300',
+    }
+  }
+  return {
+    label: 'Không có mail mới',
+    cls: 'border-border bg-muted text-muted-foreground',
+  }
+}
+
 function fmtMailTypeLabel(mailType: string): string {
   if (mailType === 'inside_v5') return 'Inside New V5'
   if (mailType === 'soc_sr') return 'SOC - SR'
@@ -136,12 +187,13 @@ export const ZaloAlertTool: React.FC = () => {
   const [testingMatcher, setTestingMatcher] = useState(false)
   const [matcherResult, setMatcherResult] = useState<ZaloMatcherTestResponse | null>(null)
 
-  // Tab Nhật ký quét
+  // Tab Nhật ký quét (mặc định lọc ngày hôm nay)
   const [logs, setLogs] = useState<ZaloLogItem[]>([])
   const [logsTotal, setLogsTotal] = useState(0)
   const [logsPage, setLogsPage] = useState(1)
-  const [logsDate, setLogsDate] = useState('')
+  const [logsDate, setLogsDate] = useState<string>(() => getTodayYmdVn())
   const [loadingLogs, setLoadingLogs] = useState(false)
+  const [detailLog, setDetailLog] = useState<ZaloLogItem | null>(null)
 
   const loadRulesAndSamples = useCallback(async () => {
     setRulesLoading(true)
@@ -1109,21 +1161,43 @@ export const ZaloAlertTool: React.FC = () => {
         <PanelCard className="space-y-3">
           <div className="flex flex-row flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold text-foreground">Nhật ký quét &amp; gửi (chỉ lưu metadata)</h3>
-              <p className="text-xs text-muted-foreground">Tổng {logsTotal} bản ghi — không lưu nội dung mail hay tên khách hàng.</p>
+              <h3 className="text-sm font-bold text-foreground">Nhật ký quét &amp; đối soát gửi Zalo</h3>
+              <p className="text-xs text-muted-foreground">
+                Tổng {logsTotal} lượt {logsDate ? `trong ngày ${logsDate}` : '(tất cả ngày)'} — bấm &quot;Xem chi tiết&quot; để đối soát tin nhắn đã gửi.
+              </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant={logsDate === getTodayYmdVn() ? 'default' : 'outline'}
+                className="h-8 px-2.5 text-xs"
+                onClick={() => setLogsDate(getTodayYmdVn())}
+              >
+                Hôm nay
+              </Button>
+              <Button
+                size="sm"
+                variant={!logsDate ? 'default' : 'outline'}
+                className="h-8 px-2.5 text-xs"
+                onClick={() => setLogsDate('')}
+              >
+                Tất cả
+              </Button>
               <Input
                 type="date"
                 value={logsDate}
                 onChange={(e) => setLogsDate(e.target.value)}
-                className="h-8 w-40 text-xs"
+                className="h-8 w-36 text-xs"
               />
-              {logsDate && (
-                <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setLogsDate('')}>
-                  Xóa lọc
-                </Button>
-              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 px-2 text-xs"
+                onClick={() => void loadLogs(logsPage, logsDate)}
+                disabled={loadingLogs}
+              >
+                <RefreshCw className={cn('h-3.5 w-3.5', loadingLogs && 'animate-spin')} />
+              </Button>
             </div>
           </div>
 
@@ -1131,7 +1205,7 @@ export const ZaloAlertTool: React.FC = () => {
             <Skeleton className="h-40 w-full" />
           ) : logs.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-              Chưa có nhật ký quét nào.
+              Không có nhật ký quét nào {logsDate ? `trong ngày ${logsDate}` : ''}.
             </div>
           ) : (
             <div className="space-y-2">
@@ -1139,31 +1213,62 @@ export const ZaloAlertTool: React.FC = () => {
                 <table className="w-full text-xs">
                   <thead className="bg-muted/60 text-left">
                     <tr>
-                      <th className="px-2.5 py-1.5 font-semibold">Thời gian</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Thời gian quét</th>
                       <th className="px-2.5 py-1.5 font-semibold">Loại</th>
-                      <th className="px-2.5 py-1.5 font-semibold">Chế độ</th>
-                      <th className="px-2.5 py-1.5 font-semibold">Email</th>
-                      <th className="px-2.5 py-1.5 font-semibold">Số ca</th>
-                      <th className="px-2.5 py-1.5 font-semibold">Đã gửi</th>
-                      <th className="px-2.5 py-1.5 font-semibold">Trạng thái</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Email / Ca vụ</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Trạng thái gửi Zalo</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Thời gian gửi Zalo thật</th>
+                      <th className="px-2.5 py-1.5 text-right font-semibold">Đối soát</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {logs.map((row) => (
-                      <tr key={row.id} className="hover:bg-muted/30">
-                        <td className="px-2.5 py-1.5 whitespace-nowrap">{fmtTime(row.timestamp)}</td>
-                        <td className="px-2.5 py-1.5">{fmtMailTypeLabel(row.mailType)}</td>
-                        <td className="px-2.5 py-1.5">{row.mode === 'live' ? 'Gửi thật' : 'Quét thử'}</td>
-                        <td className="px-2.5 py-1.5">{row.found}</td>
-                        <td className="px-2.5 py-1.5">{row.caseCount}</td>
-                        <td className="px-2.5 py-1.5">{row.sent}</td>
-                        <td className="px-2.5 py-1.5">
-                          <Badge variant={row.status === 'ok' ? 'secondary' : 'destructive'} className="text-[10.5px]">
-                            {row.status}{row.errorCode ? ` (${row.errorCode})` : ''}
-                          </Badge>
-                        </td>
-                      </tr>
-                    ))}
+                    {logs.map((row) => {
+                      const sendMeta = getZaloSendStatusMeta(row)
+                      const detailCount = (row.details || []).length
+                      return (
+                        <tr key={row.id} className="hover:bg-muted/30">
+                          <td className="px-2.5 py-1.5 whitespace-nowrap">
+                            <div>{fmtTime(row.timestamp)}</div>
+                            <div className="text-[10.5px] text-muted-foreground">
+                              {row.trigger === 'cron' ? 'Tự động (5p)' : row.trigger === 'quick_send' ? 'Gửi nhanh' : 'Thủ công'}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-1.5 whitespace-nowrap">{fmtMailTypeLabel(row.mailType)}</td>
+                          <td className="px-2.5 py-1.5 whitespace-nowrap">
+                            {row.found} mail · {row.caseCount} ca
+                          </td>
+                          <td className="px-2.5 py-1.5 whitespace-nowrap">
+                            <Badge variant="outline" className={cn('text-[10.5px]', sendMeta.cls)}>
+                              {sendMeta.label}
+                            </Badge>
+                          </td>
+                          <td className="px-2.5 py-1.5 whitespace-nowrap font-mono text-[11.5px]">
+                            {row.zaloSentAt ? (
+                              <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                                {fmtTime(row.zaloSentAt)}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </td>
+                          <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                            {detailCount > 0 ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 px-2 text-[11px]"
+                                onClick={() => setDetailLog(row)}
+                              >
+                                <Eye className="mr-1 h-3 w-3" />
+                                Xem chi tiết ({detailCount})
+                              </Button>
+                            ) : (
+                              <span className="text-[11px] text-muted-foreground">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1195,6 +1300,71 @@ export const ZaloAlertTool: React.FC = () => {
           )}
         </PanelCard>
       )}
+
+      {/* Hộp thoại Chi tiết tin gửi Zalo đối soát */}
+      <Dialog open={Boolean(detailLog)} onOpenChange={(open) => !open && setDetailLog(null)}>
+        <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Chi tiết tin Zalo đối soát</DialogTitle>
+            <DialogDescription>
+              Lượt quét lúc {fmtTime(detailLog?.timestamp)} ·{' '}
+              {detailLog?.zaloSentAt
+                ? `Đã gửi Zalo thật lúc ${fmtTime(detailLog.zaloSentAt)}`
+                : 'Chưa gửi tin thật (chế độ thử)'}
+            </DialogDescription>
+          </DialogHeader>
+          {detailLog && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-muted/30 p-2.5 text-xs sm:grid-cols-4">
+                <div>
+                  <span className="text-muted-foreground">Loại:</span>{' '}
+                  <strong>{fmtMailTypeLabel(detailLog.mailType)}</strong>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Email / Ca:</span>{' '}
+                  <strong>{detailLog.found} / {detailLog.caseCount}</strong>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Đã gửi Zalo:</span>{' '}
+                  <strong>{detailLog.sent} tin</strong>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Nhóm nhận:</span>{' '}
+                  <strong>{detailLog.targetGroupName || '—'}</strong>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {(detailLog.details || []).map((item, idx) => (
+                  <div key={idx} className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                      <span>
+                        Tin #{idx + 1} · Thời điểm email: {fmtTime(item.date)}
+                      </span>
+                      {item.sent && item.sentAt ? (
+                        <Badge
+                          variant="outline"
+                          className="border-emerald-500/40 bg-emerald-500/10 text-[10.5px] text-emerald-700 dark:text-emerald-300"
+                        >
+                          Đã gửi Zalo thật lúc {fmtTime(item.sentAt)}
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-[10.5px]">
+                          Chỉ quét thử (chưa gửi)
+                        </Badge>
+                      )}
+                    </div>
+                    <ZaloMessagePreview item={item} index={idx} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDetailLog(null)}>Đóng</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Hộp xác nhận Gửi thật */}
       <Dialog open={liveConfirmOpen} onOpenChange={setLiveConfirmOpen}>

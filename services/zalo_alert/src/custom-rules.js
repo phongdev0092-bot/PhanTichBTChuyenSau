@@ -210,7 +210,7 @@ export async function runCustomRulesScan({
         const mailUsesAtAll = Array.isArray(zaloMsg.mentions) && zaloMsg.mentions.some((m) => String(m.uid) === "-1");
         if (mailUsesAtAll) hasAtAll = true;
 
-        previews.push({
+        const previewEntry = {
             mailType: "custom",
             ruleName: entry.rule.name,
             targetGroupName: entry.rule.groupName || config.zalo.groupName || "",
@@ -221,7 +221,9 @@ export async function runCustomRulesScan({
             urgency: zaloMsg.urgency ?? 0,
             hasAtAll: mailUsesAtAll,
             caseCount: 1,
-        });
+            sent: false,
+            sentAt: null,
+        };
 
         if (!dryRun) {
             const targetGroupId = entry.rule.groupId || defaultGroupId;
@@ -229,9 +231,13 @@ export async function runCustomRulesScan({
                 throw new Error(`Luồng "${entry.rule.name}" chưa có nhóm Zalo nhận.`);
             }
             await sendAlertToGroup(api, targetGroupId, zaloMsg);
+            previewEntry.sent = true;
+            previewEntry.sentAt = new Date().toISOString();
             await saveSentId(entry.dedupeKey);
             sent += 1;
         }
+
+        previews.push(previewEntry);
     }
 
     return {

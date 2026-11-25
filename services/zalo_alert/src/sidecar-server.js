@@ -164,8 +164,52 @@ function computeNextCronIso() {
     return new Date(nextMs).toISOString();
 }
 
+function formatLocalDateYmd(isoStr) {
+    if (!isoStr) return "";
+    try {
+        return new Intl.DateTimeFormat("en-CA", {
+            timeZone: config.schedule.timezone || "Asia/Ho_Chi_Minh",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+        }).format(new Date(isoStr));
+    } catch {
+        return String(isoStr).slice(0, 10);
+    }
+}
+
+function deriveZaloSendStatus(entry) {
+    if (entry.zaloSendStatus) return entry.zaloSendStatus;
+    if (entry.status === "error") return "error";
+    if (entry.status === "busy") return "busy";
+    if (entry.status === "hourly_limit" || entry.status === "fallback_dry_run") return "fallback_dry_run";
+    if (Number(entry.sent || 0) > 0) return "sent";
+    if (entry.mode === "dry_run") return Number(entry.found || 0) > 0 ? "dry_run" : "no_mail";
+    return "no_mail";
+}
+
+function sanitizeLogDetails(previews = []) {
+    if (!Array.isArray(previews) || previews.length === 0) return [];
+    return previews.slice(0, 20).map((p) => ({
+        mailType: p.mailType || "inside_v5",
+        ruleName: p.ruleName || "",
+        targetGroupName: p.targetGroupName || config.zalo.groupName || "",
+        date: p.date ? new Date(p.date).toISOString() : null,
+        sent: Boolean(p.sent),
+        sentAt: p.sentAt || null,
+        caseCount: Number(p.caseCount || 0),
+        urgency: Number(p.urgency ?? 0),
+        hasAtAll: Boolean(p.hasAtAll),
+        mentions: Array.isArray(p.mentions) ? p.mentions : [],
+        styles: Array.isArray(p.styles) ? p.styles : [],
+        msg: String(p.msg || "").slice(0, 3000),
+    }));
+}
+
 async function appendMetadataLog(entry) {
     ensureRuntimeDir();
+    const sent = Number(entry.sent || 0);
+    const zaloSendStatus = deriveZaloSendStatus(entry);
     const line = JSON.stringify({
         id: crypto.randomUUID(),
         timestamp: new Date().toISOString(),
@@ -174,11 +218,15 @@ async function appendMetadataLog(entry) {
         mailType: entry.mailType || "none",
         found: Number(entry.found || 0),
         processed: Number(entry.processed || 0),
-        sent: Number(entry.sent || 0),
+        sent,
         caseCount: Number(entry.caseCount || 0),
         hasAtAll: Boolean(entry.hasAtAll),
         status: entry.status || "ok",
+        zaloSendStatus,
+        zaloSentAt: entry.zaloSentAt || (sent > 0 ? new Date().toISOString() : null),
+        targetGroupName: entry.targetGroupName || config.zalo.groupName || "",
         errorCode: entry.errorCode || "",
+        details: sanitizeLogDetails(entry.details),
     });
     await fsp.appendFile(config.storage.scanLogsPath, line + "\n", "utf8");
 }
@@ -191,7 +239,15 @@ async function readMetadataLogs({ date = "", page = 1, pageSize = 20 } = {}) {
             .filter(Boolean)
             .map((l) => {
                 try {
-                    return JSON.parse(l);
+                    const obj = JSON.parse(l);
+                    if (!obj) return null;
+                    return {
+                        ...obj,
+                        zaloSendStatus: deriveZaloSendStatus(obj),
+                        zaloSentAt: obj.zaloSentAt ?? (Number(obj.sent || 0) > 0 ? obj.timestamp : null),
+                        targetGroupName: obj.targetGroupName || "",
+                        details: Array.isArray(obj.details) ? obj.details : [],
+                    };
                 } catch {
                     return null;
                 }
@@ -199,7 +255,7 @@ async function readMetadataLogs({ date = "", page = 1, pageSize = 20 } = {}) {
             .filter(Boolean)
             .reverse();
         if (date) {
-            items = items.filter((it) => String(it.timestamp || "").startsWith(date));
+            items = items.filter((it) => formatLocalDateYmd(it.timestamp) === date);
         }
         const total = items.length;
         const safeSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
@@ -301,10 +357,12 @@ async function executeScan({
             found: result.found,
             processed: result.processed ?? result.found,
             sent: result.sent,
+            zaloSentAt: result.zaloSentAt || null,
             caseCount,
             hasAtAll: result.hasAtAll,
             status: forcedReason ? "fallback_dry_run" : "ok",
             errorCode: forcedReason,
+            details: result.previews || [],
         });
         return {
             ok: true,
@@ -1100,6 +1158,7 @@ const server = http.createServer(async (req, res) => {
             const api = await ensureZaloApi();
             const zaloMsg = buildFormattedZaloText(payload);
             await sendAlertToGroup(api, targetGroupId, zaloMsg);
+            const sentAtIso = new Date().toISOString();
             await recordHourlySends(1);
             await appendMetadataLog({
                 mode: "live",
@@ -1108,9 +1167,25 @@ const server = http.createServer(async (req, res) => {
                 found: 1,
                 processed: 1,
                 sent: 1,
+                zaloSentAt: sentAtIso,
                 caseCount: 1,
                 hasAtAll: payload.mentionMode === "all",
                 status: "ok",
+                details: [
+                    {
+                        mailType: "quick_send",
+                        targetGroupName: config.zalo.groupName || targetGroupId,
+                        date: sentAtIso,
+                        sent: true,
+                        sentAt: sentAtIso,
+                        caseCount: 1,
+                        urgency: zaloMsg.urgency ?? 0,
+                        hasAtAll: payload.mentionMode === "all",
+                        mentions: zaloMsg.mentions || [],
+                        styles: zaloMsg.styles || [],
+                        msg: zaloMsg.msg,
+                    },
+                ],
             });
             sendJson(res, 200, { ok: true, sent: 1, groupId: targetGroupId });
             return;

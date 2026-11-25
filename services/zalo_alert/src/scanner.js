@@ -108,7 +108,7 @@ export async function runScanAndNotify({
               )
             : 1;
 
-        previews.push({
+        const previewEntry = {
             mailType: normalizedType,
             targetGroupName: config.zalo.groupName || "",
             date: mail.date,
@@ -118,15 +118,22 @@ export async function runScanAndNotify({
             urgency: zaloMsg.urgency ?? 0,
             hasAtAll: mailUsesAtAll,
             caseCount,
-        });
+            sent: false,
+            sentAt: null,
+        };
 
         if (!dryRun) {
             await sendAlertToGroup(api, groupId, zaloMsg);
+            const sentAtIso = new Date().toISOString();
+            previewEntry.sent = true;
+            previewEntry.sentAt = sentAtIso;
             await saveSentId(mail.messageId);
             processedUids.push(mail.uid);
             sentSubjects.push(mail.subject);
             console.log(`[${nowLabel()}] ✅ Đã gửi cảnh báo cho mail: "${mail.subject}"`);
         }
+
+        previews.push(previewEntry);
     }
 
     if (!dryRun && processedUids.length > 0) {
@@ -152,6 +159,8 @@ export async function runScanAndNotify({
     const totalSent = (dryRun ? 0 : sentSubjects.length) + customRes.sent;
     if (customRes.hasAtAll) hasAtAll = true;
     const allPreviews = [...previews, ...customRes.previews];
+    const sentTimestamps = allPreviews.map((p) => p.sentAt).filter(Boolean).sort();
+    const zaloSentAt = sentTimestamps.length > 0 ? sentTimestamps[sentTimestamps.length - 1] : null;
 
     if (totalFound === 0) {
         console.log(`[${nowLabel()}] 📭 Không có email cảnh báo mới.`);
@@ -163,6 +172,7 @@ export async function runScanAndNotify({
         found: totalFound,
         processed: totalProcessed,
         sent: totalSent,
+        zaloSentAt,
         dryRun,
         limited: limitedMain || customRes.limited,
         hasAtAll,

@@ -140,5 +140,9 @@ try {
 
     console.log("PARITY_AND_UNIT_OK");
 } finally {
-    await fsp.rm(tmpRoot, { recursive: true, force: true });
+    try {
+        await fsp.rm(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+        // Bỏ qua lỗi EBUSY thoáng qua trên Windows khi dọn thư mục tạm
+    }
 }

@@ -182,6 +182,11 @@ export interface ZaloMatcherTestResponse {
   error?: string
 }
 
+export interface ZaloLogDetailItem extends ZaloPreviewItem {
+  sent: boolean
+  sentAt: string | null
+}
+
 export interface ZaloLogItem {
   id: string
   timestamp: string
@@ -194,7 +199,11 @@ export interface ZaloLogItem {
   caseCount: number
   hasAtAll: boolean
   status: string
+  zaloSendStatus?: 'sent' | 'no_mail' | 'dry_run' | 'fallback_dry_run' | 'busy' | 'error'
+  zaloSentAt?: string | null
+  targetGroupName?: string
   errorCode: string
+  details?: ZaloLogDetailItem[]
 }
 
 export interface ZaloLogsResponse {
