@@ -35,9 +35,14 @@ if "%NODE_FOUND%"=="0" (
             echo.
         )
     )
+    if not exist "frontend\dist\index.html" (
+        echo [*] Chua co ban build frontend\dist — dang build tu dong...
+        if not exist "frontend\node_modules\" call npm --prefix frontend install
+        call npm --prefix frontend run build
+    )
 )
 
-echo [*] Dang khoi dong Web Dashboard...
+echo [*] Dang khoi dong Web Dashboard ^(KPIs Tong Quan + Lich Truc + Ton TK-BT + QA/QS + Zalo^)...
 echo [*] Trinh duyet se tu dong mo http://localhost:5000
 echo.
 

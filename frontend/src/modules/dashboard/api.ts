@@ -1,4 +1,8 @@
 import type {
+  KpiClpn7nItem,
+  KpiEmployeeDetailsResponse,
+  KpiOptionsResponse,
+  KpiReportResponse,
   LichTrucAutoUpdateConfig,
   LichTrucAutoUpdateStatusResponse,
   LichTrucDashboardData,
@@ -148,4 +152,93 @@ export function exportRowsToCsv(
   link.click()
   document.body.removeChild(link)
   URL.revokeObjectURL(url)
+}
+
+// ── KPIS TỔNG QUAN API ──
+export interface KpiReportFilters {
+  start_date?: string
+  end_date?: string
+  team_lead?: string
+  region?: string
+  partner?: string
+  phuong?: string
+  block?: string
+  search?: string
+  force?: boolean
+}
+
+function buildKpiQuery(filters: KpiReportFilters): URLSearchParams {
+  const qs = new URLSearchParams()
+  if (filters.start_date) qs.set('start_date', filters.start_date)
+  if (filters.end_date) qs.set('end_date', filters.end_date)
+  if (filters.team_lead) qs.set('team_lead', filters.team_lead)
+  if (filters.region) qs.set('region', filters.region)
+  if (filters.partner) qs.set('partner', filters.partner)
+  if (filters.phuong) qs.set('phuong', filters.phuong)
+  if (filters.block) qs.set('block', filters.block)
+  if (filters.search) qs.set('search', filters.search)
+  if (filters.force) qs.set('force', '1')
+  return qs
+}
+
+export async function fetchKpiOptions(force = false): Promise<KpiOptionsResponse> {
+  const qs = force ? '?force=1' : ''
+  const res = await fetch(`/api/dashboard/kpis/options${qs}`, { credentials: 'include' })
+  return readJson<KpiOptionsResponse>(res, 'Không tải được bộ lọc KPIs Tổng Quan')
+}
+
+export async function fetchKpiReport(
+  filters: KpiReportFilters,
+  signal?: AbortSignal
+): Promise<KpiReportResponse> {
+  const qs = buildKpiQuery(filters)
+  const res = await fetch(`/api/dashboard/kpis/report?${qs.toString()}`, {
+    credentials: 'include',
+    signal,
+  })
+  return readJson<KpiReportResponse>(res, 'Không tải được báo cáo KPIs Tổng Quan')
+}
+
+export async function fetchKpiEmployeeDetails(
+  account: string,
+  startDate?: string,
+  endDate?: string
+): Promise<KpiEmployeeDetailsResponse> {
+  const qs = new URLSearchParams()
+  if (startDate) qs.set('start_date', startDate)
+  if (endDate) qs.set('end_date', endDate)
+  const res = await fetch(
+    `/api/dashboard/kpis/employee/${encodeURIComponent(account)}?${qs.toString()}`,
+    { credentials: 'include' }
+  )
+  return readJson<KpiEmployeeDetailsResponse>(res, 'Không tải được chi tiết KPI nhân viên')
+}
+
+export async function fetchKpiClpn7nTkList(
+  startDate?: string,
+  endDate?: string,
+  teamLead?: string
+): Promise<{ ok: boolean; items: KpiClpn7nItem[]; total: number }> {
+  const qs = new URLSearchParams()
+  if (startDate) qs.set('start_date', startDate)
+  if (endDate) qs.set('end_date', endDate)
+  if (teamLead) qs.set('team_lead', teamLead)
+  const res = await fetch(`/api/dashboard/kpis/clpn7n-tk?${qs.toString()}`, {
+    credentials: 'include',
+  })
+  return readJson<{ ok: boolean; items: KpiClpn7nItem[]; total: number }>(
+    res,
+    'Không tải được danh sách CLPN 7N TK'
+  )
+}
+
+export async function refreshKpiDichVu(): Promise<{ ok: boolean; updated_at?: string }> {
+  const res = await fetch('/api/dashboard/kpis/dich-vu?force=1', { credentials: 'include' })
+  return readJson<{ ok: boolean; updated_at?: string }>(res, 'Không cập nhật được KPI Dịch Vụ')
+}
+
+export function getKpiExportUrl(mode: 'all' | 'phuong', filters: KpiReportFilters): string {
+  const qs = buildKpiQuery({ ...filters, force: false })
+  qs.set('mode', mode)
+  return `/api/dashboard/kpis/export?${qs.toString()}`
 }

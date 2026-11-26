@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import logging
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 
+from modules import dashboard_kpis_service as kpi_svc
 from modules import dashboard_ops_service as svc
 from modules.auth_app import _check_origin_csrf, _verify_current_session
 from modules.auth_state import AuthStateUnavailableError
@@ -134,3 +135,111 @@ def api_ton_tk_bt_sync():
     except Exception as exc:
         log.exception("Lỗi đồng bộ Tồn TK - BT: %s", exc)
         return jsonify({"ok": False, "error": f"Đồng bộ Tồn TK - BT thất bại: {exc}"}), 502
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  KPIS TỔNG QUAN (CHỈ ĐỌC TỪ POSTGRESQL DEFAULT_DB_URL + SHEET KPI DỊCH VỤ)
+# ─────────────────────────────────────────────────────────────────────────────
+@dashboard_bp.route("/kpis/options", methods=["GET"])
+def api_kpis_options():
+    force = (request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
+    try:
+        opts = kpi_svc.get_kpi_options(force=force)
+        return jsonify({"ok": True, **opts})
+    except Exception as exc:
+        log.exception("Lỗi tải bộ lọc KPIs Tổng Quan: %s", exc)
+        return jsonify({"ok": False, "error": f"Không tải được bộ lọc KPIs: {exc}"}), 502
+
+
+@dashboard_bp.route("/kpis/report", methods=["GET"])
+def api_kpis_report():
+    force = (request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
+    try:
+        payload = kpi_svc.get_kpi_report(
+            start_date=request.args.get("start_date"),
+            end_date=request.args.get("end_date"),
+            team_lead=request.args.get("team_lead"),
+            region=request.args.get("region"),
+            partner=request.args.get("partner"),
+            phuong=request.args.get("phuong"),
+            block=request.args.get("block"),
+            search=request.args.get("search"),
+            force=force,
+        )
+        return jsonify({"ok": True, **payload})
+    except Exception as exc:
+        log.exception("Lỗi tải báo cáo KPIs Tổng Quan: %s", exc)
+        return jsonify({"ok": False, "error": f"Không tải được báo cáo KPIs: {exc}"}), 502
+
+
+@dashboard_bp.route("/kpis/employee/<path:account>", methods=["GET"])
+def api_kpis_employee_details(account: str):
+    try:
+        payload = kpi_svc.get_employee_details(
+            account=account,
+            start_date=request.args.get("start_date"),
+            end_date=request.args.get("end_date"),
+        )
+        return jsonify({"ok": True, **payload})
+    except Exception as exc:
+        log.exception("Lỗi tải chi tiết nhân viên KPI (%s): %s", account, exc)
+        return jsonify({"ok": False, "error": f"Không tải được chi tiết nhân viên: {exc}"}), 502
+
+
+@dashboard_bp.route("/kpis/clpn7n-tk", methods=["GET"])
+def api_kpis_clpn7n_tk():
+    try:
+        items = kpi_svc.get_clpn7n_tk_list(
+            start_date=request.args.get("start_date"),
+            end_date=request.args.get("end_date"),
+            team_lead=request.args.get("team_lead"),
+        )
+        return jsonify({"ok": True, "items": items, "total": len(items)})
+    except Exception as exc:
+        log.exception("Lỗi tải danh sách CLPN 7N TK: %s", exc)
+        return jsonify({"ok": False, "error": f"Không tải được danh sách CLPN 7N TK: {exc}"}), 502
+
+
+@dashboard_bp.route("/kpis/dich-vu", methods=["GET"])
+def api_kpis_dich_vu():
+    force = (request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
+    try:
+        dv = kpi_svc.fetch_dich_vu_data(force=force)
+        rows = dv.get("rows") or []
+        return jsonify({
+            "ok": True,
+            "updated_at": dv.get("updated_at") or "",
+            "total": len(rows),
+            "summary": kpi_svc._compute_dv_summary(rows),
+            "rows": rows,
+        })
+    except Exception as exc:
+        log.exception("Lỗi tải KPI Dịch Vụ: %s", exc)
+        return jsonify({"ok": False, "error": f"Không tải được KPI Dịch Vụ: {exc}"}), 502
+
+
+@dashboard_bp.route("/kpis/export", methods=["GET"])
+def api_kpis_export():
+    mode = (request.args.get("mode") or "all").strip().lower()
+    if mode not in ("all", "phuong"):
+        mode = "all"
+    try:
+        raw_bytes, filename = kpi_svc.build_kpi_excel_bytes(
+            mode=mode,
+            start_date=request.args.get("start_date"),
+            end_date=request.args.get("end_date"),
+            team_lead=request.args.get("team_lead"),
+            region=request.args.get("region"),
+            partner=request.args.get("partner"),
+            phuong=request.args.get("phuong"),
+            block=request.args.get("block"),
+            search=request.args.get("search"),
+        )
+        return Response(
+            raw_bytes,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except Exception as exc:
+        log.exception("Lỗi xuất Excel KPIs Tổng Quan: %s", exc)
+        return jsonify({"ok": False, "error": f"Xuất Excel thất bại: {exc}"}), 502

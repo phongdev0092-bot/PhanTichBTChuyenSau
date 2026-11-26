@@ -167,3 +167,208 @@ export interface TonTkBtDashboardData {
   }
   error?: string
 }
+
+// ── KPIS TỔNG QUAN (TÍCH HỢP TỪ TOOL KPIs — CHỈ ĐỌC) ──
+export interface KpiOptionsResponse {
+  ok?: boolean
+  team_leads: string[]
+  regions: string[]
+  partners: string[]
+  blocks: string[]
+  phuongs: string[]
+  blocks_by_teamlead: Record<string, string[]>
+  blocks_by_phuong: Record<string, string[]>
+  last_sync_time: string
+  counts?: { hr: number; tk: number; bt: number; cll30n: number }
+  error?: string
+}
+
+export interface KpiEmployeeRow {
+  account: string
+  name: string
+  code: string
+  team_lead: string
+  region: string
+  partner: string
+  block: string
+  phuong: string
+  tk_kpi_volume: number
+  tk_dung_hen_1: number
+  tk_dung_hen_0: number
+  tk_dung_hen_pct: number
+  tk_gt_24h: number
+  tk_gt_72h: number
+  rt_tk_hours: number | null
+  rt_tk_fmt: string
+  rt_tk_status: 'PASS' | 'FAIL' | 'NONE'
+  tk_swap_volume: number
+  tk_gsafe_volume: number
+  tk_total_all_types: number
+  bt_volume: number
+  bt_dung_hen_1: number
+  bt_dung_hen_0: number
+  bt_dung_hen_pct: number
+  bt_gt_24h: number
+  bt_gt_72h: number
+  rt_bt_hours: number | null
+  rt_bt_fmt: string
+  rt_bt_status: 'PASS' | 'FAIL' | 'NONE'
+  cll30n_count: number
+  clps7n_count: number
+  kh_cls_count: number
+  cll30n_pct: number
+  clps7n_pct: number
+  cll30n_status: 'PASS' | 'FAIL'
+  clps7n_status: 'PASS' | 'FAIL'
+  clpn7n_tk_count: number
+  clpn7n_tk_pct: number
+  clpn7n_tk_status: 'PASS' | 'FAIL'
+  total_dung_hen_pct: number
+  dung_hen_status: 'PASS' | 'FAIL'
+  total_gt_24h: number
+  total_gt_72h: number
+  total_completed_work: number
+  dv_tong_hoa_don: number | null
+  dv_ti_le_da_tt: number | null
+  dv_roi_mang_kh: number | null
+  dv_roi_mang_du_kien: number | null
+  dv_pct_rm_hien_tai: number | null
+}
+
+export interface KpiOverallSummary {
+  total_nv_active: number
+  tk_total_volume: number
+  tk_volume_kpi: number
+  tk_dung_hen_pct: number
+  tk_dung_hen_1: number
+  tk_dung_hen_0: number
+  tk_gt_24h: number
+  tk_gt_72h: number
+  rt_tk_hours: number | null
+  rt_tk_fmt: string
+  rt_tk_status: 'PASS' | 'FAIL'
+  tk_swap_volume: number
+  tk_gsafe_volume: number
+  all_tx_type_counts: Record<string, number>
+  bt_volume: number
+  bt_dung_hen_pct: number
+  bt_dung_hen_1: number
+  bt_dung_hen_0: number
+  bt_gt_24h: number
+  bt_gt_72h: number
+  rt_bt_hours: number | null
+  rt_bt_fmt: string
+  rt_bt_status: 'PASS' | 'FAIL'
+  all_bt_type_counts: Record<string, number>
+  cll30n_count: number
+  clps7n_count: number
+  kh_cls_count: number
+  cll30n_pct: number
+  clps7n_pct: number
+  cll30n_status: 'PASS' | 'FAIL'
+  clps7n_status: 'PASS' | 'FAIL'
+  clpn7n_tk_count: number
+  clpn7n_tk_pct: number
+  clpn7n_tk_status: 'PASS' | 'FAIL'
+  total_dung_hen_pct: number
+  dung_hen_status: 'PASS' | 'FAIL'
+  total_gt_24h: number
+  total_gt_72h: number
+  total_work_volume: number
+}
+
+export interface KpiDichVuSummary {
+  count: number
+  avg_ti_le_da_tt: number | null
+  total_roi_mang_kh: number
+  total_roi_mang_du_kien: number
+  avg_pct_rm_hien_tai: number | null
+}
+
+export interface KpiReportResponse {
+  ok?: boolean
+  metadata: {
+    last_sync_time: string
+    execution_time_ms: number
+    total_employees_count: number
+  }
+  overall_summary: KpiOverallSummary
+  employees: KpiEmployeeRow[]
+  dich_vu: {
+    updated_at: string
+    scoped: boolean
+    summary: KpiDichVuSummary
+    overall: KpiDichVuSummary
+  }
+  error?: string
+}
+
+export interface KpiClpn7nItem {
+  so_hd: string
+  khach_hang: string
+  nv_trien_khai: string
+  ten_nv_tk: string
+  team_lead: string
+  tk_hoan_tat: string
+  nv_bao_tri: string
+  tg_tao_bt: string
+  tg_hoan_tat_bt: string
+  so_ngay: number | null
+  tinh_trang: string
+  ly_do: string
+  mo_ta: string
+  nguon: string
+}
+
+export interface KpiEmployeeDetailsResponse {
+  ok?: boolean
+  employee_info: {
+    account: string
+    name: string
+    code?: string
+    team_lead?: string
+    region?: string
+    block?: string
+  }
+  tk_tickets: Array<{
+    contract_no: string
+    customer_name: string
+    service_package: string
+    tx_type: string
+    dt_created: string
+    dt_complete: string
+    dung_hen: number
+    rt_hours: number | null
+    rt_fmt: string
+    is_gsafe: boolean
+    is_swap: boolean
+  }>
+  bt_tickets: Array<{
+    contract_no: string
+    customer_name: string
+    dt_created: string
+    dt_complete: string
+    dung_hen: number
+    rt_hours: number | null
+    rt_fmt: string
+    tx_type: string
+  }>
+  cll_tickets: Array<{
+    contract_no: string
+    customer_name: string
+    dt_complete: string
+    tinh_trang_dau_vao: string
+    huong_xu_ly: string
+    is_clps_7n_bt: boolean
+  }>
+  clps7n_tickets: Array<{
+    contract_no: string
+    customer_name: string
+    dt_complete: string
+    tinh_trang_dau_vao: string
+    huong_xu_ly: string
+    is_clps_7n_bt: boolean
+  }>
+  clpn7n_tickets: KpiClpn7nItem[]
+  error?: string
+}

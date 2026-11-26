@@ -1,5 +1,5 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
-import { CalendarCheck2, Layers, type LucideIcon } from 'lucide-react'
+import { BarChart3, CalendarCheck2, Layers, type LucideIcon } from 'lucide-react'
 
 export interface DashboardTabEntry {
   id: string
@@ -12,10 +12,23 @@ export interface DashboardTabEntry {
   component: LazyExoticComponent<ComponentType>
 }
 
+const KpisTongQuanTab = lazy(() => import('./KpisTongQuanTab'))
 const LichTrucTab = lazy(() => import('./LichTrucTab'))
 const TonTkBtTab = lazy(() => import('./TonTkBtTab'))
 
 export const DASHBOARD_TABS: DashboardTabEntry[] = [
+  {
+    id: 'kpis-tong-quan',
+    tagLabel: 'KPIs TỔNG QUAN',
+    labelVi: 'KPIs Tổng Quan',
+    labelEn: 'KPIs Overview',
+    descriptionVi:
+      'Tổng hợp 8 chỉ số KPI Kỹ thuật (TK, BT, RT, CLL30N, CLPS 7N, CLPN 7N, Đúng Hẹn) & 4 chỉ số CSKH theo Đội Trưởng / Phường / Block',
+    descriptionEn:
+      'Executive overview of 8 technical KPIs (TK, BT, RT, CLL30N, CLPS 7N, CLPN 7N, On-time) & 4 customer care KPIs',
+    icon: BarChart3,
+    component: KpisTongQuanTab,
+  },
   {
     id: 'lich-truc',
     tagLabel: 'LỊCH TRỰC',

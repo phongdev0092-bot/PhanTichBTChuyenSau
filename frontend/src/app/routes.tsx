@@ -89,7 +89,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
           />
           <Route
             path="dashboard"
-            element={<Navigate to="/dashboard/lich-truc" replace />}
+            element={<Navigate to="/dashboard/kpis-tong-quan" replace />}
           />
           <Route
             path="dashboard/:toolId"
