@@ -10,6 +10,7 @@ import type {
   TonOptionsResponse,
   TonPreviewResponse,
   TonSendResponse,
+  TonTh4SendResponse,
   ZaloCurrentGroupResponse,
   ZaloGroupItem,
   ZaloKtvMapResponse,
@@ -198,6 +199,16 @@ export const zaloAlertApi = {
     requestJson<{ ok: boolean; cleared?: number; error?: string }>(`${BASE}/ton/state/reset`, {
       method: 'POST',
       body: JSON.stringify({}),
+    }),
+
+  sendTonTh4Alerts: (opts: {
+    confirm_send?: boolean
+    dry_run?: boolean
+    config?: Partial<TonAlertConfig>
+  }) =>
+    requestJson<TonTh4SendResponse>(`${BASE}/ton/th4/send`, {
+      method: 'POST',
+      body: JSON.stringify(opts),
     }),
 
   // BC Tồn RealTime (Ảnh Dashboard Lịch Trực -> Zalo + @All)

@@ -68,6 +68,11 @@ const DEFAULT_TON_CONFIG: TonAlertConfig = {
   th1_warn_minutes: 60,
   th2_enabled: true,
   th3_enabled: true,
+  th4_enabled: true,
+  th4_bt_hours: 24,
+  th4_tk_hours: 72,
+  th4_send_on_first_update: true,
+  th4_daily_time: '17:15',
   sla_minutes: 120,
   sla_warn_remaining_minutes: 30,
   overdue_repeat_minutes: 60,
@@ -187,7 +192,7 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
 
   const [ignoreDedupPreview, setIgnoreDedupPreview] = useState(true)
   const [preview, setPreview] = useState<TonPreviewResponse | null>(null)
-  const [resultTab, setResultTab] = useState<'messages' | 'cases'>('messages')
+  const [resultTab, setResultTab] = useState<'messages' | 'cases' | 'th4'>('messages')
   const [caseTypeFilter, setCaseTypeFilter] = useState<'ALL' | 'TH1' | 'TH2' | 'TH3' | 'IGNORED'>('ALL')
   const [stageFilter, setStageFilter] = useState<'ALL' | 'overdue' | 'warn' | 'on_time' | 'upcoming'>('ALL')
   const [caseSearch, setCaseSearch] = useState('')
@@ -195,6 +200,7 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
   const [showBlockPicker, setShowBlockPicker] = useState(true)
 
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [confirmMode, setConfirmMode] = useState<'th13' | 'th4'>('th13')
   const [confirmIgnoreDedup, setConfirmIgnoreDedup] = useState(false)
 
   const isDirty = useMemo(() => {
@@ -360,7 +366,8 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
     }
   }
 
-  const openSendDialog = async () => {
+  const openSendDialog = async (mode: 'th13' | 'th4' = 'th13') => {
+    setConfirmMode(mode)
     setConfirmIgnoreDedup(false)
     // Quét lại bản thực (tôn trọng chống trùng) để người dùng thấy chính xác số tin sẽ gửi
     await runPreview(cfg, false)
@@ -370,6 +377,32 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
 
   const handleConfirmSend = async () => {
     setSending(true)
+    if (confirmMode === 'th4') {
+      const res = await zaloAlertApi.sendTonTh4Alerts({
+        confirm_send: true,
+        dry_run: false,
+        config: cfg,
+      })
+      setSending(false)
+      setConfirmOpen(false)
+      if (res.ok) {
+        if (res.th4) {
+          setPreview((prev) => (prev ? { ...prev, th4: res.th4 } : prev))
+        }
+        if ((res.sent ?? 0) > 0) {
+          toast.success(`Đã gửi thành công ${res.sent} tin TH 4 (BT >${cfg.th4_bt_hours}H & TK >${cfg.th4_tk_hours}H) lên nhóm Zalo!`)
+        } else {
+          toast.info(res.message || 'Không có ca Tồn BT >24H / TK >72H cần gửi.')
+        }
+        const st = await zaloAlertApi.getTonConfig()
+        if (st.ok) setStatusData(st)
+        onSent()
+      } else {
+        toast.error(res.error || 'Gửi cảnh báo TH 4 lên Zalo thất bại')
+      }
+      return
+    }
+
     const res = await zaloAlertApi.sendTonAlerts({
       confirm_send: true,
       ignore_dedup: confirmIgnoreDedup,
@@ -822,6 +855,66 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                   <strong className="text-indigo-700 dark:text-indigo-400">TH 3 (Hẹn Xanh + 3 nguồn):</strong> HiFPT / Auto CL nhánh 2 / CPELAB · <strong>Số lần hẹn = 0 hoặc 1</strong> (cột O, bỏ qua &gt;1) · SLA <strong>{cfg.sla_minutes}p</strong> từ Thời gian tạo (gom tin)
                 </span>
               </label>
+
+              <div className="space-y-1.5 rounded border border-rose-500/35 bg-rose-500/5 px-2.5 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={cfg.th4_enabled}
+                      onChange={(e) => setCfg((p) => ({ ...p, th4_enabled: e.target.checked }))}
+                      className="h-3.5 w-3.5 accent-rose-600"
+                    />
+                    <span>
+                      <strong className="text-rose-700 dark:text-rose-400">
+                        TH 4 (Tồn BT &gt;{cfg.th4_bt_hours}H &amp; Tồn TK &gt;{cfg.th4_tk_hours}H):
+                      </strong>{' '}
+                      Tổng hợp gom theo nhân sự xử lý (tag KTV 1 lần · bỏ qua nếu 0 ca)
+                    </span>
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                    <label className="inline-flex cursor-pointer items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={cfg.th4_send_on_first_update}
+                        onChange={(e) => setCfg((p) => ({ ...p, th4_send_on_first_update: e.target.checked }))}
+                        className="h-3 w-3 accent-rose-600"
+                      />
+                      <span>Sau lần update đầu ngày</span>
+                    </label>
+                    <span className="inline-flex items-center gap-1">
+                      Giờ cố định:
+                      <Input
+                        type="time"
+                        value={cfg.th4_daily_time}
+                        onChange={(e) => setCfg((p) => ({ ...p, th4_daily_time: e.target.value }))}
+                        className="h-6 w-24 px-1.5 text-center text-xs font-semibold"
+                      />
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pl-5 text-[10.5px] text-muted-foreground">
+                  <span>
+                    Lần update đầu ngày:{' '}
+                    <strong className="text-foreground">
+                      {statusData?.th4State?.first_update_sent_at
+                        ? `Đã gửi (${fmtShortTime(statusData.th4State.first_update_sent_at)})`
+                        : 'Chưa gửi hôm nay'}
+                    </strong>
+                  </span>
+                  <span>·</span>
+                  <span>
+                    Mốc {cfg.th4_daily_time || '17:15'}:{' '}
+                    <strong className="text-foreground">
+                      {statusData?.th4State?.daily_slot_sent_at
+                        ? `Đã gửi (${fmtShortTime(statusData.th4State.daily_slot_sent_at)})`
+                        : statusData?.th4_next_daily_at
+                          ? `Kế tiếp ${fmtShortTime(statusData.th4_next_daily_at)}`
+                          : 'Chờ đến giờ'}
+                    </strong>
+                  </span>
+                </div>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-muted-foreground">
@@ -950,7 +1043,7 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
 
       {/* KHỐI 2: THỐNG KÊ NHANH & NÚT QUÉT / GỬI */}
       <section className="space-y-3 rounded-xl border border-border bg-card p-3.5 shadow-xs">
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
           <button
             type="button"
             onClick={() => {
@@ -1028,6 +1121,29 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
           <button
             type="button"
             onClick={() => {
+              setResultTab('th4')
+            }}
+            className={cn(
+              'rounded-lg border p-2.5 text-left transition-colors hover:bg-muted/40',
+              resultTab === 'th4' ? 'border-rose-500/60 bg-rose-500/5' : 'border-border'
+            )}
+          >
+            <div className="flex items-center justify-between text-[11px] font-semibold text-rose-700 dark:text-rose-400">
+              <span>TH 4 · BT &gt;{cfg.th4_bt_hours}H &amp; TK &gt;{cfg.th4_tk_hours}H</span>
+              <Badge variant="outline" className="h-4 border-rose-500/30 px-1.5 text-[10px]">
+                {preview?.th4?.summary.staff_count ?? 0} KTV
+              </Badge>
+            </div>
+            <p className="mt-1 text-xl font-bold text-foreground">{preview?.th4?.summary.total ?? 0}</p>
+            <p className="text-[11px] text-muted-foreground">
+              BT &gt;{cfg.th4_bt_hours}H: <strong className="text-red-600">{preview?.th4?.summary.bt_over_24h ?? 0}</strong> · TK &gt;{cfg.th4_tk_hours}H:{' '}
+              <strong className="text-amber-600">{preview?.th4?.summary.tk_over_72h ?? 0}</strong>
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setCaseTypeFilter('IGNORED')
               setResultTab('cases')
             }}
@@ -1068,12 +1184,22 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
 
             <Button
               size="sm"
-              onClick={() => void openSendDialog()}
+              onClick={() => void openSendDialog('th13')}
               disabled={sending || sidecarDown || !liveEnabled}
               className="h-8 bg-amber-600 text-xs text-white hover:bg-amber-700"
             >
               {sending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}
-              Gửi cảnh báo thật lên Zalo
+              Gửi TH 1–3 lên Zalo
+            </Button>
+
+            <Button
+              size="sm"
+              onClick={() => void openSendDialog('th4')}
+              disabled={sending || sidecarDown || !liveEnabled || (preview?.th4?.summary.total ?? 0) === 0}
+              className="h-8 bg-rose-600 text-xs text-white hover:bg-rose-700"
+            >
+              {sending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}
+              Gửi TH 4 ngay ({preview?.th4?.summary.total ?? 0} ca)
             </Button>
 
             <Button
@@ -1138,6 +1264,19 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
               <ListChecks className="h-3.5 w-3.5" />
               Danh sách ca tồn ({preview?.cases?.length ?? 0})
             </button>
+            <button
+              type="button"
+              onClick={() => setResultTab('th4')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-semibold transition-colors',
+                resultTab === 'th4'
+                  ? 'border-rose-500/40 bg-rose-600 text-white'
+                  : 'border-border bg-card text-muted-foreground hover:bg-muted'
+              )}
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              TH 4 · BT &gt;{cfg.th4_bt_hours}H &amp; TK &gt;{cfg.th4_tk_hours}H ({preview?.th4?.messages.length ?? 0} tin · {preview?.th4?.summary.total ?? 0} ca)
+            </button>
           </div>
 
           {meta && (
@@ -1147,7 +1286,87 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
           )}
         </div>
 
-        {resultTab === 'messages' ? (
+        {resultTab === 'th4' ? (
+          <div className="space-y-3">
+            {(preview?.th4?.messages || []).length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
+                <CheckCircle2 className="mb-2 h-6 w-6 text-emerald-500" />
+                <p className="font-semibold text-foreground">
+                  Không có ca Tồn Bảo Trì &gt;{cfg.th4_bt_hours}H hoặc Tồn Triển Khai &gt;{cfg.th4_tk_hours}H trong phạm vi lọc.
+                </p>
+                <p className="mt-1">Hệ thống sẽ tự động bỏ qua, không gửi tin vào nhóm Zalo khi 0 ca.</p>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2.5">
+                  {(preview?.th4?.messages || []).map((msg, idx) => (
+                    <ZaloMessagePreview key={`th4-${idx}`} item={msg} index={idx} />
+                  ))}
+                </div>
+                <div className="max-h-[340px] overflow-auto rounded-lg border border-border">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-slate-100 text-[11px] text-muted-foreground dark:bg-slate-800">
+                      <tr>
+                        <th className="px-2.5 py-2 font-semibold">Loại</th>
+                        <th className="px-2.5 py-2 font-semibold">Số HĐ</th>
+                        <th className="px-2.5 py-2 font-semibold">Giờ tồn</th>
+                        <th className="px-2.5 py-2 font-semibold">Block</th>
+                        <th className="px-2.5 py-2 font-semibold">Ghi chú</th>
+                        <th className="px-2.5 py-2 font-semibold">Nhân sự → Tag Zalo</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {(preview?.th4?.cases || []).map((c) => (
+                        <tr key={c.case_key} className="hover:bg-muted/30">
+                          <td className="px-2.5 py-1.5">
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                'text-[10.5px] font-bold',
+                                c.ticket_kind === 'BT'
+                                  ? 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300'
+                                  : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                              )}
+                            >
+                              {c.ticket_label}
+                            </Badge>
+                          </td>
+                          <td className="px-2.5 py-1.5 font-mono font-bold text-foreground">{c.so_hd}</td>
+                          <td className="px-2.5 py-1.5 font-semibold text-red-600 dark:text-red-400">
+                            {c.ton_hours.toFixed(1)}h
+                          </td>
+                          <td className="px-2.5 py-1.5 text-[11px] text-muted-foreground">{c.block || '—'}</td>
+                          <td className="px-2.5 py-1.5 text-[11px]">
+                            <span className={c.has_note ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
+                              {c.note_label}
+                            </span>
+                          </td>
+                          <td className="px-2.5 py-1.5 text-[11px]">
+                            <span className="font-medium text-foreground">
+                              {c.is_unassigned ? 'Chưa phân công' : c.staff_display_name || c.nhan_su || '—'}
+                            </span>
+                            {c.mention && (
+                              <span
+                                className={cn(
+                                  'ml-1.5 inline-block rounded px-1 py-0.5 text-[10.5px] font-semibold',
+                                  c.mention.isFallback
+                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                    : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                )}
+                              >
+                                @{c.mention.displayName}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        ) : resultTab === 'messages' ? (
           <div className="space-y-2.5">
             {(preview?.messages || []).length === 0 ? (
               <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
@@ -1323,7 +1542,9 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <BellRing className="h-4 w-4 text-amber-600" />
-              Xác nhận gửi cảnh báo Tồn Bảo Trì lên Zalo
+              {confirmMode === 'th4'
+                ? `Xác nhận gửi TH 4 (BT >${cfg.th4_bt_hours}H & TK >${cfg.th4_tk_hours}H) lên Zalo`
+                : 'Xác nhận gửi cảnh báo Tồn Bảo Trì (TH 1–3) lên Zalo'}
             </DialogTitle>
             <DialogDescription className="text-xs">
               Tin nhắn sẽ được gửi thật qua phiên Zalo đang kết nối và ghi đầy đủ vào tab <strong>Nhật ký quét → Đối soát</strong>.
@@ -1346,9 +1567,15 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
               </strong>
             </div>
             <div className="flex justify-between">
-              <span className="text-muted-foreground">Số ca / tin dự kiến (tôn trọng chống trùng):</span>
+              <span className="text-muted-foreground">
+                {confirmMode === 'th4'
+                  ? 'Số ca / tin TH 4 dự kiến (gom theo KTV):'
+                  : 'Số ca / tin dự kiến (tôn trọng chống trùng):'}
+              </span>
               <strong className="text-foreground">
-                {summary?.totalDueCases ?? 0} ca → {preview?.messages?.length ?? 0} tin
+                {confirmMode === 'th4'
+                  ? `${preview?.th4?.summary.total ?? 0} ca (${preview?.th4?.summary.bt_over_24h ?? 0} BT · ${preview?.th4?.summary.tk_over_72h ?? 0} TK) → ${preview?.th4?.messages.length ?? 0} tin`
+                  : `${summary?.totalDueCases ?? 0} ca → ${preview?.messages?.length ?? 0} tin`}
               </strong>
             </div>
             {cfg.blocks.length === 0 && (
@@ -1363,15 +1590,17 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                 <span>Dữ liệu chi nhánh {cfg.branch} đã cũ ({fmtAge(meta.dataAgeMinutes)}). Hãy chắc chắn bạn muốn gửi thủ công.</span>
               </div>
             )}
-            <label className="flex cursor-pointer items-center gap-2 pt-1 text-[11.5px] text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={confirmIgnoreDedup}
-                onChange={(e) => setConfirmIgnoreDedup(e.target.checked)}
-                className="h-3.5 w-3.5 accent-amber-600"
-              />
-              <span>Bỏ qua nhớ chống trùng (gửi lại cả các ca đã nhắc ở mốc này)</span>
-            </label>
+            {confirmMode === 'th13' && (
+              <label className="flex cursor-pointer items-center gap-2 pt-1 text-[11.5px] text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={confirmIgnoreDedup}
+                  onChange={(e) => setConfirmIgnoreDedup(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-amber-600"
+                />
+                <span>Bỏ qua nhớ chống trùng (gửi lại cả các ca đã nhắc ở mốc này)</span>
+              </label>
+            )}
           </div>
 
           <DialogFooter>

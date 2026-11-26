@@ -228,6 +228,11 @@ export interface TonAlertConfig {
   th1_warn_minutes: number
   th2_enabled: boolean
   th3_enabled: boolean
+  th4_enabled: boolean
+  th4_bt_hours: number
+  th4_tk_hours: number
+  th4_send_on_first_update: boolean
+  th4_daily_time: string
   sla_minutes: number
   sla_warn_remaining_minutes: number
   overdue_repeat_minutes: number
@@ -253,6 +258,17 @@ export interface TonAlertStatusResponse {
   last_alertable?: number
   last_error?: string
   next_schedule_at?: string | null
+  th4State?: {
+    first_update_sent_date?: string
+    first_update_sent_at?: string
+    daily_slot_sent_key?: string
+    daily_slot_sent_at?: string
+  }
+  th4_last_run_at?: string | null
+  th4_last_trigger?: string
+  th4_last_sent?: number
+  th4_last_error?: string
+  th4_next_daily_at?: string | null
 }
 
 export interface TonBranchOption {
@@ -336,10 +352,53 @@ export interface TonClassifiedCase {
   }
 }
 
+export interface TonTh4Case {
+  case_key: string
+  case_type: 'TH4'
+  ticket_kind: 'BT' | 'TK'
+  ticket_label: string
+  so_hd: string
+  doi_tac: string
+  block: string
+  nhan_su: string
+  staff_display_name?: string
+  is_unassigned?: boolean
+  tg_tao: string
+  ton_hours: number
+  has_note: boolean
+  note_label: string
+  status_label: string
+  stage: 'overdue'
+  mention?: TonClassifiedCase['mention']
+}
+
+export interface TonTh4Summary {
+  total: number
+  bt_over_24h: number
+  tk_over_72h: number
+  bt_hours: number
+  tk_hours: number
+  staff_count: number
+  messages_count: number
+}
+
+export interface TonTh4Result {
+  summary: TonTh4Summary
+  meta: {
+    branch: string
+    targetGroupId: string
+    targetGroupName: string
+    latestUpdatedAt: string | null
+  }
+  cases: TonTh4Case[]
+  messages: (ZaloPreviewItem & { caseType?: string; caseKeys?: string[] })[]
+}
+
 export interface TonPreviewSummary {
   th1: { total: number; overdue: number; warn: number; upcoming: number; due: number }
   th2: { total: number; overdue: number; warn: number; on_time: number; due: number }
   th3: { total: number; overdue: number; warn: number; on_time: number; due: number }
+  th4?: TonTh4Summary
   ignored: number
   totalInBranch: number
   afterScopeFilter: number
@@ -372,6 +431,7 @@ export interface TonPreviewResponse {
   summary?: TonPreviewSummary
   cases?: TonClassifiedCase[]
   messages?: (ZaloPreviewItem & { caseType?: string; caseKeys?: string[] })[]
+  th4?: TonTh4Result
 }
 
 export interface TonSendResponse extends TonPreviewResponse {
@@ -382,6 +442,18 @@ export interface TonSendResponse extends TonPreviewResponse {
   partialError?: string | null
   skipped?: string
   message?: string
+}
+
+export interface TonTh4SendResponse {
+  ok: boolean
+  error?: string
+  dryRun?: boolean
+  sent?: number
+  sentAt?: string | null
+  skipped?: string
+  message?: string
+  th4?: TonTh4Result
+  th4State?: TonAlertStatusResponse['th4State']
 }
 
 // ── BC TỒN REALTIME (ẢNH DASHBOARD LỊCH TRỰC -> ZALO + @ALL) ──

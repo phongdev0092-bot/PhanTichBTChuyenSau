@@ -50,6 +50,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "th1_warn_minutes": 60,
     "th2_enabled": True,
     "th3_enabled": True,
+    "th4_enabled": True,
+    "th4_bt_hours": 24,
+    "th4_tk_hours": 72,
+    "th4_send_on_first_update": True,
+    "th4_daily_time": "17:15",
     "sla_minutes": 120,
     "sla_warn_remaining_minutes": 30,
     "overdue_repeat_minutes": 60,
@@ -68,6 +73,7 @@ _run_lock = threading.Lock()
 _scheduler_thread: threading.Thread | None = None
 _scheduler_stop_event = threading.Event()
 _scheduler_wake_event = threading.Event()
+_th4_dry_daily_slots_done: set[str] = set()
 
 _last_run_meta: dict[str, Any] = {
     "last_run_at": None,
@@ -77,6 +83,11 @@ _last_run_meta: dict[str, Any] = {
     "last_alertable": 0,
     "last_error": "",
     "next_schedule_at": None,
+    "th4_last_run_at": None,
+    "th4_last_trigger": "",
+    "th4_last_sent": 0,
+    "th4_last_error": "",
+    "th4_next_daily_at": None,
 }
 
 
@@ -98,6 +109,10 @@ def get_config_path() -> str:
 
 def get_state_path() -> str:
     return os.path.join(_get_runtime_dir(), "ton-alert-state.json")
+
+
+def get_th4_state_path() -> str:
+    return os.path.join(_get_runtime_dir(), "ton-alert-th4-state.json")
 
 
 def _atomic_write_json(path: str, payload: Any) -> None:
@@ -177,6 +192,18 @@ def _sanitize_config(raw: dict[str, Any]) -> dict[str, Any]:
     cfg["th1_warn_minutes"] = _clamp_int(raw.get("th1_warn_minutes"), 60, 5, 720)
     cfg["th2_enabled"] = bool(raw.get("th2_enabled", True))
     cfg["th3_enabled"] = bool(raw.get("th3_enabled", True))
+    cfg["th4_enabled"] = bool(raw.get("th4_enabled", True))
+    cfg["th4_bt_hours"] = _clamp_int(raw.get("th4_bt_hours"), 24, 1, 720)
+    cfg["th4_tk_hours"] = _clamp_int(raw.get("th4_tk_hours"), 72, 1, 720)
+    cfg["th4_send_on_first_update"] = bool(raw.get("th4_send_on_first_update", True))
+    raw_daily_t = str(raw.get("th4_daily_time") if "th4_daily_time" in raw else "17:15").strip()
+    if raw_daily_t:
+        m_t = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", raw_daily_t)
+        if not m_t:
+            raise ValueError("th4_daily_time không hợp lệ (định dạng HH:MM, ví dụ 17:15 hoặc để trống để tắt).")
+        cfg["th4_daily_time"] = f"{int(m_t.group(1)):02d}:{int(m_t.group(2)):02d}"
+    else:
+        cfg["th4_daily_time"] = ""
     cfg["sla_minutes"] = _clamp_int(raw.get("sla_minutes"), 120, 30, 480)
     cfg["sla_warn_remaining_minutes"] = _clamp_int(raw.get("sla_warn_remaining_minutes"), 30, 5, 240)
     if cfg["sla_warn_remaining_minutes"] >= cfg["sla_minutes"]:
@@ -200,7 +227,7 @@ def save_ton_config(patch: dict[str, Any]) -> dict[str, Any]:
     with _config_lock:
         _atomic_write_json(get_config_path(), sanitized)
     _scheduler_wake_event.set()
-    if sanitized.get("schedule_enabled"):
+    if sanitized.get("schedule_enabled") or (sanitized.get("th4_enabled") and sanitized.get("th4_daily_time")):
         ensure_ton_scheduler_started()
     return sanitized
 
@@ -248,7 +275,38 @@ def reset_dedup_state() -> int:
     existing = load_dedup_state()
     count = len(existing)
     save_dedup_state({})
+    reset_th4_state()
     return count
+
+
+def load_th4_state() -> dict[str, Any]:
+    with _state_lock:
+        path = get_th4_state_path()
+        if not os.path.isfile(path):
+            return {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            return dict(raw) if isinstance(raw, dict) else {}
+        except Exception as exc:
+            log.warning("Không đọc được ton-alert-th4-state.json: %s", exc)
+            return {}
+
+
+def save_th4_state(state: dict[str, Any], now_dt: datetime | None = None) -> None:
+    now = now_dt or datetime.now(VN_TZ)
+    payload = {**state, "updated_at": now.isoformat()}
+    with _state_lock:
+        _atomic_write_json(get_th4_state_path(), payload)
+
+
+def reset_th4_state() -> None:
+    save_th4_state({
+        "first_update_sent_date": "",
+        "first_update_sent_at": "",
+        "daily_slot_sent_key": "",
+        "daily_slot_sent_at": "",
+    })
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1331,6 +1389,7 @@ def evaluate_ton_alerts(
     cfg_override: dict[str, Any] | None = None,
     member_ctx: dict[str, Any] | None = None,
     rows_override: list[dict[str, Any]] | None = None,
+    tk_rows_override: list[dict[str, Any]] | None = None,
     state_override: dict[str, dict[str, Any]] | None = None,
     now_dt: datetime | None = None,
     ignore_dedup: bool = False,
@@ -1479,6 +1538,23 @@ def evaluate_ton_alerts(
         local_acc, _ = _load_local_sheet_staff_maps()
         sheet_accounts_count = len(local_acc)
 
+    # Đánh giá thêm nhánh TH 4 (Tồn BT >24H & Tồn TK >72H) để hiển thị xem trước trên cùng giao diện
+    # (giữ `messages` của TH1–3 tách biệt để lịch 15p không gửi lặp TH 4)
+    effective_tk_rows = (
+        tk_rows_override
+        if tk_rows_override is not None
+        else ([] if rows_override is not None else None)
+    )
+    th4_res = evaluate_th4_alerts(
+        cfg_override=cfg,
+        member_ctx=ctx,
+        bt_rows_override=rows,
+        tk_rows_override=effective_tk_rows,
+        now_dt=now,
+        trigger_label=f"Xem trước {now.strftime('%H:%M')}",
+    )
+    summary["th4"] = th4_res["summary"]
+
     return {
         "config": cfg,
         "meta": {
@@ -1497,7 +1573,413 @@ def evaluate_ton_alerts(
         "summary": summary,
         "cases": classified_cases,
         "messages": messages,
+        "th4": th4_res,
     }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  TH 4: TỒN BẢO TRÌ >24H & TỒN TRIỂN KHAI >72H (GOM THEO NHÂN SỰ XỬ LÝ)
+# ─────────────────────────────────────────────────────────────────────────────
+def _pick_dict_field(d: dict[str, Any], keys: tuple[str, ...]) -> str:
+    for k in keys:
+        if _is_non_empty(d.get(k)):
+            return str(d[k]).strip()
+    return ""
+
+
+def _clean_block_for_scope(raw: str) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    return re.sub(r"\s*-\s*L\d+.*$", "", s, flags=re.IGNORECASE).strip()
+
+
+def _calc_ton_hours(created_raw: str, now_dt: datetime, fallback_raw: str = "") -> float:
+    dt = parse_vn_datetime(created_raw)
+    if dt is not None:
+        diff_hrs = (now_dt - dt).total_seconds() / 3600.0
+        return round(max(0.0, diff_hrs), 1)
+    if _is_non_empty(fallback_raw):
+        try:
+            num = float(str(fallback_raw).strip().replace(",", "."))
+            if num >= 0:
+                return round(num, 1)
+        except (ValueError, TypeError):
+            pass
+    return 0.0
+
+
+def _fmt_hours_short(hrs: float) -> str:
+    if hrs >= 100:
+        return f"{hrs:.0f}h"
+    return f"{hrs:.1f}h"
+
+
+def evaluate_th4_alerts(
+    cfg_override: dict[str, Any] | None = None,
+    member_ctx: dict[str, Any] | None = None,
+    bt_rows_override: list[dict[str, Any]] | None = None,
+    tk_rows_override: list[dict[str, Any]] | None = None,
+    now_dt: datetime | None = None,
+    trigger_label: str = "",
+) -> dict[str, Any]:
+    """
+    Tổng hợp TH 4: Tồn Bảo Trì >24H (`ton_bao_tri`) + Tồn Triển Khai >72H (`ton_tk`).
+    Áp dụng chung cấu hình Chi nhánh / Đối tác / Block / Thành viên nhóm / Nhóm Zalo với TH1–TH3.
+    Gom tin nhắn theo từng Nhân sự xử lý (Kiểu A) và bỏ qua (0 tin) nếu không có ca nào.
+    """
+    now = now_dt or datetime.now(VN_TZ)
+    base_cfg = load_ton_config()
+    cfg = _sanitize_config({**base_cfg, **(cfg_override or {})})
+    ctx = member_ctx or {"members": [], "manualMap": {}, "legacyUidNames": {}}
+
+    branch = cfg["branch"]
+    bt_threshold = float(cfg.get("th4_bt_hours", 24))
+    tk_threshold = float(cfg.get("th4_tk_hours", 72))
+
+    bt_rows = (
+        bt_rows_override
+        if bt_rows_override is not None
+        else supabase_db.fetch_all_records("ton_bao_tri", limit=20000, branch=branch)
+    )
+    tk_rows = (
+        tk_rows_override
+        if tk_rows_override is not None
+        else supabase_db.fetch_all_records("ton_tk", limit=20000, branch=branch)
+    )
+
+    partners_filter = {strip_accents(p) for p in cfg.get("partners") or []}
+    blocks_filter = {strip_accents(b) for b in cfg.get("blocks") or []}
+    only_group = bool(cfg.get("only_group_members", False))
+
+    latest_dt: datetime | None = None
+    for r in (*bt_rows, *tk_rows):
+        dt = _parse_iso_datetime(str(r.get("created_at") or ""))
+        if dt and (latest_dt is None or dt > latest_dt):
+            latest_dt = dt
+
+    cases: list[dict[str, Any]] = []
+    bt_over_count = 0
+    tk_over_count = 0
+
+    def _scope_allows(doi_tac: str, block_primary: str, block_alt: str) -> bool:
+        if partners_filter and strip_accents(doi_tac) not in partners_filter:
+            return False
+        if blocks_filter:
+            b1 = strip_accents(block_primary)
+            b2 = strip_accents(block_alt)
+            if b1 not in blocks_filter and b2 not in blocks_filter:
+                return False
+        return True
+
+    # 1) Tồn Bảo Trì > 24H
+    for rec in bt_rows:
+        d = rec.get("data") if isinstance(rec.get("data"), dict) else rec
+        if not isinstance(d, dict):
+            continue
+        so_hd = _pick_dict_field(d, ("Số HĐ", "Số HD", "SỐ HĐ", "Số hợp đồng", "so_hd", "F")) or str(
+            rec.get("so_hd") or ""
+        ).strip()
+        if not so_hd:
+            continue
+        tg_tao = _pick_dict_field(d, ("Thời gian tạo", "TG Tạo", "TG tạo"))
+        fallback_h = _pick_dict_field(d, ("Tồn giờ", "Giờ tồn"))
+        ton_hrs = _calc_ton_hours(tg_tao, now, fallback_raw=fallback_h)
+        if ton_hrs <= bt_threshold:
+            continue
+
+        doi_tac = _pick_dict_field(d, ("Đói tác", "Đối tác", "doi_tac"))
+        block_raw = _pick_dict_field(d, ("Block",))
+        block_ns = _clean_block_for_scope(_pick_dict_field(d, ("Block nhân sự", "Block nhân viên", "Block")))
+        block_disp = block_ns or block_raw
+        if not _scope_allows(doi_tac, block_disp, block_raw):
+            continue
+
+        nhan_su = _pick_dict_field(d, ("Nhân sự", "Nhân viên", "nhan_vien", "S")) or str(
+            rec.get("nhan_vien") or ""
+        ).strip()
+        mention = resolve_staff_member(
+            nhan_su,
+            ctx,
+            fallback_uid=cfg.get("fallback_zalo_id", ""),
+            fallback_name=cfg.get("fallback_zalo_name", ""),
+        )
+        is_unassigned = bool(mention.get("isUnassigned"))
+        if only_group and not mention["matchedInGroup"]:
+            keep_unassigned = bool(is_unassigned and len(blocks_filter) > 0)
+            if not keep_unassigned:
+                continue
+
+        has_note = bool(
+            _pick_dict_field(d, ("Ghi Chú CC", "Ghi chú CC", "Ghi Chú KTV Gần Nhất", "Ghi chú KTV"))
+        )
+        bt_over_count += 1
+        cases.append({
+            "case_key": f"TH4|BT|{so_hd.upper()}|{tg_tao}",
+            "case_type": "TH4",
+            "ticket_kind": "BT",
+            "ticket_label": f"BT >{int(bt_threshold)}H",
+            "so_hd": so_hd,
+            "doi_tac": doi_tac,
+            "block": block_disp,
+            "nhan_su": nhan_su,
+            "staff_display_name": str(mention.get("staffDisplayName") or ""),
+            "is_unassigned": is_unassigned,
+            "tg_tao": tg_tao,
+            "ton_hours": ton_hrs,
+            "has_note": has_note,
+            "note_label": "Đã có note" if has_note else "Chưa note",
+            "status_label": f"Bảo Trì tồn {_fmt_hours_short(ton_hrs)} (> {int(bt_threshold)}H)",
+            "stage": "overdue",
+            "mention": mention,
+        })
+
+    # 2) Tồn Triển Khai > 72H
+    for rec in tk_rows:
+        d = rec.get("data") if isinstance(rec.get("data"), dict) else rec
+        if not isinstance(d, dict):
+            continue
+        so_hd = _pick_dict_field(d, ("Số HĐ", "Số hợp đồng", "Số HD", "so_hd")) or str(
+            rec.get("so_hd") or ""
+        ).strip()
+        if not so_hd:
+            continue
+        tg_tao = _pick_dict_field(d, ("TG tạo PTC", "Thời gian tạo", "TG Tạo"))
+        ton_hrs = _calc_ton_hours(tg_tao, now)
+        if ton_hrs <= tk_threshold:
+            continue
+
+        doi_tac = _pick_dict_field(d, ("Đối tác", "Đói tác", "doi_tac"))
+        block_raw = _pick_dict_field(d, ("Block",))
+        block_ns = _clean_block_for_scope(_pick_dict_field(d, ("Block nhân sự", "Block nhân viên", "Block nhận sự")))
+        block_disp = block_ns or _clean_block_for_scope(block_raw) or block_raw
+        if not _scope_allows(doi_tac, block_disp, block_raw):
+            continue
+
+        nhan_su = _pick_dict_field(d, ("Nhân sự", "Nhân viên", "nhan_vien")) or str(
+            rec.get("nhan_vien") or ""
+        ).strip()
+        mention = resolve_staff_member(
+            nhan_su,
+            ctx,
+            fallback_uid=cfg.get("fallback_zalo_id", ""),
+            fallback_name=cfg.get("fallback_zalo_name", ""),
+        )
+        is_unassigned = bool(mention.get("isUnassigned"))
+        if only_group and not mention["matchedInGroup"]:
+            keep_unassigned = bool(is_unassigned and len(blocks_filter) > 0)
+            if not keep_unassigned:
+                continue
+
+        has_note = bool(
+            _pick_dict_field(d, ("Ghi chú triển khai TIN/PNC", "Ghi chú triển khai", "Ghi chú"))
+        )
+        tk_over_count += 1
+        cases.append({
+            "case_key": f"TH4|TK|{so_hd.upper()}|{tg_tao}",
+            "case_type": "TH4",
+            "ticket_kind": "TK",
+            "ticket_label": f"TK >{int(tk_threshold)}H",
+            "so_hd": so_hd,
+            "doi_tac": doi_tac,
+            "block": block_disp,
+            "nhan_su": nhan_su,
+            "staff_display_name": str(mention.get("staffDisplayName") or ""),
+            "is_unassigned": is_unassigned,
+            "tg_tao": tg_tao,
+            "ton_hours": ton_hrs,
+            "has_note": has_note,
+            "note_label": "Đã có note" if has_note else "Chưa note",
+            "status_label": f"Triển Khai tồn {_fmt_hours_short(ton_hrs)} (> {int(tk_threshold)}H)",
+            "stage": "overdue",
+            "mention": mention,
+        })
+
+    cases.sort(key=lambda c: (0 if c["ticket_kind"] == "BT" else 1, -float(c["ton_hours"]), c["so_hd"]))
+
+    target_group_id = cfg.get("group_id") or str(ctx.get("groupId") or "")
+    target_group_name = cfg.get("group_name") or str(ctx.get("groupName") or "") or target_group_id
+
+    messages, staff_count = build_th4_alert_messages(
+        cases,
+        now,
+        cfg,
+        target_group_name=target_group_name,
+        trigger_label=trigger_label,
+        latest_updated_dt=latest_dt,
+    )
+
+    return {
+        "summary": {
+            "total": len(cases),
+            "bt_over_24h": bt_over_count,
+            "tk_over_72h": tk_over_count,
+            "bt_hours": int(bt_threshold),
+            "tk_hours": int(tk_threshold),
+            "staff_count": staff_count,
+            "messages_count": len(messages),
+        },
+        "meta": {
+            "branch": branch,
+            "targetGroupId": target_group_id,
+            "targetGroupName": target_group_name,
+            "latestUpdatedAt": latest_dt.isoformat() if latest_dt else None,
+        },
+        "cases": cases,
+        "messages": messages,
+    }
+
+
+def build_th4_alert_messages(
+    cases: list[dict[str, Any]],
+    now_dt: datetime,
+    cfg: dict[str, Any],
+    target_group_name: str = "",
+    trigger_label: str = "",
+    latest_updated_dt: datetime | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """
+    Dựng tin nhắn Zalo TH 4 (Kiểu A — gom theo từng Nhân sự xử lý, mỗi KTV @tag 1 lần).
+    Trả về `([], 0)` khi không có ca nào quá hạn (bỏ qua, không gửi tin vào nhóm).
+    """
+    if not cases:
+        return [], 0
+
+    # Gom theo nhân sự xử lý
+    groups_map: dict[tuple[str, str, bool, str], dict[str, Any]] = {}
+    for c in cases:
+        m = c.get("mention") or {}
+        uid = str(m.get("uid") or "")
+        disp = str(m.get("displayName") or cfg.get("fallback_zalo_name") or "Phong Nguyễn")
+        is_unassigned = bool(c.get("is_unassigned"))
+        is_fallback = bool(m.get("isFallback"))
+        staff_tag = ""
+        if is_unassigned:
+            staff_tag = "chưa phân công"
+        elif is_fallback:
+            staff_tag = str(c.get("staff_display_name") or c.get("nhan_su") or "").strip()
+
+        gkey = (uid, disp, is_unassigned, strip_accents(staff_tag))
+        if gkey not in groups_map:
+            groups_map[gkey] = {
+                "uid": uid,
+                "displayName": disp,
+                "isUnassigned": is_unassigned,
+                "staffTag": staff_tag,
+                "cases": [],
+            }
+        groups_map[gkey]["cases"].append(c)
+
+    staff_groups = list(groups_map.values())
+    for g in staff_groups:
+        g["cases"].sort(key=lambda x: (0 if x["ticket_kind"] == "BT" else 1, -float(x["ton_hours"]), x["so_hd"]))
+        g["max_hrs"] = max(float(x["ton_hours"]) for x in g["cases"])
+    staff_groups.sort(
+        key=lambda g: (
+            1 if g["isUnassigned"] else 0,
+            -len(g["cases"]),
+            -g["max_hrs"],
+            strip_accents(g["displayName"]),
+        )
+    )
+
+    # Chia nhóm thành các tin nhắn (không cắt ngang cùng 1 nhân sự trừ khi 1 nhân sự vượt max_per_msg)
+    max_per_msg = max(5, int(cfg.get("max_cases_per_message", 15)))
+    chunks: list[list[dict[str, Any]]] = []
+    cur_chunk: list[dict[str, Any]] = []
+    cur_count = 0
+    for g in staff_groups:
+        g_len = len(g["cases"])
+        if cur_chunk and (cur_count + g_len > max_per_msg):
+            chunks.append(cur_chunk)
+            cur_chunk = []
+            cur_count = 0
+        if g_len > max_per_msg:
+            # Chỉ tách nhân sự đơn lẻ nếu vượt ngưỡng 1 tin
+            for sub_cases in _chunk_list(g["cases"], max_per_msg):
+                chunks.append([{**g, "cases": sub_cases}])
+        else:
+            cur_chunk.append(g)
+            cur_count += g_len
+    if cur_chunk:
+        chunks.append(cur_chunk)
+
+    branch_label = str(cfg.get("branch") or "SG01")
+    bt_h = int(cfg.get("th4_bt_hours", 24))
+    tk_h = int(cfg.get("th4_tk_hours", 72))
+    day_dm = now_dt.strftime("%d/%m")
+    time_hm = now_dt.strftime("%H:%M")
+    dot_label = trigger_label or f"Đợt {time_hm}"
+    now_iso = now_dt.isoformat()
+
+    total_all = len(cases)
+    total_bt = sum(1 for c in cases if c["ticket_kind"] == "BT")
+    total_tk = sum(1 for c in cases if c["ticket_kind"] == "TK")
+    total_staff = len(staff_groups)
+
+    messages: list[dict[str, Any]] = []
+    for part_idx, g_chunk in enumerate(chunks):
+        b = _ZaloMessageBuilder()
+        part_tag = f" ({part_idx + 1}/{len(chunks)})" if len(chunks) > 1 else ""
+
+        b.append(
+            f"🚨 [TỒN QUÁ HẠN | BT >{bt_h}H & TK >{tk_h}H] {branch_label} · {dot_label} ({day_dm}){part_tag}\n",
+            (STYLE_BOLD, STYLE_RED),
+        )
+        b.append(
+            f"📊 Tổng hợp: {total_all} ca quá hạn ({total_bt} Bảo Trì >{bt_h}H · {total_tk} Triển Khai >{tk_h}H) · {total_staff} nhân sự\n"
+        )
+        if latest_updated_dt is not None:
+            b.append(f"🕒 Dữ liệu cập nhật lúc: {latest_updated_dt.astimezone(VN_TZ).strftime('%H:%M %d/%m')}\n")
+
+        chunk_case_keys: list[str] = []
+        chunk_case_count = 0
+
+        for g in g_chunk:
+            g_cases = g["cases"]
+            g_bt = sum(1 for c in g_cases if c["ticket_kind"] == "BT")
+            g_tk = sum(1 for c in g_cases if c["ticket_kind"] == "TK")
+            breakdown_parts = []
+            if g_bt:
+                breakdown_parts.append(f"{g_bt} BT >{bt_h}H")
+            if g_tk:
+                breakdown_parts.append(f"{g_tk} TK >{tk_h}H")
+            breakdown_txt = " · ".join(breakdown_parts)
+
+            b.append("\n👤 ")
+            b.add_mention(g["uid"], g["displayName"])
+            if g["staffTag"]:
+                b.append(f" [{g['staffTag']}]")
+            b.append(f" ({len(g_cases)} ca: {breakdown_txt})\n", (STYLE_BOLD,))
+
+            for c in g_cases:
+                chunk_case_keys.append(c["case_key"])
+                chunk_case_count += 1
+                kind_tag = "[BT]" if c["ticket_kind"] == "BT" else "[TK]"
+                b.append(f"  • {kind_tag} ")
+                b.append(c["so_hd"], (STYLE_BOLD,))
+                blk_txt = f" | {c['block']}" if c.get("block") else ""
+                b.append(f" — {_fmt_hours_short(float(c['ton_hours']))}{blk_txt} | {c['note_label']}\n")
+
+        b.append("\n👉 Yêu cầu các KTV được gắn thẻ ưu tiên xử lý dứt điểm và cập nhật tiến độ!")
+
+        messages.append({
+            "mailType": "ton_bao_tri",
+            "caseType": "TH4",
+            "ruleName": f"TH4 - Tổng hợp Tồn BT >{bt_h}H & TK >{tk_h}H{part_tag}",
+            "targetGroupName": target_group_name,
+            "date": now_iso,
+            "msg": b.build_text(),
+            "styles": b.styles,
+            "mentions": b.mentions,
+            "urgency": 2,
+            "hasAtAll": False,
+            "caseCount": chunk_case_count,
+            "caseKeys": chunk_case_keys,
+            "caseStages": {k: "overdue" for k in chunk_case_keys},
+        })
+
+    return messages, total_staff
 
 
 def commit_sent_messages_to_state(
@@ -1562,9 +2044,11 @@ def fetch_sidecar_member_context(group_id: str = "", refresh: bool = False) -> d
 def get_ton_runtime_status() -> dict[str, Any]:
     cfg = load_ton_config()
     state = load_dedup_state()
+    th4_state = load_th4_state()
     return {
         "config": cfg,
         "dedupTrackedCount": len(state),
+        "th4State": th4_state,
         "schedulerAlive": bool(_scheduler_thread and _scheduler_thread.is_alive()),
         **_last_run_meta,
     }
@@ -1730,32 +2214,292 @@ def trigger_ton_alert_after_import(chi_nhanh: str) -> None:
     threading.Thread(target=_worker, daemon=True, name="ton-alert-after-import").start()
 
 
+def run_th4_alert_cycle(
+    trigger: str = "th4_manual",
+    dry_run_override: bool | None = None,
+    cfg_override: dict[str, Any] | None = None,
+    bt_rows_override: list[dict[str, Any]] | None = None,
+    tk_rows_override: list[dict[str, Any]] | None = None,
+    member_ctx_override: dict[str, Any] | None = None,
+    now_dt: datetime | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """
+    Thực thi 1 đợt tổng hợp & gửi Zalo TH 4 (Tồn Bảo Trì >24H & Tồn Triển Khai >72H).
+    - `th4_first_update`: chỉ gửi 1 lần/ngày sau lần update đầu tiên.
+    - `th4_daily_1715`: chỉ gửi 1 lần/ngày tại mốc giờ cố định (mặc định 17:15).
+    - `th4_manual`: gửi ngay theo yêu cầu từ UI.
+    Nếu 0 ca BT >24H và 0 ca TK >72H -> bỏ qua, KHÔNG gửi tin vào nhóm.
+    """
+    if not _run_lock.acquire(timeout=60.0):
+        return 409, {"ok": False, "error": "Tiến trình cảnh báo Zalo đang bận, vui lòng thử lại sau."}
+
+    try:
+        now = now_dt or datetime.now(VN_TZ)
+        today_str = now.strftime("%Y-%m-%d")
+        cfg = load_ton_config()
+        if cfg_override:
+            cfg = _sanitize_config({**cfg, **cfg_override})
+
+        if trigger != "th4_manual" and not cfg.get("th4_enabled", True):
+            return 200, {"ok": True, "skipped": "TH4_DISABLED", "sent": 0}
+
+        th4_state = load_th4_state()
+        daily_hhmm = str(cfg.get("th4_daily_time") or "17:15").strip()
+        daily_slot_key = f"{today_str} {daily_hhmm}"
+
+        if trigger == "th4_first_update":
+            if not cfg.get("th4_send_on_first_update", True):
+                return 200, {"ok": True, "skipped": "FIRST_UPDATE_DISABLED", "sent": 0}
+            if th4_state.get("first_update_sent_date") == today_str:
+                return 200, {"ok": True, "skipped": "ALREADY_SENT_FIRST_UPDATE_TODAY", "sent": 0}
+        elif trigger == "th4_daily_1715":
+            if not daily_hhmm:
+                return 200, {"ok": True, "skipped": "DAILY_TIME_DISABLED", "sent": 0}
+            if th4_state.get("daily_slot_sent_key") == daily_slot_key:
+                return 200, {"ok": True, "skipped": "ALREADY_SENT_DAILY_SLOT_TODAY", "sent": 0}
+
+        effective_dry_run = cfg["dry_run_mode"] if dry_run_override is None else bool(dry_run_override)
+        member_ctx = (
+            member_ctx_override
+            if member_ctx_override is not None
+            else fetch_sidecar_member_context(group_id=cfg.get("group_id", ""), refresh=False)
+        )
+
+        if bt_rows_override is None or tk_rows_override is None:
+            supabase_db._cache_store.clear()
+            supabase_db._cache_times.clear()
+
+        if trigger == "th4_first_update":
+            trig_label = f"Sau update đầu ngày {now.strftime('%H:%M')}"
+        elif trigger == "th4_daily_1715":
+            trig_label = f"Đợt {daily_hhmm}"
+        else:
+            trig_label = f"Đợt {now.strftime('%H:%M')}"
+
+        th4_res = evaluate_th4_alerts(
+            cfg_override=cfg,
+            member_ctx=member_ctx,
+            bt_rows_override=bt_rows_override,
+            tk_rows_override=tk_rows_override,
+            now_dt=now,
+            trigger_label=trig_label,
+        )
+        messages = th4_res["messages"]
+        meta = th4_res["meta"]
+        now_iso = now.isoformat()
+
+        # 0 ca BT >24H & 0 ca TK >72H -> bỏ qua, KHÔNG gửi tin vào nhóm
+        if not messages:
+            if not effective_dry_run:
+                if trigger == "th4_first_update":
+                    th4_state["first_update_sent_date"] = today_str
+                    th4_state["first_update_sent_at"] = now_iso
+                    save_th4_state(th4_state, now_dt=now)
+                elif trigger == "th4_daily_1715":
+                    th4_state["daily_slot_sent_key"] = daily_slot_key
+                    th4_state["daily_slot_sent_at"] = now_iso
+                    save_th4_state(th4_state, now_dt=now)
+            _last_run_meta.update({
+                "th4_last_run_at": now_iso,
+                "th4_last_trigger": trigger,
+                "th4_last_sent": 0,
+                "th4_last_error": "",
+            })
+            return 200, {
+                "ok": True,
+                "dryRun": effective_dry_run,
+                "sent": 0,
+                "skipped": "NO_OVERDUE_CASES",
+                "message": f"Không có ca Tồn BT >{cfg['th4_bt_hours']}H hoặc Tồn TK >{cfg['th4_tk_hours']}H — bỏ qua không gửi tin.",
+                "th4": th4_res,
+            }
+
+        if _sidecar_caller is None:
+            return 503, {"ok": False, "error": "Sidecar Zalo chưa sẵn sàng."}
+
+        batch_payload = {
+            "groupId": meta.get("targetGroupId") or "",
+            "groupName": meta.get("targetGroupName") or "",
+            "trigger": trigger,
+            "mailType": "ton_bao_tri",
+            "dryRun": effective_dry_run,
+            "messages": [
+                {
+                    "msg": m["msg"],
+                    "styles": m["styles"],
+                    "mentions": m["mentions"],
+                    "urgency": m["urgency"],
+                    "caseCount": m["caseCount"],
+                    "ruleName": m["ruleName"],
+                }
+                for m in messages
+            ],
+        }
+        status_code, send_res = _sidecar_caller("POST", "/internal/send-batch", batch_payload, 120.0)
+        sent_count = int(send_res.get("sent", 0)) if isinstance(send_res, dict) else 0
+        ok_send = status_code == 200 and bool((send_res or {}).get("ok", False))
+
+        if ok_send and not effective_dry_run:
+            if trigger == "th4_first_update":
+                th4_state["first_update_sent_date"] = today_str
+                th4_state["first_update_sent_at"] = now_iso
+                save_th4_state(th4_state, now_dt=now)
+            elif trigger == "th4_daily_1715":
+                th4_state["daily_slot_sent_key"] = daily_slot_key
+                th4_state["daily_slot_sent_at"] = now_iso
+                save_th4_state(th4_state, now_dt=now)
+
+        _last_run_meta.update({
+            "th4_last_run_at": now_iso,
+            "th4_last_trigger": trigger,
+            "th4_last_sent": sent_count,
+            "th4_last_error": "" if ok_send else str((send_res or {}).get("error") or f"HTTP {status_code}"),
+        })
+
+        return status_code, {
+            "ok": ok_send,
+            "dryRun": effective_dry_run,
+            "sent": sent_count,
+            "sentAt": (send_res or {}).get("sentAt") if isinstance(send_res, dict) else None,
+            "error": (send_res or {}).get("error") if not ok_send and isinstance(send_res, dict) else None,
+            "th4": th4_res,
+            "th4State": load_th4_state(),
+        }
+    except Exception as exc:
+        log.exception("Lỗi chạy chu kỳ cảnh báo TH 4 (BT >24H & TK >72H): %s", exc)
+        _last_run_meta["th4_last_error"] = str(exc)
+        return 500, {"ok": False, "error": str(exc)}
+    finally:
+        _run_lock.release()
+
+
+def trigger_th4_after_update(chi_nhanh: str, source: str = "import") -> None:
+    """
+    Hook không chặn gọi sau khi cập nhật dữ liệu Tồn BT / Tồn TK.
+    - Nếu `source == "qa_qs_import"` mà Lịch Trực Auto-Update đang chạy: bỏ qua vì Lịch Trực sẽ gọi sau khi đổ XONG cả BT + TK.
+    - Chỉ gửi ĐÚNG 1 LẦN/NGÀY (sau lần update đầu tiên trong ngày).
+    """
+    try:
+        from modules.auth_app import _is_public_edition
+
+        if _is_public_edition():
+            return
+    except Exception:
+        pass
+
+    if source == "qa_qs_import":
+        try:
+            from modules import dashboard_ops_service
+
+            if bool((dashboard_ops_service.get_lt_auto_status().get("state") or {}).get("running")):
+                return
+        except Exception:
+            pass
+
+    cfg = load_ton_config()
+    if not cfg.get("th4_enabled", True) or not cfg.get("th4_send_on_first_update", True):
+        return
+    if not _branches_match(chi_nhanh, cfg.get("branch", "SG01")):
+        return
+
+    today_str = datetime.now(VN_TZ).strftime("%Y-%m-%d")
+    if load_th4_state().get("first_update_sent_date") == today_str:
+        return
+
+    def _worker():
+        try:
+            time.sleep(2.0)
+            code, res = run_th4_alert_cycle(trigger="th4_first_update")
+            log.info(
+                "Tự động quét TH 4 (BT >24H & TK >72H) sau update đầu ngày (%s/%s): HTTP %s, sent=%s, skipped=%s",
+                chi_nhanh,
+                source,
+                code,
+                res.get("sent", 0),
+                res.get("skipped", ""),
+            )
+        except Exception as exc:
+            log.warning("Lỗi tự động quét TH 4 sau update: %s", exc)
+
+    threading.Thread(target=_worker, daemon=True, name="ton-th4-after-update").start()
+
+
+def _compute_next_th4_daily_dt(daily_hhmm: str, now_vn: datetime) -> datetime | None:
+    m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(daily_hhmm or "").strip())
+    if not m:
+        return None
+    hh, mm = int(m.group(1)), int(m.group(2))
+    target = now_vn.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if target <= now_vn:
+        target = target + timedelta(days=1)
+    return target
+
+
 def _scheduler_loop() -> None:
     last_tick = 0.0
     while not _scheduler_stop_event.is_set():
         cfg = load_ton_config()
-        if not cfg.get("schedule_enabled"):
+        sched_on = bool(cfg.get("schedule_enabled"))
+        th4_daily_time = str(cfg.get("th4_daily_time") or "").strip() if cfg.get("th4_enabled", True) else ""
+
+        if not sched_on and not th4_daily_time:
             _last_run_meta["next_schedule_at"] = None
+            _last_run_meta["th4_next_daily_at"] = None
+            last_tick = 0.0
             _scheduler_wake_event.wait(timeout=30.0)
             _scheduler_wake_event.clear()
             continue
 
-        interval_sec = max(300, int(cfg.get("schedule_interval_minutes", 15)) * 60)
-        now_mono = time.monotonic()
-        if last_tick == 0.0:
-            last_tick = now_mono
-        remaining = interval_sec - (now_mono - last_tick)
-        if remaining <= 0:
-            last_tick = time.monotonic()
-            try:
-                run_ton_alert_cycle(trigger="ton_schedule")
-            except Exception as exc:
-                log.warning("Lỗi lịch quét định kỳ Tồn Bảo Trì: %s", exc)
-            remaining = interval_sec
+        wait_sec = 20.0
 
-        next_dt = datetime.now(VN_TZ) + timedelta(seconds=remaining)
-        _last_run_meta["next_schedule_at"] = next_dt.isoformat()
-        _scheduler_wake_event.wait(timeout=min(30.0, max(1.0, remaining)))
+        # 1) Lịch định kỳ TH1–TH3 (mỗi N phút)
+        if sched_on:
+            interval_sec = max(300, int(cfg.get("schedule_interval_minutes", 15)) * 60)
+            now_mono = time.monotonic()
+            if last_tick == 0.0:
+                last_tick = now_mono
+            remaining = interval_sec - (now_mono - last_tick)
+            if remaining <= 0:
+                last_tick = time.monotonic()
+                try:
+                    run_ton_alert_cycle(trigger="ton_schedule")
+                except Exception as exc:
+                    log.warning("Lỗi lịch quét định kỳ Tồn Bảo Trì: %s", exc)
+                remaining = interval_sec
+            next_dt = datetime.now(VN_TZ) + timedelta(seconds=remaining)
+            _last_run_meta["next_schedule_at"] = next_dt.isoformat()
+            wait_sec = min(wait_sec, max(1.0, remaining))
+        else:
+            _last_run_meta["next_schedule_at"] = None
+            last_tick = 0.0
+
+        # 2) Mốc cố định mỗi ngày cho TH 4 (mặc định 17:15 giờ VN, cửa sổ 5 phút chống lỡ nhịp)
+        if th4_daily_time:
+            now_vn = datetime.now(VN_TZ)
+            m_t = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", th4_daily_time)
+            if m_t:
+                hh, mm = int(m_t.group(1)), int(m_t.group(2))
+                slot_dt = now_vn.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                delta_sec = (now_vn - slot_dt).total_seconds()
+                slot_key = f"{now_vn.strftime('%Y-%m-%d')} {th4_daily_time}"
+                is_dry = bool(cfg.get("dry_run_mode", True))
+                if (
+                    0 <= delta_sec <= 300
+                    and load_th4_state().get("daily_slot_sent_key") != slot_key
+                    and (not is_dry or slot_key not in _th4_dry_daily_slots_done)
+                ):
+                    try:
+                        code_t4, _ = run_th4_alert_cycle(trigger="th4_daily_1715")
+                        if is_dry and code_t4 == 200:
+                            _th4_dry_daily_slots_done.add(slot_key)
+                    except Exception as exc:
+                        log.warning("Lỗi lịch TH 4 mốc %s: %s", th4_daily_time, exc)
+                nxt_th4 = _compute_next_th4_daily_dt(th4_daily_time, datetime.now(VN_TZ))
+                _last_run_meta["th4_next_daily_at"] = nxt_th4.isoformat() if nxt_th4 else None
+        else:
+            _last_run_meta["th4_next_daily_at"] = None
+
+        _scheduler_wake_event.wait(timeout=wait_sec)
         _scheduler_wake_event.clear()
 
 
@@ -1778,5 +2522,5 @@ def ensure_ton_scheduler_started() -> None:
 
 def maybe_autostart_ton_scheduler() -> None:
     cfg = load_ton_config()
-    if cfg.get("schedule_enabled"):
+    if cfg.get("schedule_enabled") or (cfg.get("th4_enabled", True) and cfg.get("th4_daily_time")):
         ensure_ton_scheduler_started()

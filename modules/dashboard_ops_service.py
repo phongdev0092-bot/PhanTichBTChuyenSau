@@ -1285,6 +1285,14 @@ def run_lt_auto_update_cycle(
                 )
             except Exception as bc_exc:
                 log.warning("Không kích hoạt được BC Tồn RealTime Zalo sau update: %s", bc_exc)
+            try:
+                from modules import ton_bao_tri_alert
+                ton_bao_tri_alert.trigger_th4_after_update(
+                    target_branch,
+                    source="lich_truc_auto",
+                )
+            except Exception as th4_exc:
+                log.warning("Không kích hoạt được cảnh báo TH 4 sau update Lịch Trực: %s", th4_exc)
         return {"ok": final_status in ("done", "partial"), "status": final_status, "message": final_msg}
 
     except Exception as exc:

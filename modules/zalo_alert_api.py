@@ -688,6 +688,32 @@ def api_zalo_ton_state_reset():
     return jsonify({"ok": True, "cleared": cleared})
 
 
+@zalo_alert_bp.route("/ton/th4/send", methods=["POST"])
+def api_zalo_ton_th4_send():
+    body = request.get_json(silent=True) or {}
+    dry_run = bool(body.get("dry_run", False))
+    if not dry_run:
+        if not is_live_send_enabled():
+            return jsonify({
+                "ok": False,
+                "code": "LIVE_SEND_DISABLED",
+                "error": "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+            }), 403
+        if body.get("confirm_send") is not True:
+            return jsonify({
+                "ok": False,
+                "code": "CONFIRM_REQUIRED",
+                "error": "Bắt buộc xác nhận gửi cảnh báo TH 4 thật (confirm_send=true).",
+            }), 400
+    cfg_override = body.get("config") if isinstance(body.get("config"), dict) else None
+    status_code, payload = ton_bao_tri_alert.run_th4_alert_cycle(
+        trigger="th4_manual",
+        dry_run_override=dry_run,
+        cfg_override=cfg_override,
+    )
+    return jsonify(payload), status_code
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  BC TỒN REALTIME (ẢNH DASHBOARD LỊCH TRỰC -> NHÓM ZALO + @ALL)
 # ─────────────────────────────────────────────────────────────────────────────

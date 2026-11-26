@@ -66,7 +66,11 @@ from modules.app_meta_api import app_meta_bp
 from modules.mobile_app_api import mobile_app_bp
 from modules.zalo_alert_api import maybe_autostart_sidecar, zalo_alert_bp
 from modules.dashboard_api import dashboard_bp
-from modules.ton_bao_tri_alert import maybe_autostart_ton_scheduler, trigger_ton_alert_after_import
+from modules.ton_bao_tri_alert import (
+    maybe_autostart_ton_scheduler,
+    trigger_th4_after_update,
+    trigger_ton_alert_after_import,
+)
 app.register_blueprint(auth_bp)
 app.register_blueprint(mobile_app_bp)
 app.register_blueprint(app_meta_bp)
@@ -883,6 +887,7 @@ def api_supabase_import():
             if ok:
                 if table_name == "ton_bao_tri":
                     trigger_ton_alert_after_import(chi_nhanh)
+                trigger_th4_after_update(chi_nhanh, source="qa_qs_import")
                 msg_custom = f"✅ Đã làm mới thành công {inserted_count} bản ghi {label_vn} cho Chi Nhánh '{chi_nhanh}' (Dữ liệu cũ đã được xóa sạch theo quy tắc ca tồn)."
                 return jsonify({"success": True, "message": msg_custom, "count": inserted_count, "chi_nhanh": chi_nhanh})
             else:
@@ -1067,6 +1072,7 @@ def _import_ton_bao_tri_file(path, chi_nhanh):
     if not ok:
         return False, msg, 0
     trigger_ton_alert_after_import(chi_nhanh)
+    trigger_th4_after_update(chi_nhanh, source="qa_qs_import")
     return True, f"✅ Đã import tự động {inserted} bản ghi Tồn Bảo Trì cho Chi Nhánh '{chi_nhanh}'.", inserted
 
 
@@ -1153,6 +1159,7 @@ def _import_ton_tk_file(path, chi_nhanh):
     ok, msg, inserted = import_records("ton_tk", records)
     if not ok:
         return False, msg, 0
+    trigger_th4_after_update(chi_nhanh, source="qa_qs_import")
     return True, f"✅ Đã import tự động {inserted} bản ghi DATA Trước Triển Khai (ton_tk) cho Chi Nhánh '{chi_nhanh}'.", inserted
 
 

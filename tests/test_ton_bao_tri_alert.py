@@ -64,6 +64,36 @@ def _make_row(
     }
 
 
+def _make_tk_row(
+    so_hd: str,
+    *,
+    chi_nhanh: str = "SG01",
+    doi_tac: str = "DT-A",
+    block: str = "BLK-01",
+    block_ns: str = "BLK-01 - L1",
+    nhan_su: str = "an.nm",
+    tg_tao_ptc: str = "20/11/2026 09:00:00",
+    ghi_chu: str = "",
+    created_at: str = "2026-11-25T03:30:00+00:00",
+) -> dict:
+    return {
+        "so_hd": so_hd,
+        "nhan_vien": nhan_su,
+        "created_at": created_at,
+        "data": {
+            "Số HĐ": so_hd,
+            "chi_nhanh": chi_nhanh,
+            "Chi nhánh": chi_nhanh,
+            "Đối tác": doi_tac,
+            "Block": block,
+            "Block nhân sự": block_ns,
+            "Nhân sự": nhan_su,
+            "TG tạo PTC": tg_tao_ptc,
+            "Ghi chú triển khai TIN/PNC": ghi_chu,
+        },
+    }
+
+
 def _utf16_slice(text: str, start: int, length: int) -> str:
     raw = text.encode("utf-16-le")
     return raw[start * 2 : (start + length) * 2].decode("utf-16-le")
@@ -377,6 +407,185 @@ class TestTonBaoTriAlertEngine(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(reason, "repeat_overdue")
 
+    def test_07_th4_threshold_scope_and_staff_grouping(self):
+        # now = 25/11/2026 10:30 VN_TZ
+        bt_rows = [
+            # BT >24H (26.0h) -> giữ, thuộc an.nm
+            _make_row("SGHBT001", doi_tac="DT-A", block="BLK-01", nhan_su="an.nm", tg_tao="24/11/2026 08:30:00"),
+            # BT đúng 24.0h -> bỏ qua (chỉ lấy >24H)
+            _make_row("SGHBT002", doi_tac="DT-A", block="BLK-01", nhan_su="an.nm", tg_tao="24/11/2026 10:30:00"),
+            # BT <24H -> bỏ qua
+            _make_row("SGHBT003", doi_tac="DT-A", block="BLK-01", nhan_su="binh.lh", tg_tao="25/11/2026 08:00:00"),
+            # BT >24H (48.5h) chưa phân công thuộc BLK-01 đang chọn -> giữ, tag Quản Lý Test
+            _make_row("SGHBT004", doi_tac="DT-A", block="BLK-01", nhan_su="", tg_tao="23/11/2026 10:00:00"),
+            # BT >24H nhưng ngoài Block lọc -> bỏ qua
+            _make_row("SGHBT005", doi_tac="DT-A", block="BLK-99", nhan_su="an.nm", tg_tao="22/11/2026 10:00:00"),
+        ]
+        tk_rows = [
+            # TK >72H (74.0h), Block nhân sự có hậu tố '- L2' vẫn khớp BLK-01, gom chung vào @Minh An
+            _make_tk_row(
+                "SGHTK001",
+                doi_tac="DT-A",
+                block="KHAC",
+                block_ns="BLK-01 - L2",
+                nhan_su="an.nm",
+                tg_tao_ptc="22/11/2026 08:30:00",
+                ghi_chu="Đang chờ KH hẹn lại",
+            ),
+            # TK đúng 72.0h -> bỏ qua (chỉ lấy >72H)
+            _make_tk_row(
+                "SGHTK002",
+                doi_tac="DT-A",
+                block="BLK-01",
+                block_ns="BLK-01 - L1",
+                nhan_su="an.nm",
+                tg_tao_ptc="22/11/2026 10:30:00",
+            ),
+            # TK >72H (96.0h) của binh.lh -> giữ, chưa note
+            _make_tk_row(
+                "SGHTK003",
+                doi_tac="DT-A",
+                block="BLK-01",
+                block_ns="BLK-01 - L1",
+                nhan_su="binh.lh",
+                tg_tao_ptc="21/11/2026 10:30:00",
+                ghi_chu="",
+            ),
+        ]
+
+        res = ton.evaluate_th4_alerts(
+            cfg_override={"branch": "SG01", "partners": ["DT-A"], "blocks": ["BLK-01"], "only_group_members": True},
+            member_ctx=self.member_ctx,
+            bt_rows_override=bt_rows,
+            tk_rows_override=tk_rows,
+            now_dt=self.now,
+            trigger_label="Đợt 17:15",
+        )
+        s = res["summary"]
+        self.assertEqual(s["total"], 4)
+        self.assertEqual(s["bt_over_24h"], 2)
+        self.assertEqual(s["tk_over_72h"], 2)
+        self.assertEqual(s["staff_count"], 3)
+        self.assertEqual(s["messages_count"], 1)
+
+        msg_obj = res["messages"][0]
+        self.assertEqual(msg_obj["caseType"], "TH4")
+        self.assertEqual(msg_obj["caseCount"], 4)
+        txt = msg_obj["msg"]
+        # Kiểu A: mỗi nhân sự chỉ @tag 1 lần kèm tổng ca BT/TK
+        self.assertEqual(len(msg_obj["mentions"]), 3)
+        self.assertIn("@Minh An (2 ca: 1 BT >24H · 1 TK >72H)", txt)
+        self.assertIn("[BT] SGHBT001 — 26.0h", txt)
+        self.assertIn("[TK] SGHTK001 — 74.0h | BLK-01 | Đã có note", txt)
+        self.assertIn("@Hoàng Bình (1 ca: 1 TK >72H)", txt)
+        self.assertIn("[TK] SGHTK003 — 96.0h | BLK-01 | Chưa note", txt)
+        self.assertIn("@Quản Lý Test [chưa phân công] (1 ca: 1 BT >24H)", txt)
+        # Nhóm chưa phân công đứng sau các KTV đã phân công
+        self.assertLess(txt.index("@Minh An"), txt.index("@Quản Lý Test"))
+        self.assertLess(txt.index("@Hoàng Bình"), txt.index("@Quản Lý Test"))
+
+        # Kiểm tra độ lệch UTF-16 chính xác tuyệt đối sau emoji đa byte
+        for ment in msg_obj["mentions"]:
+            sliced = _utf16_slice(txt, ment["pos"], ment["len"])
+            self.assertTrue(sliced.startswith("@"), f"TH4 mention lệch UTF-16: {sliced!r}")
+            self.assertIn(ment["uid"], ("100000001", "100000002", "100000099"))
+
+    def test_08_th4_zero_overdue_skips_and_once_per_day_triggers(self):
+        # 1) 0 ca quá hạn -> KHÔNG gọi sidecar, bỏ qua không gửi tin
+        clean_bt = [_make_row("SGHBT100", nhan_su="an.nm", tg_tao="25/11/2026 08:00:00")]
+        clean_tk = [_make_tk_row("SGHTK100", nhan_su="an.nm", tg_tao_ptc="24/11/2026 08:00:00")]
+        calls: list[dict] = []
+
+        def _fake_sidecar(method, path, body, timeout):
+            calls.append({"method": method, "path": path, "body": body})
+            return 200, {"ok": True, "sent": len((body or {}).get("messages") or [])}
+
+        with patch.object(ton, "_sidecar_caller", _fake_sidecar):
+            code, res_clean = ton.run_th4_alert_cycle(
+                trigger="th4_first_update",
+                dry_run_override=False,
+                bt_rows_override=clean_bt,
+                tk_rows_override=clean_tk,
+                member_ctx_override=self.member_ctx,
+                now_dt=self.now,
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(res_clean.get("skipped"), "NO_OVERDUE_CASES")
+            self.assertEqual(res_clean.get("sent"), 0)
+            self.assertEqual(len(calls), 0)
+
+            # 2) Có ca quá hạn: reset state -> th4_first_update chỉ gửi ĐÚNG 1 lần/ngày
+            ton.reset_th4_state()
+            overdue_bt = [_make_row("SGHBT200", nhan_su="an.nm", tg_tao="23/11/2026 08:00:00")]
+            overdue_tk = [_make_tk_row("SGHTK200", nhan_su="an.nm", tg_tao_ptc="20/11/2026 08:00:00")]
+
+            code1, res1 = ton.run_th4_alert_cycle(
+                trigger="th4_first_update",
+                dry_run_override=False,
+                bt_rows_override=overdue_bt,
+                tk_rows_override=overdue_tk,
+                member_ctx_override=self.member_ctx,
+                now_dt=self.now,
+            )
+            self.assertEqual(code1, 200)
+            self.assertTrue(res1["ok"])
+            self.assertEqual(res1["sent"], 1)
+            self.assertEqual(len(calls), 1)
+
+            # Update lần 2 trong cùng ngày -> bỏ qua
+            code2, res2 = ton.run_th4_alert_cycle(
+                trigger="th4_first_update",
+                dry_run_override=False,
+                bt_rows_override=overdue_bt,
+                tk_rows_override=overdue_tk,
+                member_ctx_override=self.member_ctx,
+                now_dt=self.now + timedelta(hours=1),
+            )
+            self.assertEqual(code2, 200)
+            self.assertEqual(res2.get("skipped"), "ALREADY_SENT_FIRST_UPDATE_TODAY")
+            self.assertEqual(len(calls), 1)
+
+            # Đợt 17:15 cùng ngày -> vẫn gửi 1 lần độc lập với đợt update đầu ngày
+            dt_1715 = datetime(2026, 11, 25, 17, 15, 0, tzinfo=VN_TZ)
+            code3, res3 = ton.run_th4_alert_cycle(
+                trigger="th4_daily_1715",
+                dry_run_override=False,
+                bt_rows_override=overdue_bt,
+                tk_rows_override=overdue_tk,
+                member_ctx_override=self.member_ctx,
+                now_dt=dt_1715,
+            )
+            self.assertEqual(code3, 200)
+            self.assertEqual(res3["sent"], 1)
+            self.assertEqual(len(calls), 2)
+
+            # Gọi lại mốc 17:15 cùng ngày -> bỏ qua
+            code4, res4 = ton.run_th4_alert_cycle(
+                trigger="th4_daily_1715",
+                dry_run_override=False,
+                bt_rows_override=overdue_bt,
+                tk_rows_override=overdue_tk,
+                member_ctx_override=self.member_ctx,
+                now_dt=dt_1715 + timedelta(minutes=1),
+            )
+            self.assertEqual(code4, 200)
+            self.assertEqual(res4.get("skipped"), "ALREADY_SENT_DAILY_SLOT_TODAY")
+            self.assertEqual(len(calls), 2)
+
+            # Sang ngày hôm sau -> th4_first_update tự mở khóa gửi lại
+            dt_tomorrow = datetime(2026, 11, 26, 8, 30, 0, tzinfo=VN_TZ)
+            code5, res5 = ton.run_th4_alert_cycle(
+                trigger="th4_first_update",
+                dry_run_override=False,
+                bt_rows_override=overdue_bt,
+                tk_rows_override=overdue_tk,
+                member_ctx_override=self.member_ctx,
+                now_dt=dt_tomorrow,
+            )
+            self.assertEqual(code5, 200)
+            self.assertEqual(res5["sent"], 1)
+            self.assertEqual(len(calls), 3)
+
 
 class TestTonBaoTriAlertApi(unittest.TestCase):
     def setUp(self):
@@ -476,6 +685,66 @@ class TestTonBaoTriAlertApi(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertEqual(res.get("skipped"), "STALE_DATA")
             self.assertEqual(res.get("sent"), 0)
+
+    def test_04_th4_api_send_guards_and_config(self):
+        with patch("modules.zalo_alert_api._verify_current_session", return_value=({"username": "adm", "role": "Admin"}, None)):
+            # Lưu cấu hình TH 4 hợp lệ
+            r_ok = self.client.put(
+                "/api/mail/zalo/ton/config",
+                json={
+                    "th4_enabled": True,
+                    "th4_send_on_first_update": True,
+                    "th4_daily_time": "17:15",
+                },
+                headers=self._admin_headers(),
+            )
+            self.assertEqual(r_ok.status_code, 200)
+            cfg = r_ok.get_json()["config"]
+            self.assertTrue(cfg["th4_enabled"])
+            self.assertTrue(cfg["th4_send_on_first_update"])
+            self.assertEqual(cfg["th4_daily_time"], "17:15")
+
+            # Giờ TH 4 sai định dạng -> 400
+            r_bad_time = self.client.put(
+                "/api/mail/zalo/ton/config",
+                json={"th4_daily_time": "99:99"},
+                headers=self._admin_headers(),
+            )
+            self.assertEqual(r_bad_time.status_code, 400)
+
+            # /ton/th4/send live bị chặn 403 khi ZALO_LIVE_SEND=false
+            r_locked = self.client.post(
+                "/api/mail/zalo/ton/th4/send",
+                json={"confirm_send": True, "dry_run": False},
+                headers=self._admin_headers(),
+            )
+            self.assertEqual(r_locked.status_code, 403)
+
+            # /ton/th4/send live đòi confirm_send=true khi ZALO_LIVE_SEND=true
+            os.environ["ZALO_LIVE_SEND"] = "true"
+            r_no_conf = self.client.post(
+                "/api/mail/zalo/ton/th4/send",
+                json={"confirm_send": False, "dry_run": False},
+                headers=self._admin_headers(),
+            )
+            self.assertEqual(r_no_conf.status_code, 400)
+
+            # /ton/th4/send với dry_run=True luôn cho phép chạy kể cả khi ZALO_LIVE_SEND=false
+            os.environ["ZALO_LIVE_SEND"] = "false"
+            with (
+                patch.object(ton.supabase_db, "fetch_all_records", return_value=[]),
+                patch.object(ton, "fetch_sidecar_member_context", return_value={"members": [], "manualMap": {}, "legacyUidNames": {}}),
+            ):
+                r_dry = self.client.post(
+                    "/api/mail/zalo/ton/th4/send",
+                    json={"dry_run": True},
+                    headers=self._admin_headers(),
+                )
+                self.assertEqual(r_dry.status_code, 200)
+                body = r_dry.get_json()
+                self.assertTrue(body["ok"])
+                self.assertEqual(body.get("skipped"), "NO_OVERDUE_CASES")
+                self.assertEqual(body.get("sent"), 0)
 
 
 if __name__ == "__main__":
