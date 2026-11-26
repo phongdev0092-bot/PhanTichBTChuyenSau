@@ -38,6 +38,7 @@ def _make_row(
     md: str = "",
     tg_tao: str = "25/11/2026 09:00:00",
     nguon_tao: str = "SR-HTKT",
+    so_lan_hen: str | int = "",
     created_at: str = "2026-11-25T03:30:00+00:00",
 ) -> dict:
     return {
@@ -56,6 +57,7 @@ def _make_row(
             "Múi hẹn xanh": mx,
             "Ngày hẹn đỏ": nd,
             "Múi hẹn đỏ": md,
+            "Số lần hẹn": so_lan_hen,
             "Thời gian tạo": tg_tao,
             "Nguồn tạo": nguon_tao,
         },
@@ -180,6 +182,34 @@ class TestTonBaoTriAlertEngine(unittest.TestCase):
             c = ton.classify_ton_row(r, self.now, cfg)
             self.assertEqual(c["case_type"], "IGNORED", f"Nguồn '{other_src}' phải bỏ qua (TH4a)")
             self.assertFalse(c["alert_eligible"])
+
+        # Điều kiện cột O (Số lần hẹn) cho TH3: chỉ nhắc khi = 0 hoặc = 1; nếu > 1 thì bỏ qua
+        for ok_cnt in (0, "0", 1, "1", "1.0", ""):
+            r = _make_row(
+                "SGH000030",
+                nx="26/11/2026",
+                mx="14:00 - 16:00",
+                tg_tao="25/11/2026 09:30:00",
+                nguon_tao="CPELAB",
+                so_lan_hen=ok_cnt,
+            )
+            c = ton.classify_ton_row(r, self.now, cfg)
+            self.assertEqual(c["case_type"], "TH3", f"Số lần hẹn={ok_cnt!r} phải nhắc TH3")
+            self.assertTrue(c["alert_eligible"])
+
+        for skip_cnt in (2, "2", "2.0", 3, "3", "7"):
+            r = _make_row(
+                "SGH000031",
+                nx="26/11/2026",
+                mx="14:00 - 16:00",
+                tg_tao="25/11/2026 07:00:00",
+                nguon_tao="SR - Omni (HiFPT)",
+                so_lan_hen=skip_cnt,
+            )
+            c = ton.classify_ton_row(r, self.now, cfg)
+            self.assertEqual(c["case_type"], "IGNORED", f"Số lần hẹn={skip_cnt!r} > 1 phải bỏ qua TH3")
+            self.assertFalse(c["alert_eligible"])
+            self.assertIn("Số lần hẹn", c["status_label"])
 
     def test_04_utf16_offsets_and_grouping_behavior(self):
         rows = [

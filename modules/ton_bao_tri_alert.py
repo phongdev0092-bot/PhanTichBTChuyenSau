@@ -291,6 +291,20 @@ def _is_non_empty(val: Any) -> bool:
     return bool(s) and s.lower() not in ("none", "nan", "null", "-", "—")
 
 
+def parse_so_lan_hen(raw: Any) -> int | None:
+    """Đọc cột O ('Số lần hẹn'). Trống/None -> 0; số nguyên >= 0 -> int; chuỗi không hợp lệ -> None."""
+    if not _is_non_empty(raw):
+        return 0
+    s = str(raw).strip().replace(",", ".")
+    try:
+        val = float(s)
+        if val < 0 or not val.is_integer():
+            return None
+        return int(val)
+    except (ValueError, TypeError):
+        return None
+
+
 def _parse_iso_datetime(raw: str) -> datetime | None:
     if not raw:
         return None
@@ -687,6 +701,12 @@ def extract_ton_fields(record: dict[str, Any]) -> dict[str, str]:
 
     ten_day_du = str(d.get("Tên đầy đủ") or "").strip() if _is_non_empty(d.get("Tên đầy đủ")) else ""
 
+    so_lan_hen = ""
+    for k in ("Số lần hẹn", "Số Lần Hẹn", "so_lan_hen", "So lan hen", "O"):
+        if _is_non_empty(d.get(k)):
+            so_lan_hen = str(d[k]).strip()
+            break
+
     return {
         "so_hd": so_hd,
         "chi_nhanh": chi_nhanh,
@@ -698,6 +718,7 @@ def extract_ton_fields(record: dict[str, Any]) -> dict[str, str]:
         "mui_hen_xanh": str(d.get("Múi hẹn xanh") or "").strip() if _is_non_empty(d.get("Múi hẹn xanh")) else "",
         "ngay_hen_do": str(d.get("Ngày hẹn đỏ") or "").strip() if _is_non_empty(d.get("Ngày hẹn đỏ")) else "",
         "mui_hen_do": str(d.get("Múi hẹn đỏ") or "").strip() if _is_non_empty(d.get("Múi hẹn đỏ")) else "",
+        "so_lan_hen": so_lan_hen,
         "tg_tao": str(d.get("Thời gian tạo") or "").strip() if _is_non_empty(d.get("Thời gian tạo")) else "",
         "nguon_tao": str(d.get("Nguồn tạo") or "").strip() if _is_non_empty(d.get("Nguồn tạo")) else "",
         "do_uu_tien": str(d.get("Độ Ưu Tiên") or "").strip() if _is_non_empty(d.get("Độ Ưu Tiên")) else "",
@@ -787,9 +808,16 @@ def classify_ton_row(
         return base
 
     # TH 3: Có Hẹn Xanh + trống Hẹn Đỏ + Nguồn tạo thuộc 3 nguồn đặc biệt
+    # Điều kiện bổ sung (cột O - Số lần hẹn): chỉ nhắc khi Số lần hẹn = 0 hoặc = 1; nếu > 1 thì bỏ qua.
     if has_nx and has_mx and not has_nd and not has_md and is_th3_source(f["nguon_tao"]):
-        base["case_type"] = "TH3"
-        _apply_sla_120(base, f["tg_tao"], now_dt, cfg, enabled=bool(cfg.get("th3_enabled", True)))
+        lan_hen = parse_so_lan_hen(f.get("so_lan_hen"))
+        if lan_hen in (0, 1):
+            base["case_type"] = "TH3"
+            _apply_sla_120(base, f["tg_tao"], now_dt, cfg, enabled=bool(cfg.get("th3_enabled", True)))
+        elif lan_hen is not None:
+            base["status_label"] = f"Bỏ qua TH3 (Số lần hẹn = {lan_hen} > 1)"
+        else:
+            base["status_label"] = f"Bỏ qua TH3 (Số lần hẹn không hợp lệ: {f.get('so_lan_hen')})"
         return base
 
     return base

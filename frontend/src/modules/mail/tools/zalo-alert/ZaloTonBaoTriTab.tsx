@@ -819,7 +819,7 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                   className="h-3.5 w-3.5 accent-primary"
                 />
                 <span>
-                  <strong className="text-indigo-700 dark:text-indigo-400">TH 3 (Hẹn Xanh + 3 nguồn):</strong> HiFPT / Auto CL nhánh 2 / CPELAB · SLA <strong>{cfg.sla_minutes}p</strong> từ Thời gian tạo (gom tin)
+                  <strong className="text-indigo-700 dark:text-indigo-400">TH 3 (Hẹn Xanh + 3 nguồn):</strong> HiFPT / Auto CL nhánh 2 / CPELAB · <strong>Số lần hẹn = 0 hoặc 1</strong> (cột O, bỏ qua &gt;1) · SLA <strong>{cfg.sla_minutes}p</strong> từ Thời gian tạo (gom tin)
                 </span>
               </label>
             </div>
