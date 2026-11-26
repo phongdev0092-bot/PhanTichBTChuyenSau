@@ -54,6 +54,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "th4_bt_hours": 24,
     "th4_tk_hours": 72,
     "th4_send_on_first_update": True,
+    "th4_interval_enabled": False,
+    "th4_interval_minutes": 120,
+    "th4_daily_enabled": True,
+    "th4_daily_times": ["17:15"],
     "th4_daily_time": "17:15",
     "sla_minutes": 120,
     "sla_warn_remaining_minutes": 30,
@@ -88,6 +92,8 @@ _last_run_meta: dict[str, Any] = {
     "th4_last_sent": 0,
     "th4_last_error": "",
     "th4_next_daily_at": None,
+    "th4_next_run_at": None,
+    "th4_next_run_reason": "",
 }
 
 
@@ -135,6 +141,11 @@ def load_ton_config() -> dict[str, Any]:
                     for key in DEFAULT_CONFIG:
                         if key in raw:
                             cfg[key] = raw[key]
+                    # Tương thích ngược file config cũ chỉ có th4_daily_time (chưa có th4_daily_times)
+                    if "th4_daily_time" in raw and "th4_daily_times" not in raw:
+                        cfg.pop("th4_daily_times", None)
+                        if "th4_daily_enabled" not in raw:
+                            cfg.pop("th4_daily_enabled", None)
             except Exception as exc:
                 log.warning("Không đọc được ton-alert-config.json (%s), dùng mặc định.", exc)
         return _sanitize_config(cfg)
@@ -196,14 +207,45 @@ def _sanitize_config(raw: dict[str, Any]) -> dict[str, Any]:
     cfg["th4_bt_hours"] = _clamp_int(raw.get("th4_bt_hours"), 24, 1, 720)
     cfg["th4_tk_hours"] = _clamp_int(raw.get("th4_tk_hours"), 72, 1, 720)
     cfg["th4_send_on_first_update"] = bool(raw.get("th4_send_on_first_update", True))
-    raw_daily_t = str(raw.get("th4_daily_time") if "th4_daily_time" in raw else "17:15").strip()
-    if raw_daily_t:
-        m_t = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", raw_daily_t)
+    cfg["th4_interval_enabled"] = bool(raw.get("th4_interval_enabled", False))
+    cfg["th4_interval_minutes"] = _clamp_int(raw.get("th4_interval_minutes"), 120, 15, 720)
+
+    def _parse_hhmm_strict(val: Any, field_name: str) -> str:
+        s = str(val or "").strip()
+        if not s:
+            return ""
+        m_t = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", s)
         if not m_t:
-            raise ValueError("th4_daily_time không hợp lệ (định dạng HH:MM, ví dụ 17:15 hoặc để trống để tắt).")
-        cfg["th4_daily_time"] = f"{int(m_t.group(1)):02d}:{int(m_t.group(2)):02d}"
+            raise ValueError(f"{field_name} không hợp lệ (định dạng HH:MM, ví dụ 17:15 hoặc để trống để tắt).")
+        return f"{int(m_t.group(1)):02d}:{int(m_t.group(2)):02d}"
+
+    if "th4_daily_times" in raw:
+        raw_list = raw.get("th4_daily_times")
+        if isinstance(raw_list, str):
+            raw_items = [p for p in re.split(r"[\s,;]+", raw_list.strip()) if p]
+        elif isinstance(raw_list, (list, tuple)):
+            raw_items = list(raw_list)
+        else:
+            raw_items = []
+        norm_times: list[str] = []
+        seen_times: set[str] = set()
+        for item in raw_items:
+            t_norm = _parse_hhmm_strict(item, "th4_daily_times")
+            if t_norm and t_norm not in seen_times:
+                seen_times.add(t_norm)
+                norm_times.append(t_norm)
+        norm_times.sort()
+        cfg["th4_daily_times"] = norm_times[:12]
+        cfg["th4_daily_enabled"] = bool(raw.get("th4_daily_enabled", len(cfg["th4_daily_times"]) > 0))
+    elif "th4_daily_time" in raw:
+        single_t = _parse_hhmm_strict(raw.get("th4_daily_time"), "th4_daily_time")
+        cfg["th4_daily_times"] = [single_t] if single_t else []
+        cfg["th4_daily_enabled"] = bool(raw.get("th4_daily_enabled", bool(single_t)))
     else:
-        cfg["th4_daily_time"] = ""
+        cfg["th4_daily_times"] = ["17:15"]
+        cfg["th4_daily_enabled"] = bool(raw.get("th4_daily_enabled", True))
+
+    cfg["th4_daily_time"] = cfg["th4_daily_times"][0] if (cfg["th4_daily_enabled"] and cfg["th4_daily_times"]) else ""
     cfg["sla_minutes"] = _clamp_int(raw.get("sla_minutes"), 120, 30, 480)
     cfg["sla_warn_remaining_minutes"] = _clamp_int(raw.get("sla_warn_remaining_minutes"), 30, 5, 240)
     if cfg["sla_warn_remaining_minutes"] >= cfg["sla_minutes"]:
@@ -218,16 +260,32 @@ def _sanitize_config(raw: dict[str, Any]) -> dict[str, Any]:
     return cfg
 
 
+def _has_th4_scheduled_trigger(cfg: dict[str, Any]) -> bool:
+    if not cfg.get("th4_enabled", True):
+        return False
+    has_interval = bool(cfg.get("th4_interval_enabled", False))
+    has_daily = bool(cfg.get("th4_daily_enabled", True) and (cfg.get("th4_daily_times") or []))
+    return has_interval or has_daily
+
+
 def save_ton_config(patch: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(patch, dict):
         raise ValueError("Dữ liệu cấu hình không hợp lệ.")
     current = load_ton_config()
     merged = {**current, **patch}
+    if "th4_daily_time" in patch and "th4_daily_times" not in patch:
+        merged.pop("th4_daily_times", None)
+        if "th4_daily_enabled" not in patch:
+            merged.pop("th4_daily_enabled", None)
     sanitized = _sanitize_config(merged)
     with _config_lock:
         _atomic_write_json(get_config_path(), sanitized)
+    if not _has_th4_scheduled_trigger(sanitized):
+        _last_run_meta["th4_next_daily_at"] = None
+        _last_run_meta["th4_next_run_at"] = None
+        _last_run_meta["th4_next_run_reason"] = ""
     _scheduler_wake_event.set()
-    if sanitized.get("schedule_enabled") or (sanitized.get("th4_enabled") and sanitized.get("th4_daily_time")):
+    if sanitized.get("schedule_enabled") or _has_th4_scheduled_trigger(sanitized):
         ensure_ton_scheduler_started()
     return sanitized
 
@@ -301,11 +359,14 @@ def save_th4_state(state: dict[str, Any], now_dt: datetime | None = None) -> Non
 
 
 def reset_th4_state() -> None:
+    _th4_dry_daily_slots_done.clear()
     save_th4_state({
         "first_update_sent_date": "",
         "first_update_sent_at": "",
         "daily_slot_sent_key": "",
         "daily_slot_sent_at": "",
+        "daily_slots_sent_today": [],
+        "last_interval_sent_at": "",
     })
 
 
@@ -2222,11 +2283,13 @@ def run_th4_alert_cycle(
     tk_rows_override: list[dict[str, Any]] | None = None,
     member_ctx_override: dict[str, Any] | None = None,
     now_dt: datetime | None = None,
+    slot_hhmm: str | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """
     Thực thi 1 đợt tổng hợp & gửi Zalo TH 4 (Tồn Bảo Trì >24H & Tồn Triển Khai >72H).
     - `th4_first_update`: chỉ gửi 1 lần/ngày sau lần update đầu tiên.
-    - `th4_daily_1715`: chỉ gửi 1 lần/ngày tại mốc giờ cố định (mặc định 17:15).
+    - `th4_interval`: gửi định kỳ mỗi N phút (do người dùng cấu hình).
+    - `th4_daily` / `th4_daily_1715`: gửi đúng 1 lần/ngày cho từng mốc giờ tùy chọn trong `th4_daily_times`.
     - `th4_manual`: gửi ngay theo yêu cầu từ UI.
     Nếu 0 ca BT >24H và 0 ca TK >72H -> bỏ qua, KHÔNG gửi tin vào nhóm.
     """
@@ -2238,25 +2301,47 @@ def run_th4_alert_cycle(
         today_str = now.strftime("%Y-%m-%d")
         cfg = load_ton_config()
         if cfg_override:
-            cfg = _sanitize_config({**cfg, **cfg_override})
+            merged_override = {**cfg, **cfg_override}
+            if "th4_daily_time" in cfg_override and "th4_daily_times" not in cfg_override:
+                merged_override.pop("th4_daily_times", None)
+                if "th4_daily_enabled" not in cfg_override:
+                    merged_override.pop("th4_daily_enabled", None)
+            cfg = _sanitize_config(merged_override)
 
         if trigger != "th4_manual" and not cfg.get("th4_enabled", True):
             return 200, {"ok": True, "skipped": "TH4_DISABLED", "sent": 0}
 
         th4_state = load_th4_state()
-        daily_hhmm = str(cfg.get("th4_daily_time") or "17:15").strip()
-        daily_slot_key = f"{today_str} {daily_hhmm}"
+        today_sent_slots = [
+            str(s)
+            for s in (th4_state.get("daily_slots_sent_today") or [])
+            if str(s).startswith(f"{today_str} ")
+        ]
+        legacy_slot_key = str(th4_state.get("daily_slot_sent_key") or "")
+        if legacy_slot_key.startswith(f"{today_str} ") and legacy_slot_key not in today_sent_slots:
+            today_sent_slots.append(legacy_slot_key)
+
+        daily_times_cfg = cfg.get("th4_daily_times") or []
+        daily_hhmm = (
+            str(slot_hhmm or "").strip()
+            or (daily_times_cfg[0] if daily_times_cfg else str(cfg.get("th4_daily_time") or "").strip())
+        )
+        daily_slot_key = f"{today_str} {daily_hhmm}" if daily_hhmm else ""
+        is_daily_trigger = trigger in ("th4_daily", "th4_daily_1715")
 
         if trigger == "th4_first_update":
             if not cfg.get("th4_send_on_first_update", True):
                 return 200, {"ok": True, "skipped": "FIRST_UPDATE_DISABLED", "sent": 0}
             if th4_state.get("first_update_sent_date") == today_str:
                 return 200, {"ok": True, "skipped": "ALREADY_SENT_FIRST_UPDATE_TODAY", "sent": 0}
-        elif trigger == "th4_daily_1715":
-            if not daily_hhmm:
+        elif is_daily_trigger:
+            if not cfg.get("th4_daily_enabled", True) or not daily_hhmm:
                 return 200, {"ok": True, "skipped": "DAILY_TIME_DISABLED", "sent": 0}
-            if th4_state.get("daily_slot_sent_key") == daily_slot_key:
+            if daily_slot_key in today_sent_slots:
                 return 200, {"ok": True, "skipped": "ALREADY_SENT_DAILY_SLOT_TODAY", "sent": 0}
+        elif trigger == "th4_interval":
+            if not cfg.get("th4_interval_enabled", False):
+                return 200, {"ok": True, "skipped": "INTERVAL_DISABLED", "sent": 0}
 
         effective_dry_run = cfg["dry_run_mode"] if dry_run_override is None else bool(dry_run_override)
         member_ctx = (
@@ -2271,8 +2356,10 @@ def run_th4_alert_cycle(
 
         if trigger == "th4_first_update":
             trig_label = f"Sau update đầu ngày {now.strftime('%H:%M')}"
-        elif trigger == "th4_daily_1715":
+        elif is_daily_trigger:
             trig_label = f"Đợt {daily_hhmm}"
+        elif trigger == "th4_interval":
+            trig_label = f"Định kỳ {int(cfg.get('th4_interval_minutes', 120))}p ({now.strftime('%H:%M')})"
         else:
             trig_label = f"Đợt {now.strftime('%H:%M')}"
 
@@ -2288,17 +2375,26 @@ def run_th4_alert_cycle(
         meta = th4_res["meta"]
         now_iso = now.isoformat()
 
+        def _persist_th4_trigger_state() -> None:
+            if trigger == "th4_first_update":
+                th4_state["first_update_sent_date"] = today_str
+                th4_state["first_update_sent_at"] = now_iso
+                save_th4_state(th4_state, now_dt=now)
+            elif is_daily_trigger and daily_slot_key:
+                if daily_slot_key not in today_sent_slots:
+                    today_sent_slots.append(daily_slot_key)
+                th4_state["daily_slot_sent_key"] = daily_slot_key
+                th4_state["daily_slot_sent_at"] = now_iso
+                th4_state["daily_slots_sent_today"] = today_sent_slots
+                save_th4_state(th4_state, now_dt=now)
+            elif trigger == "th4_interval":
+                th4_state["last_interval_sent_at"] = now_iso
+                save_th4_state(th4_state, now_dt=now)
+
         # 0 ca BT >24H & 0 ca TK >72H -> bỏ qua, KHÔNG gửi tin vào nhóm
         if not messages:
             if not effective_dry_run:
-                if trigger == "th4_first_update":
-                    th4_state["first_update_sent_date"] = today_str
-                    th4_state["first_update_sent_at"] = now_iso
-                    save_th4_state(th4_state, now_dt=now)
-                elif trigger == "th4_daily_1715":
-                    th4_state["daily_slot_sent_key"] = daily_slot_key
-                    th4_state["daily_slot_sent_at"] = now_iso
-                    save_th4_state(th4_state, now_dt=now)
+                _persist_th4_trigger_state()
             _last_run_meta.update({
                 "th4_last_run_at": now_iso,
                 "th4_last_trigger": trigger,
@@ -2340,14 +2436,7 @@ def run_th4_alert_cycle(
         ok_send = status_code == 200 and bool((send_res or {}).get("ok", False))
 
         if ok_send and not effective_dry_run:
-            if trigger == "th4_first_update":
-                th4_state["first_update_sent_date"] = today_str
-                th4_state["first_update_sent_at"] = now_iso
-                save_th4_state(th4_state, now_dt=now)
-            elif trigger == "th4_daily_1715":
-                th4_state["daily_slot_sent_key"] = daily_slot_key
-                th4_state["daily_slot_sent_at"] = now_iso
-                save_th4_state(th4_state, now_dt=now)
+            _persist_th4_trigger_state()
 
         _last_run_meta.update({
             "th4_last_run_at": now_iso,
@@ -2435,17 +2524,57 @@ def _compute_next_th4_daily_dt(daily_hhmm: str, now_vn: datetime) -> datetime | 
     return target
 
 
+def compute_next_th4_run(
+    cfg: dict[str, Any],
+    now_vn: datetime,
+    last_th4_interval_mono: float = 0.0,
+    now_mono: float = 0.0,
+) -> tuple[datetime | None, str]:
+    """Tính mốc chạy TH 4 gần nhất giữa Chu kỳ N phút và các Mốc giờ tùy chọn trong ngày."""
+    if not cfg.get("th4_enabled", True):
+        return None, ""
+    candidates: list[tuple[datetime, str]] = []
+
+    if cfg.get("th4_interval_enabled", False):
+        iv_min = _clamp_int(cfg.get("th4_interval_minutes"), 120, 15, 720)
+        iv_sec = iv_min * 60
+        elapsed = (now_mono - last_th4_interval_mono) if last_th4_interval_mono > 0 else 0.0
+        rem = max(0.0, iv_sec - elapsed)
+        candidates.append((now_vn + timedelta(seconds=rem), f"Chu kỳ {iv_min} phút"))
+
+    if cfg.get("th4_daily_enabled", True):
+        for hhmm in cfg.get("th4_daily_times") or []:
+            dt_t = _compute_next_th4_daily_dt(hhmm, now_vn)
+            if dt_t is not None:
+                candidates.append((dt_t, f"Mốc {hhmm}"))
+
+    if not candidates:
+        return None, ""
+    candidates.sort(key=lambda x: x[0])
+    return candidates[0]
+
+
 def _scheduler_loop() -> None:
     last_tick = 0.0
+    last_th4_interval_mono = 0.0
+    last_th4_interval_min = 0
+
     while not _scheduler_stop_event.is_set():
         cfg = load_ton_config()
         sched_on = bool(cfg.get("schedule_enabled"))
-        th4_daily_time = str(cfg.get("th4_daily_time") or "").strip() if cfg.get("th4_enabled", True) else ""
+        th4_on = bool(cfg.get("th4_enabled", True))
+        th4_interval_on = bool(th4_on and cfg.get("th4_interval_enabled", False))
+        th4_daily_times = list(cfg.get("th4_daily_times") or []) if (th4_on and cfg.get("th4_daily_enabled", True)) else []
+        th4_sched_on = bool(th4_interval_on or th4_daily_times)
 
-        if not sched_on and not th4_daily_time:
+        if not sched_on and not th4_sched_on:
             _last_run_meta["next_schedule_at"] = None
             _last_run_meta["th4_next_daily_at"] = None
+            _last_run_meta["th4_next_run_at"] = None
+            _last_run_meta["th4_next_run_reason"] = ""
             last_tick = 0.0
+            last_th4_interval_mono = 0.0
+            last_th4_interval_min = 0
             _scheduler_wake_event.wait(timeout=30.0)
             _scheduler_wake_event.clear()
             continue
@@ -2473,31 +2602,75 @@ def _scheduler_loop() -> None:
             _last_run_meta["next_schedule_at"] = None
             last_tick = 0.0
 
-        # 2) Mốc cố định mỗi ngày cho TH 4 (mặc định 17:15 giờ VN, cửa sổ 5 phút chống lỡ nhịp)
-        if th4_daily_time:
+        # 2) Lịch TH 4 theo chu kỳ N phút (linh hoạt, không cố định)
+        if th4_interval_on:
+            th4_iv_min = _clamp_int(cfg.get("th4_interval_minutes"), 120, 15, 720)
+            th4_iv_sec = th4_iv_min * 60
+            now_mono = time.monotonic()
+            if last_th4_interval_mono == 0.0 or last_th4_interval_min != th4_iv_min:
+                last_th4_interval_mono = now_mono
+                last_th4_interval_min = th4_iv_min
+            rem_th4 = th4_iv_sec - (now_mono - last_th4_interval_mono)
+            if rem_th4 <= 0:
+                last_th4_interval_mono = time.monotonic()
+                try:
+                    run_th4_alert_cycle(trigger="th4_interval")
+                except Exception as exc:
+                    log.warning("Lỗi lịch TH 4 chu kỳ %sp: %s", th4_iv_min, exc)
+                rem_th4 = th4_iv_sec
+            wait_sec = min(wait_sec, max(1.0, rem_th4))
+        else:
+            last_th4_interval_mono = 0.0
+            last_th4_interval_min = 0
+
+        # 3) Các mốc giờ tùy chọn trong ngày cho TH 4 (cửa sổ 5 phút chống lỡ nhịp)
+        if th4_daily_times:
             now_vn = datetime.now(VN_TZ)
-            m_t = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", th4_daily_time)
-            if m_t:
+            today_str = now_vn.strftime("%Y-%m-%d")
+            th4_st = load_th4_state()
+            sent_today = set(
+                str(s) for s in (th4_st.get("daily_slots_sent_today") or []) if str(s).startswith(f"{today_str} ")
+            )
+            legacy_sk = str(th4_st.get("daily_slot_sent_key") or "")
+            if legacy_sk.startswith(f"{today_str} "):
+                sent_today.add(legacy_sk)
+            is_dry = bool(cfg.get("dry_run_mode", True))
+            for hhmm in th4_daily_times:
+                m_t = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", hhmm)
+                if not m_t:
+                    continue
                 hh, mm = int(m_t.group(1)), int(m_t.group(2))
                 slot_dt = now_vn.replace(hour=hh, minute=mm, second=0, microsecond=0)
                 delta_sec = (now_vn - slot_dt).total_seconds()
-                slot_key = f"{now_vn.strftime('%Y-%m-%d')} {th4_daily_time}"
-                is_dry = bool(cfg.get("dry_run_mode", True))
+                slot_key = f"{today_str} {hhmm}"
                 if (
                     0 <= delta_sec <= 300
-                    and load_th4_state().get("daily_slot_sent_key") != slot_key
+                    and slot_key not in sent_today
                     and (not is_dry or slot_key not in _th4_dry_daily_slots_done)
                 ):
                     try:
-                        code_t4, _ = run_th4_alert_cycle(trigger="th4_daily_1715")
+                        code_t4, _ = run_th4_alert_cycle(trigger="th4_daily", slot_hhmm=hhmm)
                         if is_dry and code_t4 == 200:
                             _th4_dry_daily_slots_done.add(slot_key)
+                        sent_today.add(slot_key)
                     except Exception as exc:
-                        log.warning("Lỗi lịch TH 4 mốc %s: %s", th4_daily_time, exc)
-                nxt_th4 = _compute_next_th4_daily_dt(th4_daily_time, datetime.now(VN_TZ))
-                _last_run_meta["th4_next_daily_at"] = nxt_th4.isoformat() if nxt_th4 else None
+                        log.warning("Lỗi lịch TH 4 mốc %s: %s", hhmm, exc)
+
+        if th4_sched_on:
+            nxt_th4, nxt_reason = compute_next_th4_run(
+                cfg,
+                datetime.now(VN_TZ),
+                last_th4_interval_mono,
+                time.monotonic(),
+            )
+            nxt_iso = nxt_th4.isoformat() if nxt_th4 else None
+            _last_run_meta["th4_next_daily_at"] = nxt_iso
+            _last_run_meta["th4_next_run_at"] = nxt_iso
+            _last_run_meta["th4_next_run_reason"] = nxt_reason
         else:
             _last_run_meta["th4_next_daily_at"] = None
+            _last_run_meta["th4_next_run_at"] = None
+            _last_run_meta["th4_next_run_reason"] = ""
 
         _scheduler_wake_event.wait(timeout=wait_sec)
         _scheduler_wake_event.clear()
@@ -2522,5 +2695,5 @@ def ensure_ton_scheduler_started() -> None:
 
 def maybe_autostart_ton_scheduler() -> None:
     cfg = load_ton_config()
-    if cfg.get("schedule_enabled") or (cfg.get("th4_enabled", True) and cfg.get("th4_daily_time")):
+    if cfg.get("schedule_enabled") or _has_th4_scheduled_trigger(cfg):
         ensure_ton_scheduler_started()

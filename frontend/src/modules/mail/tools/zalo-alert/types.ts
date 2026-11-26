@@ -232,6 +232,10 @@ export interface TonAlertConfig {
   th4_bt_hours: number
   th4_tk_hours: number
   th4_send_on_first_update: boolean
+  th4_interval_enabled: boolean
+  th4_interval_minutes: number
+  th4_daily_enabled: boolean
+  th4_daily_times: string[]
   th4_daily_time: string
   sla_minutes: number
   sla_warn_remaining_minutes: number
@@ -263,12 +267,16 @@ export interface TonAlertStatusResponse {
     first_update_sent_at?: string
     daily_slot_sent_key?: string
     daily_slot_sent_at?: string
+    daily_slots_sent_today?: string[]
+    last_interval_sent_at?: string
   }
   th4_last_run_at?: string | null
   th4_last_trigger?: string
   th4_last_sent?: number
   th4_last_error?: string
   th4_next_daily_at?: string | null
+  th4_next_run_at?: string | null
+  th4_next_run_reason?: string
 }
 
 export interface TonBranchOption {

@@ -10,6 +10,7 @@ import {
   Filter,
   ListChecks,
   Loader2,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
@@ -18,6 +19,7 @@ import {
   ShieldAlert,
   Sparkles,
   Users,
+  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -72,6 +74,10 @@ const DEFAULT_TON_CONFIG: TonAlertConfig = {
   th4_bt_hours: 24,
   th4_tk_hours: 72,
   th4_send_on_first_update: true,
+  th4_interval_enabled: false,
+  th4_interval_minutes: 120,
+  th4_daily_enabled: true,
+  th4_daily_times: ['17:15'],
   th4_daily_time: '17:15',
   sla_minutes: 120,
   sla_warn_remaining_minutes: 30,
@@ -202,6 +208,46 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [confirmMode, setConfirmMode] = useState<'th13' | 'th4'>('th13')
   const [confirmIgnoreDedup, setConfirmIgnoreDedup] = useState(false)
+  const [newTh4Time, setNewTh4Time] = useState('17:15')
+
+  const handleAddTh4Time = () => {
+    const clean = newTh4Time.trim()
+    const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(clean)
+    if (!m) {
+      toast.error('Định dạng giờ không hợp lệ (HH:MM).')
+      return
+    }
+    const norm = `${String(Number(m[1])).padStart(2, '0')}:${String(Number(m[2])).padStart(2, '0')}`
+    setCfg((prev) => {
+      const cur = prev.th4_daily_times || []
+      if (cur.includes(norm)) {
+        toast.info(`Mốc giờ ${norm} đã có trong danh sách.`)
+        return prev
+      }
+      if (cur.length >= 12) {
+        toast.error('Tối đa 12 mốc giờ trong ngày.')
+        return prev
+      }
+      const next = [...cur, norm].sort()
+      return {
+        ...prev,
+        th4_daily_enabled: true,
+        th4_daily_times: next,
+        th4_daily_time: next[0] || '',
+      }
+    })
+  }
+
+  const handleRemoveTh4Time = (t: string) => {
+    setCfg((prev) => {
+      const next = (prev.th4_daily_times || []).filter((x) => x !== t)
+      return {
+        ...prev,
+        th4_daily_times: next,
+        th4_daily_time: prev.th4_daily_enabled && next.length > 0 ? next[0] : '',
+      }
+    })
+  }
 
   const isDirty = useMemo(() => {
     if (!savedSnapshot) return false
@@ -804,7 +850,7 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
         <div className="grid gap-3 lg:grid-cols-2">
           {/* Quy tắc nghiệp vụ */}
           <div className="space-y-2 rounded-lg border border-border bg-background p-3">
-            <p className="text-xs font-bold text-foreground">Quy tắc 3 trường hợp cảnh báo (đã chốt)</p>
+            <p className="text-xs font-bold text-foreground">Quy tắc 4 trường hợp cảnh báo (đã chốt)</p>
             <div className="grid gap-2 text-xs">
               <label className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/70 px-2.5 py-1.5">
                 <span className="flex items-center gap-2">
@@ -856,63 +902,191 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                 </span>
               </label>
 
-              <div className="space-y-1.5 rounded border border-rose-500/35 bg-rose-500/5 px-2.5 py-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="flex cursor-pointer items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={cfg.th4_enabled}
-                      onChange={(e) => setCfg((p) => ({ ...p, th4_enabled: e.target.checked }))}
-                      className="h-3.5 w-3.5 accent-rose-600"
-                    />
-                    <span>
-                      <strong className="text-rose-700 dark:text-rose-400">
-                        TH 4 (Tồn BT &gt;{cfg.th4_bt_hours}H &amp; Tồn TK &gt;{cfg.th4_tk_hours}H):
-                      </strong>{' '}
-                      Tổng hợp gom theo nhân sự xử lý (tag KTV 1 lần · bỏ qua nếu 0 ca)
-                    </span>
-                  </label>
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                    <label className="inline-flex cursor-pointer items-center gap-1">
+              <div className="space-y-2 rounded border border-rose-500/35 bg-rose-500/5 px-2.5 py-2">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={cfg.th4_enabled}
+                    onChange={(e) => setCfg((p) => ({ ...p, th4_enabled: e.target.checked }))}
+                    className="h-3.5 w-3.5 accent-rose-600"
+                  />
+                  <span>
+                    <strong className="text-rose-700 dark:text-rose-400">
+                      TH 4 (Tồn BT &gt;{cfg.th4_bt_hours}H &amp; Tồn TK &gt;{cfg.th4_tk_hours}H):
+                    </strong>{' '}
+                    Tổng hợp gom theo nhân sự xử lý (tag KTV 1 lần · bỏ qua nếu 0 ca)
+                  </span>
+                </label>
+
+                {/* Lịch linh hoạt cho TH 4: 3 tùy chọn bật/tắt độc lập hoặc kết hợp */}
+                <div className={cn('space-y-2 pl-5 text-[11px]', !cfg.th4_enabled && 'opacity-55')}>
+                  {/* Tùy chọn 1: Sau lần update đầu ngày */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
                       <input
                         type="checkbox"
                         checked={cfg.th4_send_on_first_update}
                         onChange={(e) => setCfg((p) => ({ ...p, th4_send_on_first_update: e.target.checked }))}
-                        className="h-3 w-3 accent-rose-600"
+                        className="h-3.5 w-3.5 accent-rose-600"
                       />
                       <span>Sau lần update đầu ngày</span>
                     </label>
-                    <span className="inline-flex items-center gap-1">
-                      Giờ cố định:
-                      <Input
-                        type="time"
-                        value={cfg.th4_daily_time}
-                        onChange={(e) => setCfg((p) => ({ ...p, th4_daily_time: e.target.value }))}
-                        className="h-6 w-24 px-1.5 text-center text-xs font-semibold"
-                      />
+                    <span className="text-[10.5px] text-muted-foreground">
+                      (
+                      {statusData?.th4State?.first_update_sent_at
+                        ? `Đã gửi ${fmtShortTime(statusData.th4State.first_update_sent_at)}`
+                        : 'Chưa gửi hôm nay'}
+                      )
                     </span>
                   </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 pl-5 text-[10.5px] text-muted-foreground">
-                  <span>
-                    Lần update đầu ngày:{' '}
-                    <strong className="text-foreground">
-                      {statusData?.th4State?.first_update_sent_at
-                        ? `Đã gửi (${fmtShortTime(statusData.th4State.first_update_sent_at)})`
-                        : 'Chưa gửi hôm nay'}
-                    </strong>
-                  </span>
-                  <span>·</span>
-                  <span>
-                    Mốc {cfg.th4_daily_time || '17:15'}:{' '}
-                    <strong className="text-foreground">
-                      {statusData?.th4State?.daily_slot_sent_at
-                        ? `Đã gửi (${fmtShortTime(statusData.th4State.daily_slot_sent_at)})`
-                        : statusData?.th4_next_daily_at
-                          ? `Kế tiếp ${fmtShortTime(statusData.th4_next_daily_at)}`
-                          : 'Chờ đến giờ'}
-                    </strong>
-                  </span>
+
+                  {/* Tùy chọn 2: Lịch định kỳ theo chu kỳ N phút (không cố định giờ) */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={cfg.th4_interval_enabled}
+                        onChange={(e) => setCfg((p) => ({ ...p, th4_interval_enabled: e.target.checked }))}
+                        className="h-3.5 w-3.5 accent-rose-600"
+                      />
+                      <span>Định kỳ mỗi</span>
+                    </label>
+                    <Input
+                      type="number"
+                      min={15}
+                      max={720}
+                      step={15}
+                      value={cfg.th4_interval_minutes}
+                      onChange={(e) =>
+                        setCfg((p) => ({
+                          ...p,
+                          th4_interval_minutes: Math.max(15, Math.min(720, Number(e.target.value) || 120)),
+                        }))
+                      }
+                      className="h-6 w-16 px-1.5 text-center text-xs font-semibold"
+                    />
+                    <span className="text-muted-foreground">phút</span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[
+                        { m: 30, label: '30p' },
+                        { m: 60, label: '1h' },
+                        { m: 120, label: '2h' },
+                        { m: 180, label: '3h' },
+                      ].map((preset) => (
+                        <button
+                          key={preset.m}
+                          type="button"
+                          onClick={() =>
+                            setCfg((p) => ({
+                              ...p,
+                              th4_interval_enabled: true,
+                              th4_interval_minutes: preset.m,
+                            }))
+                          }
+                          className={cn(
+                            'rounded border px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors',
+                            cfg.th4_interval_enabled && cfg.th4_interval_minutes === preset.m
+                              ? 'border-rose-600 bg-rose-600 text-white'
+                              : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                          )}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Tùy chọn 3: Nhiều mốc giờ tùy chỉnh trong ngày */}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
+                        <input
+                          type="checkbox"
+                          checked={cfg.th4_daily_enabled}
+                          onChange={(e) => {
+                            const checked = e.target.checked
+                            setCfg((p) => ({
+                              ...p,
+                              th4_daily_enabled: checked,
+                              th4_daily_time: checked && (p.th4_daily_times || []).length > 0 ? p.th4_daily_times[0] : '',
+                            }))
+                          }}
+                          className="h-3.5 w-3.5 accent-rose-600"
+                        />
+                        <span>Theo mốc giờ trong ngày:</span>
+                      </label>
+                      <Input
+                        type="time"
+                        value={newTh4Time}
+                        onChange={(e) => setNewTh4Time(e.target.value)}
+                        className="h-7 w-32 px-2 text-xs font-semibold"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleAddTh4Time}
+                        className="h-7 gap-1 px-2 text-[11px] font-semibold"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Thêm mốc
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(cfg.th4_daily_times || []).map((t) => (
+                        <span
+                          key={t}
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold',
+                            cfg.th4_daily_enabled
+                              ? 'border-rose-300 bg-rose-100/80 text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300'
+                              : 'border-border bg-muted text-muted-foreground line-through'
+                          )}
+                        >
+                          <Clock className="h-2.5 w-2.5" />
+                          {t}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTh4Time(t)}
+                            className="ml-0.5 rounded-full hover:text-destructive"
+                            aria-label={`Xóa mốc ${t}`}
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        </span>
+                      ))}
+                      {(cfg.th4_daily_times || []).length === 0 && (
+                        <span className="text-[10.5px] italic text-muted-foreground">
+                          Chưa đặt mốc giờ cố định nào.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Trạng thái lịch chạy kế tiếp */}
+                  <div className="flex flex-wrap items-center gap-2 border-t border-rose-500/20 pt-1 text-[10.5px] text-muted-foreground">
+                    <span>
+                      Kế tiếp:{' '}
+                      <strong className="text-foreground">
+                        {statusData?.th4_next_run_at || statusData?.th4_next_daily_at
+                          ? `${fmtShortTime(statusData.th4_next_run_at || statusData.th4_next_daily_at)}${
+                              statusData.th4_next_run_reason ? ` (${statusData.th4_next_run_reason})` : ''
+                            }`
+                          : cfg.th4_interval_enabled || (cfg.th4_daily_enabled && (cfg.th4_daily_times?.length || 0) > 0)
+                            ? 'Bấm Lưu cấu hình để áp dụng'
+                            : 'Đang tắt lịch định kỳ'}
+                      </strong>
+                    </span>
+                    {statusData?.th4_last_run_at && (
+                      <>
+                        <span>·</span>
+                        <span>
+                          Chạy gần nhất:{' '}
+                          <strong className="text-foreground">{fmtShortTime(statusData.th4_last_run_at)}</strong>
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

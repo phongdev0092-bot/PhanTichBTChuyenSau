@@ -586,6 +586,96 @@ class TestTonBaoTriAlertEngine(unittest.TestCase):
             self.assertEqual(res5["sent"], 1)
             self.assertEqual(len(calls), 3)
 
+    def test_09_th4_flexible_interval_and_multi_daily_slots(self):
+        # 1) Lưu cấu hình TH 4 linh hoạt: chu kỳ 60p + 3 mốc giờ trong ngày
+        saved = ton.save_ton_config({
+            "th4_enabled": True,
+            "th4_interval_enabled": True,
+            "th4_interval_minutes": 60,
+            "th4_daily_enabled": True,
+            "th4_daily_times": ["17:15", "9:00", "14:00", "09:00"],
+        })
+        self.assertTrue(saved["th4_interval_enabled"])
+        self.assertEqual(saved["th4_interval_minutes"], 60)
+        self.assertTrue(saved["th4_daily_enabled"])
+        self.assertEqual(saved["th4_daily_times"], ["09:00", "14:00", "17:15"])
+        self.assertEqual(saved["th4_daily_time"], "09:00")
+
+        # 2) compute_next_th4_run chọn mốc gần nhất giữa chu kỳ 60p và các mốc giờ trong ngày
+        now_1340 = datetime(2026, 11, 25, 13, 40, 0, tzinfo=VN_TZ)
+        nxt_dt, nxt_reason = ton.compute_next_th4_run(saved, now_1340, last_th4_interval_mono=100.0, now_mono=100.0)
+        self.assertEqual(nxt_dt, datetime(2026, 11, 25, 14, 0, 0, tzinfo=VN_TZ))
+        self.assertEqual(nxt_reason, "Mốc 14:00")
+
+        # Nếu tắt các mốc giờ cố định -> chỉ còn chu kỳ 60 phút
+        only_iv = {**saved, "th4_daily_enabled": False}
+        nxt_dt2, nxt_reason2 = ton.compute_next_th4_run(only_iv, now_1340, last_th4_interval_mono=100.0, now_mono=100.0)
+        self.assertEqual(nxt_dt2, datetime(2026, 11, 25, 14, 40, 0, tzinfo=VN_TZ))
+        self.assertIn("60 phút", nxt_reason2)
+
+        # 3) Nhiều mốc giờ trong cùng 1 ngày đều chạy đúng 1 lần/mốc + chu kỳ interval chạy độc lập
+        ton.reset_th4_state()
+        overdue_bt = [_make_row("SGHBT300", nhan_su="an.nm", tg_tao="23/11/2026 08:00:00")]
+        calls: list[dict] = []
+
+        def _fake_sidecar(method, path, body, timeout):
+            calls.append({"body": body})
+            return 200, {"ok": True, "sent": len((body or {}).get("messages") or [])}
+
+        with patch.object(ton, "_sidecar_caller", _fake_sidecar):
+            # Mốc 09:00 -> gửi
+            c1, r1 = ton.run_th4_alert_cycle(
+                trigger="th4_daily",
+                slot_hhmm="09:00",
+                dry_run_override=False,
+                bt_rows_override=overdue_bt,
+                tk_rows_override=[],
+                member_ctx_override=self.member_ctx,
+                now_dt=datetime(2026, 11, 25, 9, 0, 0, tzinfo=VN_TZ),
+            )
+            self.assertEqual(c1, 200)
+            self.assertEqual(r1["sent"], 1)
+
+            # Gọi lại mốc 09:00 cùng ngày -> bỏ qua
+            c1_dup, r1_dup = ton.run_th4_alert_cycle(
+                trigger="th4_daily",
+                slot_hhmm="09:00",
+                dry_run_override=False,
+                bt_rows_override=overdue_bt,
+                tk_rows_override=[],
+                member_ctx_override=self.member_ctx,
+                now_dt=datetime(2026, 11, 25, 9, 2, 0, tzinfo=VN_TZ),
+            )
+            self.assertEqual(c1_dup, 200)
+            self.assertEqual(r1_dup.get("skipped"), "ALREADY_SENT_DAILY_SLOT_TODAY")
+
+            # Mốc 14:00 cùng ngày -> vẫn gửi!
+            c2, r2 = ton.run_th4_alert_cycle(
+                trigger="th4_daily",
+                slot_hhmm="14:00",
+                dry_run_override=False,
+                bt_rows_override=overdue_bt,
+                tk_rows_override=[],
+                member_ctx_override=self.member_ctx,
+                now_dt=datetime(2026, 11, 25, 14, 0, 0, tzinfo=VN_TZ),
+            )
+            self.assertEqual(c2, 200)
+            self.assertEqual(r2["sent"], 1)
+
+            # Chu kỳ th4_interval -> gửi độc lập và ghi last_interval_sent_at
+            c3, r3 = ton.run_th4_alert_cycle(
+                trigger="th4_interval",
+                dry_run_override=False,
+                bt_rows_override=overdue_bt,
+                tk_rows_override=[],
+                member_ctx_override=self.member_ctx,
+                now_dt=datetime(2026, 11, 25, 15, 0, 0, tzinfo=VN_TZ),
+            )
+            self.assertEqual(c3, 200)
+            self.assertEqual(r3["sent"], 1)
+            self.assertTrue(bool(ton.load_th4_state().get("last_interval_sent_at")))
+            self.assertEqual(len(calls), 3)
+
 
 class TestTonBaoTriAlertApi(unittest.TestCase):
     def setUp(self):
