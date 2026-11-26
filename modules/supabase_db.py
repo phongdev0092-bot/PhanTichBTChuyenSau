@@ -1154,6 +1154,13 @@ def import_records(table_name: str, records: list[dict]) -> tuple[bool, str, int
             elif resp.status_code == 404:
                 return False, f"❌ Lỗi 404: Bảng '{table_name}' chưa được tạo trên Supabase của bạn.", total_inserted
             elif resp.status_code == 401:
+                body_low = (resp.text or "").lower()
+                if "row-level security" in body_low or "42501" in body_low:
+                    return (
+                        False,
+                        f"❌ Lỗi 401 (RLS 42501): Bảng '{table_name}' đang bật Row Level Security nhưng chưa mở quyền ghi trên Supabase. Chạy: ALTER TABLE public.{table_name} DISABLE ROW LEVEL SECURITY;",
+                        total_inserted,
+                    )
                 return False, "❌ Lỗi 401 Unauthorized: Khóa Supabase API Key không có quyền ghi.", total_inserted
             else:
                 return False, f"Lỗi Supabase HTTP {resp.status_code}: {resp.text[:150]}", total_inserted

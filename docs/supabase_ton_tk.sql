@@ -23,8 +23,10 @@ CREATE INDEX IF NOT EXISTS idx_ton_tk_created_at ON public.ton_tk (created_at DE
 CREATE INDEX IF NOT EXISTS idx_ton_tk_chi_nhanh_lower ON public.ton_tk ((data->>'chi_nhanh'));
 CREATE INDEX IF NOT EXISTS idx_ton_tk_chi_nhanh_vn ON public.ton_tk ((data->>'Chi nhánh'));
 
--- Cấp quyền tương đồng với bảng `public.ton_bao_tri` đang dùng qua Supabase REST API.
--- (Nếu bạn đang bật RLS trên project này, vui lòng tạo policy tương ứng cho role được phép.)
+-- Cấp quyền & tắt RLS để đồng bộ với bảng `public.ton_bao_tri` đang dùng qua Supabase REST API.
+-- (Nếu dự án của bạn bật RLS bằng event trigger, câu lệnh DISABLE bên dưới sẽ mở quyền đọc/ghi/xóa;
+--  hoặc nếu muốn giữ RLS bật, thay bằng CREATE POLICY FOR ALL TO anon, authenticated USING (true) WITH CHECK (true).)
+ALTER TABLE public.ton_tk DISABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.ton_tk TO anon, authenticated, service_role;
 GRANT USAGE, SELECT ON SEQUENCE public.ton_tk_id_seq TO anon, authenticated, service_role;
 
