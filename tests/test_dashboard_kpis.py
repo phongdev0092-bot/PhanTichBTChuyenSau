@@ -294,6 +294,42 @@ class TestDashboardKpis(unittest.TestCase):
             self.assertEqual(r_xlsx_ph.status_code, 200)
             self.assertTrue(r_xlsx_ph.data.startswith(b"PK"))
 
+    def test_04_hr_reads_only_employee_sheet_and_strips_pii(self):
+        fake_headers = [
+            "STT", "Vùng", "Đối tác", "Block", "Họ Tên NV", "Mã NV", "Inside Account",
+            "Password", "CMND", "Địa chỉ", "Email", "Số điện thoại",
+            "Tình trạng Tài khoản", "Tình trạng Hợp đồng", "Chức danh",
+            "Tính lương", "Họ tên Đội trưởng",
+        ]
+        fake_rows = [
+            [
+                "1", "SG01", "Phương Nam-01", "Phuong Long Truong-001", "Nguyen Van A", "100001", "PNC01.NVA",
+                "SECRET_PW", "012345678901", "123 Street", "nva@fpt.net", "0909123456",
+                "Active", "Chính thức", "KTV",
+                "20000000", "Nguyễn Hồng Phong",
+            ]
+        ]
+        with patch.object(
+            kpi_svc.dashboard_ops_service,
+            "fetch_google_sheet_table",
+            return_value=(fake_headers, fake_rows, 1700000000.0),
+        ) as mock_fetch:
+            df = kpi_svc._fetch_hr_from_sheet_readonly(force=True)
+
+        mock_fetch.assert_called_once_with(
+            "17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY",
+            "32204814",
+            force=True,
+            ttl=300,
+        )
+        self.assertEqual(len(df), 1)
+        self.assertEqual(df.iloc[0]["Vùng"], "SG01")
+        self.assertEqual(df.iloc[0]["Inside Account"], "PNC01.NVA")
+        self.assertEqual(df.iloc[0]["Họ tên Đội trưởng"], "Nguyễn Hồng Phong")
+        # Tuyệt đối không chứa bất kỳ cột PII nhạy cảm nào
+        for forbidden in ("Password", "CMND", "Địa chỉ", "Email", "Số điện thoại", "Tính lương"):
+            self.assertNotIn(forbidden, df.columns)
+
 
 if __name__ == "__main__":
     unittest.main()

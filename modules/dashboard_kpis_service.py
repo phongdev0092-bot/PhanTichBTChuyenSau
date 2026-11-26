@@ -2,9 +2,12 @@
 dashboard_kpis_service.py — Dịch vụ KPIs Tổng Quan (CHỈ ĐỌC) cho phân hệ Dashboard NextSu Ai.
 
 Nguồn dữ liệu (100% chỉ đọc SELECT / GET, tuyệt đối không ghi/xóa DB hay chạm D:\\Tool KPI):
-1. PostgreSQL chung (`DEFAULT_DB_URL`): bảng `hr` (chỉ SELECT cột nghiệp vụ không nhạy cảm),
-   `tk`, `bt`, `cll30n`.
-2. Google Sheet KPI Dịch Vụ (Chăm sóc khách hàng — Công nợ & Rời mạng): `KPI_DICH_VU_SHEET_ID` / GID.
+1. Thông tin Nhân sự (`Vùng / Đối tác / Block / Họ Tên NV / Mã NV / Inside Account / Đội trưởng`):
+   đọc DUY NHẤT từ Google Sheet `MOBILE_APP_EMPLOYEE_SHEET_ID`
+   (`17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY`, GID `32204814`) — chỉ trích xuất cột nghiệp vụ,
+   loại bỏ hoàn toàn cột PII (`Password`, `CMND`, `Địa chỉ`, `Số điện thoại`, `Tính lương`...).
+2. Dữ liệu phiếu hoàn tất (`tk`, `bt`, `cll30n`): chỉ SELECT cột nghiệp vụ từ PostgreSQL `DEFAULT_DB_URL`.
+3. Google Sheet KPI Dịch Vụ (Chăm sóc khách hàng — Công nợ & Rời mạng): `KPI_DICH_VU_SHEET_ID` / GID.
 
 Bảo toàn 100% công thức, điều kiện loại trừ và ngưỡng PASS từ Tool KPI:
 - `tk_valid`: loại Gsafe (`SHĐ` bắt đầu `SGG` & gói `offnet`), loại `Swap`, loại `Prepaid Wifi`.
@@ -32,7 +35,7 @@ import pandas as pd
 import requests
 
 import config
-from modules import supabase_db
+from modules import dashboard_ops_service, supabase_db
 
 log = logging.getLogger("dashboard_kpis")
 
@@ -59,13 +62,22 @@ _NATIVE_UNDERSCORE_COLS = frozenset({
     "is_clpn7n_tk",
 })
 
-# Chỉ SELECT đúng các cột cần cho KPI — tuyệt đối KHÔNG đọc cột PII nhạy cảm trên bảng `hr`
-# (Password, CMND, Địa_chỉ, Số_điện_thoại, Tính_lương, Loại_HĐLĐ, Tọa_độ).
+# Chỉ trích xuất đúng các cột nghiệp vụ cần cho KPI — tuyệt đối KHÔNG giữ cột PII nhạy cảm
+# (Password, CMND, Địa chỉ, Số điện thoại, Tính lương, Loại HĐLĐ, Tọa độ).
+_HR_SAFE_COLS: tuple[str, ...] = (
+    "Vùng",
+    "Đối tác",
+    "Block",
+    "Họ Tên NV",
+    "Mã NV",
+    "Inside Account",
+    "Tình trạng Tài khoản",
+    "Tình trạng Hợp đồng",
+    "Chức danh",
+    "Họ tên Đội trưởng",
+)
+
 _TABLE_SAFE_ALLOWLIST: dict[str, set[str]] = {
-    "hr": {
-        "Vùng", "Đối tác", "Block", "Họ Tên NV", "Mã NV", "Inside Account",
-        "Tình trạng Tài khoản", "Tình trạng Hợp đồng", "Chức danh", "Họ tên Đội trưởng",
-    },
     "tk": {
         "Số hợp đồng", "Số HĐ", "Tên khách hàng", "Tên KH", "Gói dịch vụ",
         "Loại giao dịch", "TG tạo PTC", "Ngày hoàn tất PTC", "TG hoàn tất PTC",
@@ -605,10 +617,44 @@ def _apply_loaded_frames(
     return _state
 
 
-def _fetch_all_from_pg_readonly() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def _fetch_hr_from_sheet_readonly(force: bool = False) -> pd.DataFrame:
+    """
+    Đọc thông tin Nhân sự DUY NHẤT từ Google Sheet:
+      ID: 17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY
+      GID: 32204814
+    Chỉ giữ lại các cột nghiệp vụ không nhạy cảm trong `_HR_SAFE_COLS`.
+    """
+    sheet_id = getattr(config, "MOBILE_APP_EMPLOYEE_SHEET_ID", "") or "17QLc9SlfpPPrR-d1R2BkBxA7DmCI5ZCuhmQffP5F6pY"
+    gid = getattr(config, "MOBILE_APP_EMPLOYEE_SHEET_GID", "") or "32204814"
+    headers, rows, _ = dashboard_ops_service.fetch_google_sheet_table(sheet_id, gid, force=force, ttl=300)
+    if not headers or not rows:
+        return pd.DataFrame(columns=list(_HR_SAFE_COLS))
+
+    norm_headers = [_nfc(h).lower() for h in headers]
+    col_indices: dict[str, int | None] = {}
+    for col in _HR_SAFE_COLS:
+        target = _nfc(col).lower()
+        col_indices[col] = norm_headers.index(target) if target in norm_headers else None
+
+    records: list[dict[str, str]] = []
+    for row in rows:
+        rec: dict[str, str] = {}
+        has_any = False
+        for col in _HR_SAFE_COLS:
+            idx = col_indices[col]
+            val = _nfc(row[idx]) if (idx is not None and idx < len(row)) else ""
+            rec[col] = val
+            if val:
+                has_any = True
+        if has_any:
+            records.append(rec)
+    return pd.DataFrame(records, columns=list(_HR_SAFE_COLS))
+
+
+def _fetch_all_from_pg_readonly(force_sheet: bool = True) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    hr_raw = _fetch_hr_from_sheet_readonly(force=force_sheet)
     conn = supabase_db._get_bt_pg_connection("SG01", connect_timeout=12)
     try:
-        hr_raw = _read_pg_table_readonly(conn, "hr")
         tk_raw = _read_pg_table_readonly(conn, "tk")
         bt_raw = _read_pg_table_readonly(conn, "bt")
         cll_raw = _read_pg_table_readonly(conn, "cll30n")
