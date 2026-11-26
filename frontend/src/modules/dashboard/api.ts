@@ -1,6 +1,10 @@
 import type {
+  KpiAutoImportConfig,
+  KpiAutoImportStatusResponse,
+  KpiAutoImportTargetResult,
   KpiClpn7nItem,
   KpiEmployeeDetailsResponse,
+  KpiImportTarget,
   KpiOptionsResponse,
   KpiReportResponse,
   LichTrucAutoUpdateConfig,
@@ -241,4 +245,66 @@ export function getKpiExportUrl(mode: 'all' | 'phuong', filters: KpiReportFilter
   const qs = buildKpiQuery({ ...filters, force: false })
   qs.set('mode', mode)
   return `/api/dashboard/kpis/export?${qs.toString()}`
+}
+
+export async function fetchKpiAutoImportStatus(): Promise<KpiAutoImportStatusResponse> {
+  const res = await fetch('/api/dashboard/kpis/auto-import/status', {
+    credentials: 'include',
+    cache: 'no-store',
+  })
+  return readJson<KpiAutoImportStatusResponse>(res, 'Không lấy được trạng thái Auto Đổ Data KPI')
+}
+
+export async function saveKpiAutoImportConfig(
+  patch: Partial<KpiAutoImportConfig>
+): Promise<KpiAutoImportStatusResponse> {
+  const res = await fetch('/api/dashboard/kpis/auto-import/config', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  return readJson<KpiAutoImportStatusResponse>(res, 'Không lưu được cấu hình lịch định kỳ KPI')
+}
+
+export async function runKpiAutoImportNow(payload: {
+  partner?: string
+  includeTk?: boolean
+  includeBt?: boolean
+  includeCll30n?: boolean
+  startDate?: string
+  endDate?: string
+}): Promise<KpiAutoImportStatusResponse> {
+  const res = await fetch('/api/dashboard/kpis/auto-import/run', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  return readJson<KpiAutoImportStatusResponse>(res, 'Không khởi chạy được Auto Đổ Data KPI')
+}
+
+export async function cancelKpiAutoImport(): Promise<KpiAutoImportStatusResponse> {
+  const res = await fetch('/api/dashboard/kpis/auto-import/cancel', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  return readJson<KpiAutoImportStatusResponse>(res, 'Không dừng được tiến trình Auto Đổ Data KPI')
+}
+
+export async function uploadKpiDatasetFile(
+  target: KpiImportTarget,
+  file: File
+): Promise<KpiAutoImportTargetResult> {
+  const form = new FormData()
+  form.append('target', target)
+  form.append('file', file)
+  const res = await fetch('/api/dashboard/kpis/auto-import/upload', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  })
+  return readJson<KpiAutoImportTargetResult>(res, 'Không import được file dữ liệu KPI')
 }

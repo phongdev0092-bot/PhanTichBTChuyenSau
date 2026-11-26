@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   Building2,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
   ClipboardList,
@@ -24,6 +25,7 @@ import {
   Wallet,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
@@ -38,6 +40,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
+  fetchKpiAutoImportStatus,
   fetchKpiClpn7nTkList,
   fetchKpiEmployeeDetails,
   fetchKpiOptions,
@@ -45,7 +48,11 @@ import {
   getKpiExportUrl,
   refreshKpiDichVu,
 } from './api'
+import { KpiAutoImportModal, type KpiImportModalTab } from './KpiAutoImportModal'
 import type {
+  KpiAutoImportConfig,
+  KpiAutoImportHistoryItem,
+  KpiAutoImportState,
   KpiClpn7nItem,
   KpiEmployeeDetailsResponse,
   KpiEmployeeRow,
@@ -308,6 +315,14 @@ const KpisTongQuanTab: React.FC = () => {
   const [empLoading, setEmpLoading] = useState(false)
   const [empDetails, setEmpDetails] = useState<KpiEmployeeDetailsResponse | null>(null)
 
+  // Auto Đổ Data KPIs & Lịch định kỳ (chỉ hiển thị nếu Chức danh trên Sheet hợp lệ)
+  const [importModalOpen, setImportModalOpen] = useState(false)
+  const [importModalTab, setImportModalTab] = useState<KpiImportModalTab>('auto')
+  const [autoImportConfig, setAutoImportConfig] = useState<KpiAutoImportConfig | null>(null)
+  const [autoImportState, setAutoImportState] = useState<KpiAutoImportState | null>(null)
+  const [autoImportHistory, setAutoImportHistory] = useState<KpiAutoImportHistoryItem[]>([])
+  const lastCompletedTsRef = useRef<number>(0)
+
   const abortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
@@ -327,6 +342,32 @@ const KpisTongQuanTab: React.FC = () => {
   useEffect(() => {
     void loadOptions(false)
   }, [loadOptions])
+
+  const canImportKpi = Boolean(options?.can_import)
+
+  const loadAutoImportStatus = useCallback(async () => {
+    if (!canImportKpi) return
+    try {
+      const res = await fetchKpiAutoImportStatus()
+      if (res.config) setAutoImportConfig(res.config)
+      if (res.state) setAutoImportState(res.state)
+      if (Array.isArray(res.history)) setAutoImportHistory(res.history)
+    } catch {
+      // Im lặng khi poll nền
+    }
+  }, [canImportKpi])
+
+  useEffect(() => {
+    if (canImportKpi) {
+      void loadAutoImportStatus()
+    }
+  }, [canImportKpi, loadAutoImportStatus])
+
+  const openImportModal = (tab: KpiImportModalTab) => {
+    setImportModalTab(tab)
+    setImportModalOpen(true)
+    void loadAutoImportStatus()
+  }
 
   const currentFilters = useMemo(
     () => ({
@@ -372,6 +413,32 @@ const KpisTongQuanTab: React.FC = () => {
     void loadReport(false)
     return () => abortRef.current?.abort()
   }, [loadReport])
+
+  // Poll trạng thái Auto Đổ Data KPI khi đang chạy hoặc đang mở modal; tự tải lại báo cáo khi đổ xong
+  useEffect(() => {
+    if (!canImportKpi) return
+    const isRunning = Boolean(autoImportState?.running)
+    if (!isRunning && !importModalOpen) return
+    const ms = isRunning ? 2500 : 12000
+    const timer = window.setInterval(() => {
+      void loadAutoImportStatus()
+    }, ms)
+    return () => window.clearInterval(timer)
+  }, [canImportKpi, autoImportState?.running, importModalOpen, loadAutoImportStatus])
+
+  useEffect(() => {
+    const ts = autoImportState?.lastCompletedTs || 0
+    if (ts > 0 && lastCompletedTsRef.current > 0 && ts > lastCompletedTsRef.current) {
+      void loadOptions(false)
+      void loadReport(false)
+      if (autoImportState?.lastStatus === 'done') {
+        toast.success(autoImportState.message || 'Auto Đổ Data KPI hoàn tất!')
+      }
+    }
+    if (ts > 0) {
+      lastCompletedTsRef.current = ts
+    }
+  }, [autoImportState?.lastCompletedTs, autoImportState?.lastStatus, autoImportState?.message, loadOptions, loadReport])
 
   // Cascading Phường & Block theo Đội Trưởng đã chọn
   const filteredBlocksByLead = useMemo(() => {
@@ -1151,6 +1218,46 @@ const KpisTongQuanTab: React.FC = () => {
               <RefreshCw className={cn('h-3.5 w-3.5', refreshingDb && 'animate-spin')} />
               Làm mới DB
             </Button>
+            {canImportKpi && (
+              <>
+                <Button
+                  size="sm"
+                  className={cn(
+                    'h-7 gap-1 px-2.5 text-xs font-bold text-white',
+                    autoImportState?.running
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                  )}
+                  onClick={() => openImportModal('auto')}
+                >
+                  {autoImportState?.running ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Zap className="h-3.5 w-3.5" />
+                  )}
+                  {autoImportState?.running
+                    ? `Đang đổ (${autoImportState.percent}%)`
+                    : 'Auto Đổ Data'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className={cn(
+                    'h-7 gap-1 px-2.5 text-xs font-bold',
+                    autoImportConfig?.intervalEnabled || autoImportConfig?.dailyEnabled
+                      ? 'border-emerald-400 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                      : 'text-foreground'
+                  )}
+                  onClick={() => openImportModal('schedule')}
+                >
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  Lịch định kỳ
+                  {(autoImportConfig?.intervalEnabled || autoImportConfig?.dailyEnabled) && (
+                    <span className="ml-0.5 inline-block h-2 w-2 rounded-full bg-emerald-500" />
+                  )}
+                </Button>
+              </>
+            )}
           </div>
         </div>
 
@@ -2276,6 +2383,25 @@ const KpisTongQuanTab: React.FC = () => {
           )}
         </DialogContent>
       </Dialog>
+
+      {/* ── MODAL AUTO ĐỔ DATA KPIs (INSIDE) & LỊCH ĐỊNH KỲ ── */}
+      {canImportKpi && (
+        <KpiAutoImportModal
+          open={importModalOpen}
+          initialTab={importModalTab}
+          onOpenChange={setImportModalOpen}
+          config={autoImportConfig}
+          state={autoImportState}
+          history={autoImportHistory}
+          counts={options?.counts}
+          userChucDanh={options?.user_chuc_danh}
+          onRefreshStatus={loadAutoImportStatus}
+          onAfterManualUpload={async () => {
+            await loadOptions(false)
+            await loadReport(false)
+          }}
+        />
+      )}
     </div>
   )
 }

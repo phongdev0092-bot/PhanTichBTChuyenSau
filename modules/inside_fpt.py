@@ -740,6 +740,109 @@ def navigate_to_trien_khai() -> tuple[bool, str]:
     return False, "❌ Không tìm thấy tab TRIỂN KHAI trong Thông tin chung"
 
 
+def navigate_to_bao_cao() -> tuple[bool, str]:
+    """
+    Điều hướng đến: Inside New V5 → Hỗ trợ kỹ thuật → Báo cáo (cùng nhánh dưới Thông tin chung).
+    Dùng cho Auto Đổ Data KPIs Tổng Quan (tk, bt, cll30n).
+    """
+    d = _inside_driver
+    if not d:
+        return False, "❌ Driver chưa được khởi động"
+
+    _log("Điều hướng đến trang Inside New V5 → Hỗ trợ kỹ thuật → Báo cáo...")
+    try:
+        cur_url = (d.current_url or "").lower()
+        if "default.asp" not in cur_url:
+            inside_url = getattr(config, "INSIDE_FPT_URL", "http://inside.fpt.net")
+            d.get(inside_url)
+            time.sleep(2)
+    except Exception:
+        pass
+
+    if not _switch_to_menu_frame(d, timeout=20):
+        _log("⚠️ Không tìm thấy Frame Menu (Left.Asp), thử tiếp tục...", "warning")
+
+    # Bước 1: Mở 'Inside New V5'
+    try:
+        for a in d.find_elements(By.TAG_NAME, "a"):
+            if "Inside New V5" in (a.text or ""):
+                d.execute_script("arguments[0].click();", a)
+                break
+    except Exception as e:
+        _log(f"Lỗi bấm menu 'Inside New V5': {e}", "warning")
+    time.sleep(1.0)
+
+    # Bước 2: Mở 'Hỗ trợ kỹ thuật' (ngay dưới Inside New V5)
+    try:
+        d.execute_script("""
+            var links = Array.prototype.slice.call(document.querySelectorAll('a'));
+            var v5 = links.find(function(a){ return (a.textContent || '').indexOf('Inside New V5') >= 0; });
+            var v5Top = v5 ? v5.getBoundingClientRect().top : -1;
+            var cand = null;
+            for (var i = 0; i < links.length; i++) {
+                var a = links[i];
+                var t = (a.textContent || '').trim();
+                if (t.indexOf('Hỗ trợ kỹ thuật') >= 0 && a.offsetWidth > 0 && a.offsetHeight > 0) {
+                    if (v5Top < 0 || a.getBoundingClientRect().top >= v5Top) {
+                        cand = a;
+                        break;
+                    }
+                }
+            }
+            if (!cand) {
+                cand = links.find(function(a){ return a.offsetWidth > 0 && (a.textContent || '').indexOf('Hỗ trợ kỹ thuật') >= 0; });
+            }
+            if (cand) cand.click();
+        """)
+    except Exception as e:
+        _log(f"Lỗi bấm menu 'Hỗ trợ kỹ thuật': {e}", "warning")
+    time.sleep(1.2)
+
+    # Bước 3: Bấm đúng 'Báo cáo' nằm ngay dưới 'Thông tin chung' (tránh bấm nhầm 'Báo cáo' ở nhánh gốc phía trên)
+    clicked_bc = False
+    end_bc = time.time() + 15
+    while time.time() < end_bc and not clicked_bc:
+        try:
+            clicked_bc = bool(d.execute_script("""
+                var links = Array.prototype.slice.call(document.querySelectorAll('a'));
+                var norm = function(s){ return (s || '').replace(/\\s+/g, ' ').trim().toLowerCase(); };
+                var visLinks = links.filter(function(a){ return a.offsetWidth > 0 && a.offsetHeight > 0; });
+                var ttc = visLinks.find(function(a){ return norm(a.textContent) === 'thông tin chung'; });
+                var ttcTop = ttc ? ttc.getBoundingClientRect().top : -1;
+                var bcLinks = visLinks.filter(function(a){
+                    var t = norm(a.textContent);
+                    return t === 'báo cáo' || t === 'bao cao';
+                });
+                var chosen = null;
+                if (ttcTop >= 0) {
+                    var below = bcLinks.filter(function(a){ return a.getBoundingClientRect().top >= ttcTop; });
+                    below.sort(function(a, b){ return a.getBoundingClientRect().top - b.getBoundingClientRect().top; });
+                    if (below.length > 0) chosen = below[0];
+                }
+                if (!chosen && bcLinks.length > 0) {
+                    chosen = bcLinks[bcLinks.length - 1];
+                }
+                if (chosen) {
+                    chosen.scrollIntoView({block: 'center'});
+                    chosen.click();
+                    return true;
+                }
+                return false;
+            """))
+        except Exception as e:
+            _log(f"Thử bấm menu 'Báo cáo': {e}", "warning")
+        if not clicked_bc:
+            time.sleep(0.8)
+
+    if not clicked_bc:
+        return False, "❌ Không tìm thấy mục 'Báo cáo' dưới Inside New V5 → Hỗ trợ kỹ thuật"
+
+    time.sleep(4.0)
+    _switch_to_content_frame(d, timeout=15)
+    _log("✅ Đã mở trang Inside New V5 → Hỗ trợ kỹ thuật → Báo cáo!")
+    return True, "✅ Đã điều hướng đến trang Báo cáo Inside"
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  GHI CHÚ VÀO HỢP ĐỒNG
 # ─────────────────────────────────────────────────────────────────────────────

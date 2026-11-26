@@ -1565,3 +1565,106 @@ def build_kpi_excel_bytes(
             max_len = max(len(str(c.value or "")) for c in col_cells)
             ws.column_dimensions[col_cells[0].column_letter].width = min(42, max(10, max_len + 3))
     return buf.getvalue(), filename
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  PHÂN QUYỀN IMPORT KPIS THEO CỘT "CHỨC DANH" TRÊN GOOGLE SHEET NHÂN SỰ
+# ─────────────────────────────────────────────────────────────────────────────
+ALLOWED_KPI_IMPORT_CHUC_DANH: frozenset[str] = frozenset({
+    "đội trưởng triển khai bảo trì",
+    "ql quản lý đối tác",
+})
+
+
+def _norm_title(val: Any) -> str:
+    return " ".join(_nfc(val).split()).lower()
+
+
+def _norm_ma_nv(val: Any) -> str:
+    s = _nfc(val).upper()
+    if s.endswith(".0") and s[:-2].isdigit():
+        s = s[:-2]
+    stripped = s.lstrip("0")
+    return stripped if stripped else s
+
+
+def resolve_user_chuc_danh(
+    email: str = "",
+    name: str = "",
+    ma_nv: str = "",
+) -> tuple[str, bool]:
+    """Tra cứu cột `Chức danh` từ Sheet Nhân sự (`17QLc9...`, GID `32204814`).
+
+    Trả về `(chuc_danh_hien_thi, can_import)` trong đó `can_import=True`
+    CHỈ KHI Chức danh là `Đội trưởng Triển khai bảo trì` hoặc `QL Quản lý đối tác`.
+    """
+    resolved_ma_nv = str(ma_nv or "").strip()
+    resolved_name = str(name or "").strip()
+
+    if email and (not resolved_ma_nv or not resolved_name):
+        try:
+            from modules import auth_app
+            norm_em = auth_app.normalize_email(email)
+            rec = (auth_app.get_directory() or {}).get(norm_em)
+            if rec:
+                if not resolved_ma_nv:
+                    resolved_ma_nv = str(rec.get("ma_nv") or "").strip()
+                if not resolved_name:
+                    resolved_name = str(rec.get("name") or "").strip()
+        except Exception as exc:
+            log.debug("Không tra được ma_nv từ auth_app directory (%s)", exc)
+
+    st = ensure_datasets_loaded(force=False)
+    hr_df = st.get("hr_df")
+    if hr_df is None or hr_df.empty:
+        return "", False
+
+    col_cd = _find_col(hr_df, ["Chức danh", "chuc_danh"])
+    if not col_cd:
+        return "", False
+
+    col_code = _find_col(hr_df, ["Mã NV", "ma_nv"])
+    col_name = _find_col(hr_df, ["Họ Tên NV", "Họ và Tên", "name"])
+
+    matched_titles: list[str] = []
+
+    if resolved_ma_nv and col_code:
+        target_code = _norm_ma_nv(resolved_ma_nv)
+        if target_code:
+            for _, row in hr_df.iterrows():
+                if _norm_ma_nv(row.get(col_code, "")) == target_code:
+                    t = _nfc(row.get(col_cd, ""))
+                    if t:
+                        matched_titles.append(t)
+
+    if not matched_titles and resolved_name and col_name:
+        target_name = _norm_title(resolved_name)
+        if target_name:
+            for _, row in hr_df.iterrows():
+                if _norm_title(row.get(col_name, "")) == target_name:
+                    t = _nfc(row.get(col_cd, ""))
+                    if t:
+                        matched_titles.append(t)
+
+    if not matched_titles:
+        return "", False
+
+    # Nếu nhân sự có nhiều dòng, ưu tiên chức danh nằm trong danh sách cho phép
+    for title in matched_titles:
+        if _norm_title(title) in ALLOWED_KPI_IMPORT_CHUC_DANH:
+            return title, True
+    return matched_titles[0], False
+
+
+def invalidate_and_reload(force: bool = True) -> dict[str, Any]:
+    """Xóa cache báo cáo trong RAM và nạp lại dữ liệu mới nhất từ PostgreSQL + Sheet HR."""
+    with _report_cache_lock:
+        _report_cache.clear()
+    st = ensure_datasets_loaded(force=force)
+    return {
+        "hr": len(st["hr_df"]),
+        "tk": len(st["tk_df"]),
+        "bt": len(st["bt_df"]),
+        "cll30n": len(st["cll30n_df"]),
+        "last_sync_time": st["last_sync_time"],
+    }

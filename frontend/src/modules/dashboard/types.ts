@@ -180,6 +180,84 @@ export interface KpiOptionsResponse {
   blocks_by_phuong: Record<string, string[]>
   last_sync_time: string
   counts?: { hr: number; tk: number; bt: number; cll30n: number }
+  can_import?: boolean
+  user_chuc_danh?: string
+  error?: string
+}
+
+export type KpiImportTarget = 'tk' | 'bt' | 'cll30n'
+
+export interface KpiAutoImportConfig {
+  partner: string
+  includeTk: boolean
+  includeBt: boolean
+  includeCll30n: boolean
+  intervalEnabled: boolean
+  intervalMinutes: number
+  dailyEnabled: boolean
+  dailyTimes: string[]
+}
+
+export interface KpiAutoImportLogEntry {
+  time: string
+  level: 'info' | 'warning' | 'error' | string
+  msg: string
+}
+
+export interface KpiAutoImportTargetResult {
+  ok?: boolean
+  skipped_zero?: boolean
+  target?: string
+  target_label?: string
+  total?: number
+  added?: number
+  skipped?: number
+  db_total?: number
+  message?: string
+  error?: string
+}
+
+export interface KpiAutoImportState {
+  running: boolean
+  phase: string
+  percent: number
+  message: string
+  logs: KpiAutoImportLogEntry[]
+  partner: string
+  dateFrom: string
+  dateTo: string
+  lastTrigger: string
+  lastRunAt: string | null
+  lastCompletedAt: string | null
+  lastCompletedTs: number
+  nextRunAt: string | null
+  nextRunReason: string
+  lastStatus: string
+  lastSummary: string
+  lastError: string
+  lastResults: Record<string, KpiAutoImportTargetResult>
+}
+
+export interface KpiAutoImportHistoryItem {
+  time: string
+  trigger: string
+  by: string
+  partner: string
+  dateRange: string
+  status: string
+  summary: string
+  error?: string
+}
+
+export interface KpiAutoImportStatusResponse {
+  ok?: boolean
+  can_import: boolean
+  user_chuc_danh?: string
+  config: KpiAutoImportConfig | null
+  state: KpiAutoImportState | null
+  history: KpiAutoImportHistoryItem[]
+  insideBusy?: boolean
+  message?: string
   error?: string
 }
 

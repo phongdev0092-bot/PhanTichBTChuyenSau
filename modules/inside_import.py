@@ -24,6 +24,7 @@ log = logging.getLogger("inside_import")
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOWNLOAD_DIR = os.path.join(BASE_DIR, "downloads", "inside_import")
 DOWNLOAD_DIR_TK = os.path.join(BASE_DIR, "downloads", "inside_import_tk")
+DOWNLOAD_DIR_KPI = os.path.join(BASE_DIR, "downloads", "inside_kpi")
 DEBUG_DIR = os.path.join(BASE_DIR, "debug_shots")
 
 # ── Trạng thái job (dùng chung khóa _running để không xung đột Chrome Inside) ──
@@ -1252,6 +1253,864 @@ def run_auto_import_tk(on_file, account=None, password=None, use_otp=True, totp_
         _log(f"❌ Lỗi import tự động Tồn Triển Khai: {e}", "error")
         _set("error")
         _tk_result.update(success=False, error=str(e))
+    finally:
+        _running = False
+        _active_target = ""
+        try:
+            inside_fpt.close_inside_driver()
+        except Exception:
+            pass
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  AUTO ĐỔ DATA KPIs TỔNG QUAN (TK, BT, CLL30N) TỪ INSIDE NEW V5 → BÁO CÁO
+# ─────────────────────────────────────────────────────────────────────────────
+_KPI_LOADING_JS = """
+var sels = '.k-loading-mask, .k-loading-image, .k-i-loading, .mud-progress-circular, .mud-progress-linear, .loading-overlay, .blockUI, .spinner-border';
+var els = document.querySelectorAll(sels);
+for (var i = 0; i < els.length; i++) {
+  var el = els[i];
+  if (el.offsetWidth > 0 && el.offsetHeight > 0) {
+    var st = window.getComputedStyle(el);
+    if (st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0.05) {
+      return true;
+    }
+  }
+}
+return false;
+"""
+
+_KPI_CLICK_TOP_TAB_JS = """
+var target = (arguments[0] || '').trim().toUpperCase();
+var norm = function(s){ return (s || '').replace(/\\s+/g, ' ').trim().toUpperCase(); };
+var best = null, bestTop = 1e9;
+var nodes = document.querySelectorAll('a, button, li, span, div[role="tab"]');
+for (var i = 0; i < nodes.length; i++) {
+  var el = nodes[i];
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) continue;
+  var t = norm(el.textContent);
+  if (t !== target) continue;
+  var r = el.getBoundingClientRect();
+  if (r.top < 0 || r.top > 260) continue;
+  if (el.children.length > 2) continue;
+  if (r.top < bestTop) {
+    bestTop = r.top;
+    best = el;
+  }
+}
+if (!best) return false;
+best.scrollIntoView({block: 'center'});
+best.click();
+return true;
+"""
+
+_KPI_SELECT_DROPDOWN_JS = """
+var labels = (arguments[0] || []).map(function(s){ return s.toLowerCase(); });
+var optTarget = (arguments[1] || '').toLowerCase();
+var preferBelow = !!arguments[2];
+var maxTop = arguments[3] || 99999;
+
+var norm = function(s){
+  return (s || '')
+    .replace(/\\u00a0/g, ' ')
+    .replace(/\\s*>=\\s*/g, '>=')
+    .replace(/\\s*<=\\s*/g, '<=')
+    .replace(/\\s*-\\s*/g, '-')
+    .replace(/\\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+};
+var targetNorm = norm(optTarget);
+
+// 1. Tìm nhãn khớp
+var labelEls = [];
+var all = document.querySelectorAll('label, span, div, td, th, p, b, strong');
+for (var i = 0; i < all.length; i++) {
+  var el = all[i];
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) continue;
+  if (el.children.length > 1) continue;
+  var r = el.getBoundingClientRect();
+  if (r.top < 0 || r.top > maxTop) continue;
+  var t = norm(el.textContent).replace(/:$/, '');
+  for (var j = 0; j < labels.length; j++) {
+    if (t === norm(labels[j])) {
+      labelEls.push({el: el, rect: r});
+      break;
+    }
+  }
+}
+if (!labelEls.length) return {ok: false, reason: 'label_not_found'};
+
+// Nếu ưu tiên header trên cùng -> lấy label có top nhỏ nhất; ngược lại ưu tiên label bên trong form
+labelEls.sort(function(a, b){ return preferBelow ? (a.rect.top - b.rect.top) : (b.rect.top - a.rect.top); });
+if (!preferBelow && labelEls.length > 1) {
+  // Với 'Đối tác' hoặc 'Nhân viên' có thể xuất hiện ở top bar (y < 90): loại top bar khi chọn field trong form
+  var inForm = labelEls.filter(function(x){ return x.rect.top > 90; });
+  if (inForm.length) labelEls = inForm;
+  labelEls.sort(function(a, b){ return a.rect.top - b.rect.top; });
+}
+
+var lbl = labelEls[0];
+var lr = lbl.rect;
+
+// 2. Tìm tất cả control dropdown khả dĩ (native select, Kendo dropdown/combobox, Select2, button dropdown)
+var widgets = [];
+document.querySelectorAll('select, .k-dropdown, .k-combobox, .k-picker, .select2-container, [role="combobox"], [role="listbox"]').forEach(function(w){
+  var vis = (w.offsetWidth > 0 && w.offsetHeight > 0);
+  var wr = vis ? w.getBoundingClientRect() : (w.parentElement ? w.parentElement.getBoundingClientRect() : {top:0,left:0,width:0,height:0});
+  if (wr.width === 0 || wr.height === 0) return;
+  if (wr.top < 0 || wr.top > maxTop + 90) return;
+  widgets.push({el: w, rect: wr});
+});
+
+var bestWidget = null, bestScore = 1e9;
+for (var k = 0; k < widgets.length; k++) {
+  var w = widgets[k];
+  var wr = w.rect;
+  if (preferBelow) {
+    // Label nằm trên box (top header bar)
+    var dy = wr.top - lr.bottom;
+    var dx = Math.abs(wr.left - lr.left);
+    if (dy >= -8 && dy <= 45 && dx <= 60) {
+      var sc = dy * 2 + dx;
+      if (sc < bestScore) { bestScore = sc; bestWidget = w.el; }
+    }
+  } else {
+    // Label nằm bên trái box (form filter)
+    var dyMid = Math.abs((wr.top + wr.height / 2) - (lr.top + lr.height / 2));
+    var dxRight = wr.left - lr.right;
+    if (dyMid <= 24 && dxRight >= -10 && dxRight <= 260) {
+      var sc2 = dyMid * 4 + Math.max(0, dxRight);
+      if (sc2 < bestScore) { bestScore = sc2; bestWidget = w.el; }
+    }
+  }
+}
+
+// Fallback nếu hướng kia không ra
+if (!bestWidget) {
+  for (var k2 = 0; k2 < widgets.length; k2++) {
+    var w2 = widgets[k2], wr2 = w2.rect;
+    var dist = Math.hypot((wr2.left - lr.left), (wr2.top - lr.top));
+    if (dist < bestScore && dist < 240) { bestScore = dist; bestWidget = w2.el; }
+  }
+}
+if (!bestWidget) return {ok: false, reason: 'widget_not_found'};
+
+// 3a. Thử Kendo UI widget API trước (nhanh và ổn định nhất trên Inside New V5)
+try {
+  var jq = window.jQuery || window.$;
+  if (jq) {
+    var targets = [bestWidget];
+    var innerSel = bestWidget.querySelector ? bestWidget.querySelector('select, input') : null;
+    if (innerSel) targets.push(innerSel);
+    for (var ti = 0; ti < targets.length; ti++) {
+      var $t = jq(targets[ti]);
+      var kw = ($t.data && ($t.data('kendoDropDownList') || $t.data('kendoComboBox') || $t.data('kendoMultiSelect'))) || null;
+      if (kw && kw.dataSource) {
+        var view = kw.dataSource.view ? kw.dataSource.view() : (kw.dataSource.data ? kw.dataSource.data() : []);
+        var textField = (kw.options && kw.options.dataTextField) || '';
+        for (var vi = 0; vi < view.length; vi++) {
+          var item = view[vi];
+          var txt = textField ? (item[textField] || '') : (item.Text || item.text || item.Name || item.name || String(item));
+          var tn = norm(txt);
+          if (tn === targetNorm || (targetNorm.length >= 6 && tn.indexOf(targetNorm) >= 0)) {
+            if (kw.select) {
+              kw.select(vi);
+            } else if (kw.value) {
+              var vf = (kw.options && kw.options.dataValueField) || '';
+              kw.value(vf ? item[vf] : item);
+            }
+            if (kw.trigger) kw.trigger('change');
+            $t.trigger('change');
+            return {ok: true, method: 'kendo', selected: String(txt)};
+          }
+        }
+      }
+    }
+  }
+} catch (e) {}
+
+// 3b. Thử native <select>
+var sel = bestWidget.tagName === 'SELECT' ? bestWidget : (bestWidget.querySelector ? bestWidget.querySelector('select') : null);
+if (sel && sel.options && sel.options.length > 0) {
+  var matchedIdx = -1;
+  for (var oi = 0; oi < sel.options.length; oi++) {
+    var ot = norm(sel.options[oi].textContent || sel.options[oi].label || '');
+    if (ot === targetNorm) { matchedIdx = oi; break; }
+  }
+  if (matchedIdx < 0) {
+    for (var oi2 = 0; oi2 < sel.options.length; oi2++) {
+      var ot2 = norm(sel.options[oi2].textContent || sel.options[oi2].label || '');
+      if (targetNorm.length >= 6 && ot2.indexOf(targetNorm) >= 0) { matchedIdx = oi2; break; }
+    }
+  }
+  if (matchedIdx >= 0) {
+    sel.selectedIndex = matchedIdx;
+    sel.options[matchedIdx].selected = true;
+    sel.value = sel.options[matchedIdx].value;
+    ['input', 'change'].forEach(function(ev){ sel.dispatchEvent(new Event(ev, {bubbles: true})); });
+    try {
+      var jq2 = window.jQuery || window.$;
+      if (jq2) jq2(sel).trigger('change');
+    } catch (e) {}
+    return {ok: true, method: 'select', selected: (sel.options[matchedIdx].textContent || '').trim()};
+  }
+}
+
+// 3c. Trả về trigger để Python bấm mở popup rồi chọn option bằng click UI
+return {ok: false, reason: 'need_click_open', trigger: bestWidget};
+"""
+
+_KPI_CLICK_OPEN_OPTION_JS = """
+var optTarget = (arguments[0] || '').toLowerCase();
+var norm = function(s){
+  return (s || '')
+    .replace(/\\u00a0/g, ' ')
+    .replace(/\\s*>=\\s*/g, '>=')
+    .replace(/\\s*<=\\s*/g, '<=')
+    .replace(/\\s*-\\s*/g, '-')
+    .replace(/\\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+};
+var targetNorm = norm(optTarget);
+var items = document.querySelectorAll('.k-animation-container li, ul.k-list li, .k-list-item, .select2-results__option, [role="option"], .dropdown-menu a, .dropdown-menu li');
+var fallback = null;
+for (var i = 0; i < items.length; i++) {
+  var el = items[i];
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) continue;
+  var t = norm(el.textContent);
+  if (t === targetNorm) {
+    el.scrollIntoView({block: 'nearest'});
+    el.click();
+    return {ok: true, selected: (el.textContent || '').trim()};
+  }
+  if (!fallback && targetNorm.length >= 6 && t.indexOf(targetNorm) >= 0) {
+    fallback = el;
+  }
+}
+if (fallback) {
+  fallback.scrollIntoView({block: 'nearest'});
+  fallback.click();
+  return {ok: true, selected: (fallback.textContent || '').trim()};
+}
+return {ok: false};
+"""
+
+_KPI_SET_DATES_JS = """
+var fDmy = arguments[0], fIso = arguments[1], tDmy = arguments[2], tIso = arguments[3];
+var re = /^\\d{2}\\/\\d{2}\\/\\d{4}$/;
+var inputs = [];
+document.querySelectorAll('input').forEach(function(el){
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
+  if (el.type === 'hidden' || el.disabled) return;
+  var v = (el.value || '').trim();
+  var role = (el.getAttribute('data-role') || '').toLowerCase();
+  var cls = (el.className || '').toLowerCase();
+  if (el.type === 'date' || role === 'datepicker' || re.test(v) || cls.indexOf('datepicker') >= 0) {
+    inputs.push(el);
+  }
+});
+if (inputs.length < 2) return {ok: false, found: inputs.length};
+
+function setOne(el, dmy, iso) {
+  var val = (el.type === 'date') ? iso : dmy;
+  var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  if (setter && setter.set) setter.set.call(el, val); else el.value = val;
+  try {
+    var jq = window.jQuery || window.$;
+    if (jq) {
+      var $el = jq(el);
+      var p = dmy.split('/');
+      var dt = new Date(parseInt(p[2], 10), parseInt(p[1], 10) - 1, parseInt(p[0], 10));
+      var kd = $el.data && ($el.data('kendoDatePicker') || $el.data('kendoDateTimePicker'));
+      if (kd) { kd.value(dt); kd.trigger('change'); }
+      else if ($el.datepicker) { try { $el.datepicker('setDate', dt); } catch (e) {} }
+      $el.trigger('change');
+    }
+  } catch (e) {}
+  ['input', 'change', 'blur'].forEach(function(ev){ el.dispatchEvent(new Event(ev, {bubbles: true})); });
+  return el.value;
+}
+
+var v1 = setOne(inputs[0], fDmy, fIso);
+var v2 = setOne(inputs[1], tDmy, tIso);
+return {ok: (v1 === fDmy || v1 === fIso) && (v2 === tDmy || v2 === tIso), v1: v1, v2: v2};
+"""
+
+_KPI_CLICK_SUMMARY_CELL_JS = """
+var targetGroup = (arguments[0] || '').toLowerCase();
+var targetLeaf = (arguments[1] || '').toLowerCase();
+
+var norm = function(s){
+  return (s || '')
+    .replace(/\\u00a0/g, ' ')
+    .replace(/\\s*>=\\s*/g, '>=')
+    .replace(/\\s*<=\\s*/g, '<=')
+    .replace(/\\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+};
+var gNorm = norm(targetGroup);
+var lNorm = norm(targetLeaf);
+
+function parseHeaderMatrix(thead) {
+  var rows = thead ? Array.prototype.slice.call(thead.querySelectorAll('tr')) : [];
+  if (!rows.length) return [];
+  var grid = [];
+  for (var r = 0; r < rows.length; r++) {
+    grid[r] = grid[r] || [];
+    var c = 0;
+    var cells = rows[r].querySelectorAll('th, td');
+    for (var i = 0; i < cells.length; i++) {
+      while (grid[r][c] !== undefined) c++;
+      var cell = cells[i];
+      var rs = parseInt(cell.getAttribute('rowspan') || '1', 10) || 1;
+      var cs = parseInt(cell.getAttribute('colspan') || '1', 10) || 1;
+      var txt = norm(cell.textContent);
+      for (var dr = 0; dr < rs; dr++) {
+        grid[r + dr] = grid[r + dr] || [];
+        for (var dc = 0; dc < cs; dc++) {
+          grid[r + dr][c + dc] = txt;
+        }
+      }
+      c += cs;
+    }
+  }
+  var nCols = 0;
+  for (var ri = 0; ri < grid.length; ri++) {
+    if (grid[ri].length > nCols) nCols = grid[ri].length;
+  }
+  var cols = [];
+  for (var ci = 0; ci < nCols; ci++) {
+    var topText = (grid[0] && grid[0][ci]) || '';
+    var leafText = (grid[grid.length - 1] && grid[grid.length - 1][ci]) || topText;
+    cols.push({index: ci, group: topText, leaf: leafText});
+  }
+  return cols;
+}
+
+// Tập hợp các cặp (thead, tbody) hiển thị: hỗ trợ cả Kendo Grid tách header/content lẫn table thường
+var pairs = [];
+document.querySelectorAll('.k-grid').forEach(function(g){
+  if (g.offsetWidth === 0 || g.offsetHeight === 0) return;
+  var th = g.querySelector('.k-grid-header thead') || g.querySelector('thead');
+  var tb = g.querySelector('.k-grid-content tbody') || g.querySelector('tbody');
+  if (th && tb) pairs.push({thead: th, tbody: tb});
+});
+document.querySelectorAll('table').forEach(function(tbl){
+  if (tbl.offsetWidth === 0 || tbl.offsetHeight === 0) return;
+  if (tbl.closest('.k-grid')) return;
+  var th = tbl.querySelector('thead');
+  var tb = tbl.querySelector('tbody');
+  if (th && tb) pairs.push({thead: th, tbody: tb});
+});
+
+for (var p = 0; p < pairs.length; p++) {
+  var cols = parseHeaderMatrix(pairs[p].thead);
+  var colIdx = -1;
+  for (var ci = 0; ci < cols.length; ci++) {
+    var col = cols[ci];
+    var leafOk = (col.leaf === lNorm);
+    var groupOk = !gNorm || (col.group === gNorm || col.group.indexOf(gNorm) >= 0);
+    if (leafOk && groupOk) {
+      colIdx = col.index;
+      break;
+    }
+  }
+  if (colIdx < 0) continue;
+
+  var trs = Array.prototype.slice.call(pairs[p].tbody.querySelectorAll('tr')).filter(function(tr){
+    return tr.offsetWidth > 0 && tr.offsetHeight > 0 && tr.cells && tr.cells.length > colIdx;
+  });
+  if (!trs.length) continue;
+
+  // Chọn dòng đầu tiên (ưu tiên dòng chứa 'ho chi minh' / 'hồ chí minh', tránh dòng 'Tổng')
+  var targetTr = null;
+  for (var ti = 0; ti < trs.length; ti++) {
+    var rowTxt = norm(trs[ti].textContent);
+    if (rowTxt.indexOf('ho chi minh') >= 0 || rowTxt.indexOf('hồ chí minh') >= 0) {
+      targetTr = trs[ti];
+      break;
+    }
+  }
+  if (!targetTr) {
+    for (var ti2 = 0; ti2 < trs.length; ti2++) {
+      var firstTxt = norm((trs[ti2].cells[0] && trs[ti2].cells[0].textContent) || '');
+      if (firstTxt !== 'tổng' && firstTxt !== 'tong' && firstTxt !== 'total') {
+        targetTr = trs[ti2];
+        break;
+      }
+    }
+  }
+  if (!targetTr) targetTr = trs[0];
+
+  var td = targetTr.cells[colIdx];
+  if (!td) continue;
+  var rawTxt = (td.textContent || '').trim();
+  var digits = rawTxt.replace(/[.,\\s]/g, '');
+  var numVal = /^[0-9]+$/.test(digits) ? parseInt(digits, 10) : -1;
+  if (numVal === 0) {
+    return {found: true, zero: true, value: 0, text: rawTxt, colIdx: colIdx};
+  }
+  var clickable = td.querySelector('a, button, span[onclick], [role="button"], span') || td;
+  clickable.scrollIntoView({block: 'center'});
+  clickable.click();
+  if (clickable !== td) {
+    try { td.click(); } catch (e) {}
+  }
+  return {found: true, zero: false, value: numVal, text: rawTxt, colIdx: colIdx};
+}
+return {found: false};
+"""
+
+_KPI_CLICK_DETAIL_EXPORT_JS = """
+var norm = function(s){ return (s || '').replace(/\\s+/g, ' ').trim().toLowerCase(); };
+var cands = [];
+document.querySelectorAll('button, a, input[type="button"], .k-button, .btn').forEach(function(el){
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
+  var t = norm(el.textContent || el.value || '');
+  if (t.indexOf('xuất excel') >= 0 || t.indexOf('xuat excel') >= 0 || t.indexOf('xuất file excel') >= 0) {
+    var score = 0;
+    var cls = (el.className || '').toLowerCase();
+    // Ưu tiên nút nằm trong toolbar của bảng Chi tiết (bên cạnh ô Tìm kiếm / .k-grid-toolbar / Danh sách chi tiết)
+    var parentTxt = norm((el.parentElement && el.parentElement.textContent) || '');
+    var box = el.closest('.tab-pane, .k-content, .k-grid, [role="tabpanel"], section, div');
+    var boxTxt = norm((box && box.textContent) || '').slice(0, 400);
+    if (cls.indexOf('k-grid-excel') >= 0 || el.closest('.k-grid-toolbar')) score += 50;
+    if (parentTxt.indexOf('tìm kiếm') >= 0 || parentTxt.indexOf('tim kiem') >= 0) score += 40;
+    if (boxTxt.indexOf('danh sách chi tiết') >= 0 || boxTxt.indexOf('danh sach chi tiet') >= 0) score += 30;
+    if (boxTxt.indexOf('số hđ') >= 0 || boxTxt.indexOf('số hợp đồng') >= 0) score += 20;
+    // Trừ điểm nút Xuất Excel màu xanh ở tab Báo cáo tổng hợp
+    if (boxTxt.indexOf('báo cáo đúng hẹn triển khai') >= 0 || boxTxt.indexOf('khg >= 3 checklist') >= 0) score -= 25;
+    cands.push({el: el, score: score, text: t, top: el.getBoundingClientRect().top});
+  }
+});
+if (!cands.length) return {ok: false};
+cands.sort(function(a, b){ return (b.score - a.score) || (b.top - a.top); });
+var best = cands[0];
+best.el.scrollIntoView({block: 'center'});
+best.el.click();
+return {ok: true, text: best.text, score: best.score};
+"""
+
+_KPI_DETAIL_READY_JS = """
+var norm = function(s){ return (s || '').replace(/\\s+/g, ' ').trim().toLowerCase(); };
+var hasDetailHeading = false;
+var els = document.querySelectorAll('h1,h2,h3,h4,h5,div,span,p,th');
+for (var i = 0; i < els.length; i++) {
+  var el = els[i];
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) continue;
+  var t = norm(el.textContent);
+  if (t.indexOf('danh sách chi tiết') >= 0 || t === 'số hđ' || t === 'số hợp đồng') {
+    hasDetailHeading = true;
+    break;
+  }
+}
+var hasExport = false;
+document.querySelectorAll('button, a, .k-button').forEach(function(el){
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
+  var t = norm(el.textContent || '');
+  if (t.indexOf('xuất excel') >= 0 || t.indexOf('xuất file excel') >= 0) hasExport = true;
+});
+return hasDetailHeading && hasExport;
+"""
+
+
+def _kpi_wait_idle(d, min_seconds: float = 5.0, max_seconds: float = 35.0) -> None:
+    start = time.time()
+    while time.time() - start < min_seconds:
+        _check_cancel()
+        time.sleep(0.5)
+    while time.time() - start < max_seconds:
+        _check_cancel()
+        try:
+            d.switch_to.default_content()
+            busy = _walk_frames(d, lambda drv: drv.execute_script(_KPI_LOADING_JS))
+            if not busy:
+                return
+        except Exception:
+            return
+        time.sleep(0.7)
+
+
+def _kpi_select_dropdown(
+    d,
+    label_texts: list[str],
+    option_text: str,
+    *,
+    prefer_below: bool = False,
+    max_top: int = 99999,
+    timeout: int = 18,
+) -> tuple[bool, str]:
+    end = time.time() + timeout
+    while time.time() < end:
+        _check_cancel()
+        d.switch_to.default_content()
+        res = _walk_frames(
+            d,
+            lambda drv: drv.execute_script(
+                _KPI_SELECT_DROPDOWN_JS, label_texts, option_text, prefer_below, max_top
+            ),
+        )
+        if isinstance(res, dict) and res.get("ok"):
+            return True, f"{res.get('selected')} ({res.get('method')})"
+        if isinstance(res, dict) and res.get("reason") == "need_click_open" and res.get("trigger") is not None:
+            try:
+                _click(d, res["trigger"])
+                time.sleep(0.7)
+                picked = d.execute_script(_KPI_CLICK_OPEN_OPTION_JS, option_text)
+                if isinstance(picked, dict) and picked.get("ok"):
+                    return True, f"{picked.get('selected')} (popup)"
+            except Exception:
+                pass
+        time.sleep(0.8)
+    return False, f"Không chọn được '{option_text}' cho '{label_texts[0]}'"
+
+
+def _kpi_click_top_tab(d, tab_name: str, timeout: int = 20) -> bool:
+    end = time.time() + timeout
+    while time.time() < end:
+        _check_cancel()
+        d.switch_to.default_content()
+        ok = _walk_frames(d, lambda drv: drv.execute_script(_KPI_CLICK_TOP_TAB_JS, tab_name))
+        if ok:
+            time.sleep(1.8)
+            return True
+        time.sleep(0.8)
+    return False
+
+
+def _kpi_set_dates(d, d_from: date, d_to: date, timeout: int = 20) -> bool:
+    f_dmy, f_iso = d_from.strftime("%d/%m/%Y"), d_from.isoformat()
+    t_dmy, t_iso = d_to.strftime("%d/%m/%Y"), d_to.isoformat()
+    end = time.time() + timeout
+    while time.time() < end:
+        _check_cancel()
+        d.switch_to.default_content()
+        res = _walk_frames(
+            d,
+            lambda drv: drv.execute_script(_KPI_SET_DATES_JS, f_dmy, f_iso, t_dmy, t_iso),
+        )
+        if isinstance(res, dict) and res.get("ok"):
+            return True
+        time.sleep(0.8)
+    return False
+
+
+def _kpi_click_view_report(d, timeout: int = 20) -> bool:
+    btn = _find_text(d, ["XEM BÁO CÁO", "XEM BAO CAO"], exact=False, timeout=timeout)
+    if btn is None:
+        return False
+    _click(d, btn)
+    return True
+
+
+def _kpi_set_download_dir(d, target_dir: str) -> None:
+    os.makedirs(target_dir, exist_ok=True)
+    for cmd, args in (
+        ("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": target_dir}),
+        ("Page.setDownloadBehavior", {"behavior": "allow", "downloadPath": target_dir}),
+    ):
+        try:
+            d.execute_cdp_cmd(cmd, args)
+        except Exception:
+            pass
+
+
+def _kpi_export_current_report(
+    d,
+    *,
+    target: str,
+    summary_group: str,
+    summary_leaf: str,
+    log_fn,
+) -> tuple[str, str | None]:
+    """
+    Chờ bảng Báo cáo hiển thị -> bấm vào đúng ô số tổng -> chờ bảng Chi tiết -> bấm Xuất Excel -> chờ tải file.
+    Trả về `(status, file_path_or_error)` trong đó status ∈ {"ok", "zero", "error"}.
+    """
+    log_fn(f"[{target.upper()}] Chờ bảng kết quả báo cáo (tối thiểu 5 giây)...")
+    _kpi_wait_idle(d, min_seconds=5.2, max_seconds=40.0)
+
+    # Tìm và bấm đúng ô số tổng trên bảng Báo cáo
+    clicked_info = None
+    end_cell = time.time() + 45
+    while time.time() < end_cell:
+        _check_cancel()
+        d.switch_to.default_content()
+        res = _walk_frames(
+            d,
+            lambda drv: drv.execute_script(_KPI_CLICK_SUMMARY_CELL_JS, summary_group, summary_leaf),
+        )
+        if isinstance(res, dict) and res.get("found"):
+            clicked_info = res
+            break
+        time.sleep(1.2)
+
+    if not clicked_info:
+        _shot(d, f"kpi_{target}_summary_fail.png")
+        return "error", f"Không tìm thấy cột '{summary_leaf}' trên bảng báo cáo {target.upper()}."
+
+    if clicked_info.get("zero"):
+        log_fn(f"[{target.upper()}] Số lượng báo cáo = 0 trong khoảng ngày đã chọn → bỏ qua an toàn.", "warning")
+        return "zero", None
+
+    log_fn(f"[{target.upper()}] Đã bấm vào số lượng ({summary_leaf}): {clicked_info.get('text')}")
+
+    # Chờ sub-tab Chi tiết tải xong (tối thiểu 5s + hết spinner)
+    _kpi_wait_idle(d, min_seconds=5.5, max_seconds=60.0)
+    end_det = time.time() + 30
+    while time.time() < end_det:
+        _check_cancel()
+        d.switch_to.default_content()
+        ready = _walk_frames(d, lambda drv: drv.execute_script(_KPI_DETAIL_READY_JS))
+        if ready:
+            break
+        time.sleep(1.0)
+
+    # Bật stub showSaveFilePicker cho Chrome ẩn + đổi thư mục tải riêng cho target
+    target_dir = os.path.join(DOWNLOAD_DIR_KPI, target)
+    _kpi_set_download_dir(d, target_dir)
+    _clear_old_downloads(target_dir)
+    before = _snapshot_dir(target_dir)
+
+    d.switch_to.default_content()
+    _walk_frames(d, lambda drv: (drv.execute_script(_SAVE_PICKER_STUB_JS), None)[1])
+
+    exp_res = None
+    end_exp = time.time() + 25
+    while time.time() < end_exp:
+        _check_cancel()
+        d.switch_to.default_content()
+        res = _walk_frames(d, lambda drv: drv.execute_script(_KPI_CLICK_DETAIL_EXPORT_JS))
+        if isinstance(res, dict) and res.get("ok"):
+            exp_res = res
+            break
+        time.sleep(1.0)
+
+    if not exp_res:
+        _shot(d, f"kpi_{target}_export_btn_fail.png")
+        return "error", f"Không tìm thấy nút Xuất Excel ở bảng Chi tiết {target.upper()}."
+
+    log_fn(f"[{target.upper()}] Đã bấm '{exp_res.get('text')}' → chờ tải file Excel...")
+    _accept_export_confirm_popup(d, timeout=8)
+
+    path = _wait_download(before, timeout=300, download_dir=target_dir)
+    if not path:
+        _shot(d, f"kpi_{target}_download_fail.png")
+        return "error", f"Hết thời gian chờ tải file Excel {target.upper()}."
+
+    log_fn(f"[{target.upper()}] ✅ Đã tải file Excel: {os.path.basename(path)}")
+    return "ok", path
+
+
+def run_auto_import_kpi_reports(
+    *,
+    targets: list[str],
+    partner: str,
+    d_from: date,
+    d_to: date,
+    on_file,
+    on_progress=None,
+    on_log=None,
+    account=None,
+    password=None,
+    use_otp=True,
+    totp_secret=None,
+) -> dict:
+    """
+    Kéo tự động các báo cáo KPI (`tk`, `bt`, `cll30n`) trong 1 phiên Chrome duy nhất từ
+    Inside New V5 → Hỗ trợ kỹ thuật → Báo cáo (Đối tác = `partner`, mặc định `Phương Nam-01`).
+    """
+    global _running, _active_target, _cancel
+    _running, _active_target, _cancel = True, "kpi_reports", False
+
+    def _emit_log(msg: str, level: str = "info"):
+        if callable(on_log):
+            on_log(msg, level)
+        else:
+            _log(msg, level)
+
+    def _emit_prog(phase: str, pct: int, msg: str):
+        if callable(on_progress):
+            on_progress(phase, pct, msg)
+
+    out = {"ok": False, "cancelled": False, "error": "", "target_errors": [], "zero_targets": []}
+
+    try:
+        _emit_prog("logging_in", 8, "Đang đăng nhập inside.fpt.net...")
+        ok, msg = inside_fpt.login_inside_fpt(
+            account=account, password=password, use_otp=use_otp, totp_secret=totp_secret
+        )
+        _emit_log(msg, "info" if ok else "error")
+        if not ok:
+            out["error"] = msg
+            return out
+        _check_cancel()
+
+        d = inside_fpt._inside_driver
+        _emit_prog("logging_in", 16, "Đang mở Inside New V5 → Hỗ trợ kỹ thuật → Báo cáo...")
+        ok_nav, msg_nav = inside_fpt.navigate_to_bao_cao()
+        _emit_log(msg_nav, "info" if ok_nav else "error")
+        if not ok_nav:
+            _shot(d, "kpi_navigate_bao_cao_fail.png")
+            out["error"] = msg_nav
+            return out
+        _check_cancel()
+
+        # Chọn Đối tác ở thanh lọc chung phía trên (mặc định: Phương Nam-01)
+        _emit_prog("logging_in", 22, f"Đang chọn Đối tác: {partner}...")
+        ok_dt, dt_msg = _kpi_select_dropdown(
+            d, ["Đối tác", "Doi tac"], partner, prefer_below=True, max_top=120, timeout=20
+        )
+        if not ok_dt:
+            _shot(d, "kpi_select_partner_fail.png")
+            _emit_log(f"⚠️ {dt_msg} (tiếp tục kiểm tra bộ lọc)", "warning")
+        else:
+            _emit_log(f"✅ Đã chọn Đối tác: {dt_msg}")
+        time.sleep(1.2)
+
+        total_steps = max(1, len(targets))
+        for idx, t in enumerate(targets):
+            _check_cancel()
+            base_pct = 25 + int(idx * (65 / total_steps))
+            if t == "tk":
+                _emit_prog("tk", base_pct, "Đang đổ Data Triển Khai (TK) từ Inside...")
+                _emit_log("── [1/TK] Mở tab TRIỂN KHAI → Báo cáo đúng hẹn - đúng hạn (theo Block) ──")
+                if not _kpi_click_top_tab(d, "TRIỂN KHAI"):
+                    err = "Không chuyển được sang tab TRIỂN KHAI."
+                    _emit_log(f"❌ {err}", "error")
+                    out["target_errors"].append(f"TK: {err}")
+                    continue
+
+                if not _kpi_set_dates(d, d_from, d_to):
+                    _emit_log(f"⚠️ Chưa xác nhận được Từ ngày/Đến ngày TK ({d_from:%d/%m/%Y} - {d_to:%d/%m/%Y})", "warning")
+                else:
+                    _emit_log(f"[TK] Đã đặt ngày: {d_from:%d/%m/%Y} → {d_to:%d/%m/%Y}")
+
+                _kpi_select_dropdown(d, ["Xem theo"], "Hoàn tất phiếu thi công", prefer_below=False)
+                ok_lbc, lbc_msg = _kpi_select_dropdown(
+                    d, ["Loại báo cáo", "Loại BC"], "Báo cáo đúng hẹn - đúng hạn", prefer_below=False
+                )
+                _emit_log(f"[TK] Loại báo cáo: {lbc_msg}", "info" if ok_lbc else "warning")
+                ok_bct, bct_msg = _kpi_select_dropdown(d, ["Báo cáo theo"], "Block", prefer_below=False)
+                _emit_log(f"[TK] Báo cáo theo: {bct_msg}", "info" if ok_bct else "warning")
+
+                if not _kpi_click_view_report(d):
+                    err = "Không tìm thấy nút Xem Báo Cáo trên tab TRIỂN KHAI."
+                    _emit_log(f"❌ {err}", "error")
+                    out["target_errors"].append(f"TK: {err}")
+                    continue
+
+                st, payload = _kpi_export_current_report(
+                    d,
+                    target="tk",
+                    summary_group="",
+                    summary_leaf="Tổng",
+                    log_fn=_emit_log,
+                )
+                if st == "ok" and payload:
+                    on_file("tk", payload)
+                elif st == "zero":
+                    out["zero_targets"].append("tk")
+                elif st == "error":
+                    out["target_errors"].append(f"TK: {payload}")
+
+            elif t == "bt":
+                _emit_prog("bt", base_pct, "Đang đổ Data Bảo Trì (BT) từ Inside...")
+                _emit_log("── [2/BT] Mở tab BẢO TRÌ → Báo cáo đúng hẹn - đúng hạn (theo Block) ──")
+                if not _kpi_click_top_tab(d, "BẢO TRÌ"):
+                    err = "Không chuyển được sang tab BẢO TRÌ."
+                    _emit_log(f"❌ {err}", "error")
+                    out["target_errors"].append(f"BT: {err}")
+                    continue
+
+                if not _kpi_set_dates(d, d_from, d_to):
+                    _emit_log(f"⚠️ Chưa xác nhận được Từ/Đến ngày BT ({d_from:%d/%m/%Y} - {d_to:%d/%m/%Y})", "warning")
+                else:
+                    _emit_log(f"[BT] Đã đặt ngày: {d_from:%d/%m/%Y} → {d_to:%d/%m/%Y}")
+
+                _kpi_select_dropdown(d, ["Xem Theo TG", "Xem theo TG"], "Xem Theo TG Hoàn tất", prefer_below=False)
+                ok_lbc, lbc_msg = _kpi_select_dropdown(
+                    d, ["Loại BC", "Loại báo cáo"], "Báo cáo đúng hẹn - đúng hạn", prefer_below=False
+                )
+                _emit_log(f"[BT] Loại BC: {lbc_msg}", "info" if ok_lbc else "warning")
+                ok_bct, bct_msg = _kpi_select_dropdown(d, ["Báo cáo theo"], "Block", prefer_below=False)
+                _emit_log(f"[BT] Báo cáo theo: {bct_msg}", "info" if ok_bct else "warning")
+
+                if not _kpi_click_view_report(d):
+                    err = "Không tìm thấy nút Xem Báo Cáo trên tab BẢO TRÌ."
+                    _emit_log(f"❌ {err}", "error")
+                    out["target_errors"].append(f"BT: {err}")
+                    continue
+
+                st, payload = _kpi_export_current_report(
+                    d,
+                    target="bt",
+                    summary_group="",
+                    summary_leaf="Tổng SLg",
+                    log_fn=_emit_log,
+                )
+                if st == "ok" and payload:
+                    on_file("bt", payload)
+                elif st == "zero":
+                    out["zero_targets"].append("bt")
+                elif st == "error":
+                    out["target_errors"].append(f"BT: {payload}")
+
+            elif t == "cll30n":
+                _emit_prog("cll30n", base_pct, "Đang đổ Data CLL30N (KHG >= 3 Checklist trong 30 ngày)...")
+                _emit_log("── [3/CLL30N] Tab BẢO TRÌ → KHG >= 3 Checklist trong 30 ngày (theo Nhân viên) ──")
+                if not _kpi_click_top_tab(d, "BẢO TRÌ"):
+                    err = "Không chuyển được sang tab BẢO TRÌ cho CLL30N."
+                    _emit_log(f"❌ {err}", "error")
+                    out["target_errors"].append(f"CLL30N: {err}")
+                    continue
+
+                if not _kpi_set_dates(d, d_from, d_to):
+                    _emit_log(f"⚠️ Chưa xác nhận được Từ/Đến ngày CLL30N ({d_from:%d/%m/%Y} - {d_to:%d/%m/%Y})", "warning")
+                else:
+                    _emit_log(f"[CLL30N] Đã đặt ngày: {d_from:%d/%m/%Y} → {d_to:%d/%m/%Y}")
+
+                _kpi_select_dropdown(d, ["Xem Theo TG", "Xem theo TG"], "Xem Theo TG Hoàn tất", prefer_below=False)
+                ok_lbc, lbc_msg = _kpi_select_dropdown(
+                    d, ["Loại BC", "Loại báo cáo"], "KHG >= 3 Checklist trong 30 ngày", prefer_below=False
+                )
+                _emit_log(f"[CLL30N] Loại BC: {lbc_msg}", "info" if ok_lbc else "warning")
+                ok_bct, bct_msg = _kpi_select_dropdown(d, ["Báo cáo theo"], "Nhân viên", prefer_below=False)
+                _emit_log(f"[CLL30N] Báo cáo theo: {bct_msg}", "info" if ok_bct else "warning")
+
+                if not _kpi_click_view_report(d):
+                    err = "Không tìm thấy nút Xem Báo Cáo cho CLL30N."
+                    _emit_log(f"❌ {err}", "error")
+                    out["target_errors"].append(f"CLL30N: {err}")
+                    continue
+
+                st, payload = _kpi_export_current_report(
+                    d,
+                    target="cll30n",
+                    summary_group="Theo nguyên nhân đầu vào",
+                    summary_leaf="KH>=2CL",
+                    log_fn=_emit_log,
+                )
+                if st == "ok" and payload:
+                    on_file("cll30n", payload)
+                elif st == "zero":
+                    out["zero_targets"].append("cll30n")
+                elif st == "error":
+                    out["target_errors"].append(f"CLL30N: {payload}")
+
+        out["ok"] = len(out["target_errors"]) == 0
+        return out
+    except _Cancelled:
+        _emit_log("⛔ Đã dừng Auto Đổ Data KPI theo yêu cầu.", "warning")
+        out["cancelled"] = True
+        return out
+    except Exception as exc:
+        _emit_log(f"❌ Lỗi Auto Đổ Data KPI: {exc}", "error")
+        out["error"] = str(exc)
+        return out
     finally:
         _running = False
         _active_target = ""

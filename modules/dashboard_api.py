@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import logging
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, g, jsonify, make_response, request
 
+from modules import dashboard_kpis_importer as kpi_imp
 from modules import dashboard_kpis_service as kpi_svc
 from modules import dashboard_ops_service as svc
 from modules.auth_app import _check_origin_csrf, _verify_current_session
@@ -45,9 +46,19 @@ def _require_session():
         return jsonify({"ok": False, "error": "Hệ thống xác thực tạm thời bận, vui lòng thử lại sau"}), 503
     if not user:
         return jsonify({"ok": False, "error": "Chưa đăng nhập"}), 401
+    g._dashboard_user = user
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and not _check_post_csrf():
         return jsonify({"ok": False, "error": "Yêu cầu bị từ chối do thiếu hoặc sai Origin/Referer (CSRF)."}), 403
     return None
+
+
+def _current_kpi_import_permission() -> tuple[bool, str, dict]:
+    user = getattr(g, "_dashboard_user", None) or {}
+    chuc_danh, allowed = kpi_svc.resolve_user_chuc_danh(
+        email=str(user.get("email") or ""),
+        name=str(user.get("name") or ""),
+    )
+    return allowed, chuc_danh, user
 
 
 @dashboard_bp.route("/lich-truc", methods=["GET"])
@@ -145,7 +156,15 @@ def api_kpis_options():
     force = (request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
     try:
         opts = kpi_svc.get_kpi_options(force=force)
-        return jsonify({"ok": True, **opts})
+        can_import, chuc_danh, _ = _current_kpi_import_permission()
+        resp = make_response(jsonify({
+            "ok": True,
+            **opts,
+            "can_import": can_import,
+            "user_chuc_danh": chuc_danh,
+        }))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
     except Exception as exc:
         log.exception("Lỗi tải bộ lọc KPIs Tổng Quan: %s", exc)
         return jsonify({"ok": False, "error": f"Không tải được bộ lọc KPIs: {exc}"}), 502
@@ -243,3 +262,125 @@ def api_kpis_export():
     except Exception as exc:
         log.exception("Lỗi xuất Excel KPIs Tổng Quan: %s", exc)
         return jsonify({"ok": False, "error": f"Xuất Excel thất bại: {exc}"}), 502
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  AUTO ĐỔ DATA KPIS (TK, BT, CLL30N) TỪ INSIDE + LỊCH ĐỊNH KỲ (RBAC CHỨC DANH)
+# ─────────────────────────────────────────────────────────────────────────────
+_KPI_IMPORT_FORBIDDEN_MSG = (
+    "Tài khoản không có quyền Import KPIs (yêu cầu Chức danh trên Sheet Nhân sự là "
+    "'Đội trưởng Triển khai bảo trì' hoặc 'QL Quản lý đối tác')."
+)
+
+
+@dashboard_bp.route("/kpis/auto-import/status", methods=["GET"])
+def api_kpis_auto_import_status():
+    can_import, chuc_danh, _ = _current_kpi_import_permission()
+    payload = kpi_imp.get_kpi_auto_status() if can_import else {"config": None, "state": None, "history": [], "insideBusy": False}
+    resp = make_response(jsonify({
+        "ok": True,
+        "can_import": can_import,
+        "user_chuc_danh": chuc_danh,
+        **payload,
+    }))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@dashboard_bp.route("/kpis/auto-import/config", methods=["POST"])
+def api_kpis_auto_import_config():
+    can_import, chuc_danh, _ = _current_kpi_import_permission()
+    if not can_import:
+        return jsonify({"ok": False, "error": _KPI_IMPORT_FORBIDDEN_MSG, "user_chuc_danh": chuc_danh}), 403
+    body = request.get_json(silent=True) or {}
+    kpi_imp.save_kpi_auto_config(body)
+    resp = make_response(jsonify({
+        "ok": True,
+        "can_import": True,
+        "user_chuc_danh": chuc_danh,
+        **kpi_imp.get_kpi_auto_status(),
+    }))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@dashboard_bp.route("/kpis/auto-import/run", methods=["POST"])
+def api_kpis_auto_import_run():
+    can_import, chuc_danh, user = _current_kpi_import_permission()
+    if not can_import:
+        return jsonify({"ok": False, "error": _KPI_IMPORT_FORBIDDEN_MSG, "user_chuc_danh": chuc_danh}), 403
+    body = request.get_json(silent=True) or {}
+    triggered_by = f"{user.get('name') or user.get('email') or ''} ({chuc_danh})".strip()
+    ok, msg = kpi_imp.start_kpi_auto_import_now(
+        partner=body.get("partner"),
+        include_tk=body.get("includeTk") if "includeTk" in body else None,
+        include_bt=body.get("includeBt") if "includeBt" in body else None,
+        include_cll30n=body.get("includeCll30n") if "includeCll30n" in body else None,
+        start_date=body.get("startDate") or body.get("start_date"),
+        end_date=body.get("endDate") or body.get("end_date"),
+        trigger="manual",
+        triggered_by=triggered_by,
+    )
+    status_code = 200 if ok else 409
+    return jsonify({
+        "ok": ok,
+        "message": msg if ok else "",
+        "error": "" if ok else msg,
+        "can_import": True,
+        "user_chuc_danh": chuc_danh,
+        **kpi_imp.get_kpi_auto_status(),
+    }), status_code
+
+
+@dashboard_bp.route("/kpis/auto-import/cancel", methods=["POST"])
+def api_kpis_auto_import_cancel():
+    can_import, chuc_danh, _ = _current_kpi_import_permission()
+    if not can_import:
+        return jsonify({"ok": False, "error": _KPI_IMPORT_FORBIDDEN_MSG, "user_chuc_danh": chuc_danh}), 403
+    ok, msg = kpi_imp.cancel_kpi_auto_import()
+    return jsonify({
+        "ok": ok,
+        "message": msg,
+        "can_import": True,
+        "user_chuc_danh": chuc_danh,
+        **kpi_imp.get_kpi_auto_status(),
+    })
+
+
+@dashboard_bp.route("/kpis/auto-import/upload", methods=["POST"])
+def api_kpis_auto_import_upload():
+    can_import, chuc_danh, user = _current_kpi_import_permission()
+    if not can_import:
+        return jsonify({"ok": False, "error": _KPI_IMPORT_FORBIDDEN_MSG, "user_chuc_danh": chuc_danh}), 403
+
+    target = str(request.form.get("target") or "").strip().lower()
+    if target not in kpi_imp.VALID_TARGETS:
+        return jsonify({"ok": False, "error": "Dataset mục tiêu không hợp lệ (chỉ hỗ trợ tk, bt, cll30n)."}), 400
+
+    up_file = request.files.get("file")
+    if not up_file or not up_file.filename:
+        return jsonify({"ok": False, "error": "Vui lòng chọn file Excel/CSV để tải lên."}), 400
+
+    raw = up_file.read()
+    res = kpi_imp.import_dataset_bytes(raw, up_file.filename, target=target, reload_after=True)
+    if res.get("ok"):
+        kpi_imp._append_import_history({
+            "time": kpi_imp.datetime.now(kpi_imp.VN_TZ).strftime("%d/%m/%Y %H:%M:%S"),
+            "trigger": "upload",
+            "by": f"{user.get('name') or user.get('email') or ''} ({chuc_danh})".strip(),
+            "partner": "Upload tay",
+            "dateRange": up_file.filename,
+            "status": "done",
+            "summary": f"{target.upper()}: +{res.get('added', 0)}/{res.get('skipped', 0)} trùng",
+            "error": "",
+            "results": {
+                target: {
+                    "ok": True,
+                    "added": int(res.get("added") or 0),
+                    "skipped": int(res.get("skipped") or 0),
+                    "db_total": int(res.get("db_total") or 0),
+                }
+            },
+        })
+        return jsonify({**res, "can_import": True, "user_chuc_danh": chuc_danh})
+    return jsonify(res), 400

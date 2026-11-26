@@ -1315,6 +1315,10 @@ _dashboard_ops_service.register_inside_importers(
     load_user_config,
 )
 
+# Đăng ký loader cấu hình FPT Inside cho Dashboard KPIs Tổng Quan Auto-Import
+from modules import dashboard_kpis_importer as _dashboard_kpis_importer
+_dashboard_kpis_importer.register_user_cfg_loader(load_user_config)
+
 
 # ─────────────────────────────────────────────
 #  AUTO NOTE TON BAO TRI - API ENDPOINTS
@@ -3885,6 +3889,8 @@ if __name__ == "__main__":
     maybe_autostart_ton_scheduler()
     from modules.dashboard_kpis_service import maybe_warmup_kpis_cache
     maybe_warmup_kpis_cache()
+    from modules.dashboard_kpis_importer import maybe_autostart_kpi_scheduler
+    maybe_autostart_kpi_scheduler()
     display_host = "localhost" if APP_HOST in ("127.0.0.1", "0.0.0.0") else APP_HOST
     log.info(f"🚀 MYBAE AUTO Dashboard khởi động tại http://{display_host}:{FLASK_PORT} (bind {APP_HOST})")
     def open_browser():
