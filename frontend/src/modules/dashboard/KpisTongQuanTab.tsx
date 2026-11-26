@@ -1301,165 +1301,165 @@ const KpisTongQuanTab: React.FC = () => {
               Đang nạp dữ liệu KPIs Tổng Quan từ PostgreSQL...
             </div>
           ) : (
-            <div className={cn('max-h-[680px] overflow-auto', loading && 'opacity-60')}>
-              <table className="w-full min-w-[1520px] border-collapse text-xs">
-                <thead className="sticky top-0 z-20 shadow-[0_1px_0_0_var(--border)]">
-                  {/* Nhóm Header Tầng 1 */}
-                  <tr className="h-9 text-[11px] font-extrabold uppercase">
+            <div className={cn('max-h-[680px] overflow-auto bg-card', loading && 'opacity-60')}>
+              <table className="w-full min-w-[1640px] border-separate border-spacing-0 text-xs">
+                <thead className="sticky top-0 z-20 bg-white shadow-[0_1px_0_0_hsl(var(--border)),0_2px_6px_-2px_rgba(15,23,42,0.08)] dark:bg-slate-950">
+                  {/* Nhóm Header Tầng 1 — 100% nền đặc (solid), không trong suốt khi cuộn */}
+                  <tr className="h-9 bg-white text-[11px] font-extrabold uppercase dark:bg-slate-950">
                     <th
                       rowSpan={2}
-                      className="w-11 border-b border-r border-border bg-muted px-2 text-center align-middle text-muted-foreground"
+                      className="w-11 border-b border-r border-border bg-slate-100 px-2 text-center align-middle text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                     >
                       STT
                     </th>
                     <th
                       rowSpan={2}
                       onClick={() => handleRequestSort('account')}
-                      className="min-w-[185px] cursor-pointer border-b border-r border-border bg-muted px-2.5 text-left align-middle text-foreground"
+                      className="min-w-[190px] cursor-pointer border-b border-r border-border bg-slate-100 px-2.5 text-left align-middle text-slate-800 dark:bg-slate-800 dark:text-slate-100"
                     >
                       Nhân Viên (Inside Acc) {renderSortIcon('account')}
                     </th>
                     <th
                       rowSpan={2}
                       onClick={() => handleRequestSort('team_lead')}
-                      className="min-w-[165px] cursor-pointer border-b border-r border-border bg-muted px-2.5 text-left align-middle text-foreground"
+                      className="min-w-[175px] cursor-pointer border-b border-r border-border bg-slate-100 px-2.5 text-left align-middle text-slate-800 dark:bg-slate-800 dark:text-slate-100"
                     >
                       Đội Trưởng / Vùng / Block {renderSortIcon('team_lead')}
                     </th>
                     <th
                       colSpan={4}
-                      className="border-b border-r border-pink-200 bg-pink-100/80 px-2 text-center text-pink-800 dark:border-pink-900 dark:bg-pink-950/60 dark:text-pink-300"
+                      className="border-b border-r border-pink-200 bg-pink-100 px-2 text-center text-pink-800 dark:border-pink-900 dark:bg-[#3a1624] dark:text-pink-200"
                     >
                       CHĂM SÓC KHÁCH HÀNG
                     </th>
                     <th
                       colSpan={3}
-                      className="border-b border-r border-blue-200 bg-blue-100/80 px-2 text-center text-blue-800 dark:border-blue-900 dark:bg-blue-950/60 dark:text-blue-300"
+                      className="border-b border-r border-blue-200 bg-blue-100 px-2 text-center text-blue-800 dark:border-blue-900 dark:bg-[#132540] dark:text-blue-200"
                     >
                       KHỐI LƯỢNG CÔNG VIỆC
                     </th>
                     <th
                       colSpan={2}
-                      className="border-b border-r border-orange-200 bg-orange-100/80 px-2 text-center text-orange-800 dark:border-orange-900 dark:bg-orange-950/60 dark:text-orange-300"
+                      className="border-b border-r border-orange-200 bg-orange-100 px-2 text-center text-orange-800 dark:border-orange-900 dark:bg-[#382112] dark:text-orange-200"
                     >
                       TIẾN ĐỘ (RT)
                     </th>
                     <th
                       colSpan={3}
-                      className="border-b border-r border-purple-200 bg-purple-100/80 px-2 text-center text-purple-800 dark:border-purple-900 dark:bg-purple-950/60 dark:text-purple-300"
+                      className="border-b border-r border-purple-200 bg-purple-100 px-2 text-center text-purple-800 dark:border-purple-900 dark:bg-[#2a183b] dark:text-purple-200"
                     >
                       CHẤT LƯỢNG (CLL)
                     </th>
                     <th
                       colSpan={3}
-                      className="border-b border-r border-emerald-200 bg-emerald-100/80 px-2 text-center text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
+                      className="border-b border-r border-emerald-200 bg-emerald-100 px-2 text-center text-emerald-800 dark:border-emerald-900 dark:bg-[#102d20] dark:text-emerald-200"
                     >
                       CAM KẾT TIẾN ĐỘ
                     </th>
                     <th
                       rowSpan={2}
-                      className="w-24 border-b border-border bg-muted px-2 text-center align-middle text-foreground"
+                      className="w-24 border-b border-border bg-slate-100 px-2 text-center align-middle text-slate-800 dark:bg-slate-800 dark:text-slate-100"
                     >
                       Thao Tác
                     </th>
                   </tr>
 
-                  {/* Nhóm Header Tầng 2 */}
-                  <tr className="h-10 text-[11px] font-bold">
+                  {/* Nhóm Header Tầng 2 — nền đặc 100%, liền khối với Tầng 1 */}
+                  <tr className="h-10 bg-white text-[11px] font-bold dark:bg-slate-950">
                     <th
                       onClick={() => handleRequestSort('dv_ti_le_da_tt')}
-                      className="cursor-pointer border-b border-pink-200 bg-pink-50 px-1.5 text-center text-pink-800 dark:border-pink-900 dark:bg-pink-950/40 dark:text-pink-300"
+                      className="min-w-[78px] cursor-pointer whitespace-nowrap border-b border-pink-200 bg-pink-50 px-2 text-center text-pink-800 dark:border-pink-900 dark:bg-[#2b121c] dark:text-pink-200"
                     >
                       % Công Nợ {renderSortIcon('dv_ti_le_da_tt')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('dv_roi_mang_kh')}
-                      className="cursor-pointer border-b border-pink-200 bg-pink-50 px-1.5 text-center text-pink-800 dark:border-pink-900 dark:bg-pink-950/40 dark:text-pink-300"
+                      className="min-w-[68px] cursor-pointer whitespace-nowrap border-b border-pink-200 bg-pink-50 px-2 text-center text-pink-800 dark:border-pink-900 dark:bg-[#2b121c] dark:text-pink-200"
                     >
                       RM KH {renderSortIcon('dv_roi_mang_kh')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('dv_roi_mang_du_kien')}
-                      className="cursor-pointer border-b border-pink-200 bg-pink-50 px-1.5 text-center text-pink-800 dark:border-pink-900 dark:bg-pink-950/40 dark:text-pink-300"
+                      className="min-w-[82px] cursor-pointer whitespace-nowrap border-b border-pink-200 bg-pink-50 px-2 text-center text-pink-800 dark:border-pink-900 dark:bg-[#2b121c] dark:text-pink-200"
                     >
                       RM Dự Kiến {renderSortIcon('dv_roi_mang_du_kien')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('dv_pct_rm_hien_tai')}
-                      className="cursor-pointer border-b border-r border-pink-200 bg-pink-50 px-1.5 text-center text-pink-800 dark:border-pink-900 dark:bg-pink-950/40 dark:text-pink-300"
+                      className="min-w-[76px] cursor-pointer whitespace-nowrap border-b border-r border-pink-200 bg-pink-50 px-2 text-center text-pink-800 dark:border-pink-900 dark:bg-[#2b121c] dark:text-pink-200"
                     >
                       % RM HT {renderSortIcon('dv_pct_rm_hien_tai')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('tk_kpi_volume')}
-                      className="cursor-pointer border-b border-blue-200 bg-blue-50 px-1.5 text-center text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+                      className="min-w-[88px] cursor-pointer whitespace-nowrap border-b border-blue-200 bg-blue-50 px-2 text-center text-blue-800 dark:border-blue-900 dark:bg-[#0f1c30] dark:text-blue-200"
                     >
                       TK (KPI) {renderSortIcon('tk_kpi_volume')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('bt_volume')}
-                      className="cursor-pointer border-b border-blue-200 bg-blue-50 px-1.5 text-center text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+                      className="min-w-[88px] cursor-pointer whitespace-nowrap border-b border-blue-200 bg-blue-50 px-2 text-center text-blue-800 dark:border-blue-900 dark:bg-[#0f1c30] dark:text-blue-200"
                     >
                       Bảo Trì {renderSortIcon('bt_volume')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('tk_swap_volume')}
-                      className="cursor-pointer border-b border-r border-blue-200 bg-blue-50 px-1.5 text-center text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+                      className="min-w-[60px] cursor-pointer whitespace-nowrap border-b border-r border-blue-200 bg-blue-50 px-2 text-center text-blue-800 dark:border-blue-900 dark:bg-[#0f1c30] dark:text-blue-200"
                     >
                       Swap {renderSortIcon('tk_swap_volume')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('rt_tk_hours')}
-                      className="cursor-pointer border-b border-orange-200 bg-orange-50 px-1.5 text-center text-orange-800 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300"
+                      className="min-w-[92px] cursor-pointer whitespace-nowrap border-b border-orange-200 bg-orange-50 px-2 text-center text-orange-800 dark:border-orange-900 dark:bg-[#2b1a0e] dark:text-orange-200"
                     >
                       RT-TK (&le;18H) {renderSortIcon('rt_tk_hours')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('rt_bt_hours')}
-                      className="cursor-pointer border-b border-r border-orange-200 bg-orange-50 px-1.5 text-center text-orange-800 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300"
+                      className="min-w-[88px] cursor-pointer whitespace-nowrap border-b border-r border-orange-200 bg-orange-50 px-2 text-center text-orange-800 dark:border-orange-900 dark:bg-[#2b1a0e] dark:text-orange-200"
                     >
                       RT-BT (&le;8H) {renderSortIcon('rt_bt_hours')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('cll30n_pct')}
-                      className="cursor-pointer border-b border-r border-purple-200 bg-purple-50 px-1.5 text-center text-purple-800 dark:border-purple-900 dark:bg-purple-950/40 dark:text-purple-300"
+                      className="min-w-[92px] cursor-pointer whitespace-nowrap border-b border-r border-purple-200 bg-purple-50 px-2 text-center text-purple-800 dark:border-purple-900 dark:bg-[#20132e] dark:text-purple-200"
                     >
                       CLL30N (&le;7%) {renderSortIcon('cll30n_pct')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('clps7n_pct')}
-                      className="cursor-pointer border-b border-r border-purple-200 bg-purple-50 px-1.5 text-center text-purple-800 dark:border-purple-900 dark:bg-purple-950/40 dark:text-purple-300"
+                      className="min-w-[92px] cursor-pointer whitespace-nowrap border-b border-r border-purple-200 bg-purple-50 px-2 text-center text-purple-800 dark:border-purple-900 dark:bg-[#20132e] dark:text-purple-200"
                     >
                       CLPS 7N (&le;3%) {renderSortIcon('clps7n_pct')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('clpn7n_tk_pct')}
-                      className="cursor-pointer border-b border-r border-purple-200 bg-purple-50 px-1.5 text-center text-purple-800 dark:border-purple-900 dark:bg-purple-950/40 dark:text-purple-300"
+                      className="min-w-[92px] cursor-pointer whitespace-nowrap border-b border-r border-purple-200 bg-purple-50 px-2 text-center text-purple-800 dark:border-purple-900 dark:bg-[#20132e] dark:text-purple-200"
                     >
                       CLPN 7N (&le;3%) {renderSortIcon('clpn7n_tk_pct')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('total_dung_hen_pct')}
-                      className="cursor-pointer border-b border-emerald-200 bg-emerald-50 px-1.5 text-center text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      className="min-w-[122px] cursor-pointer whitespace-nowrap border-b border-emerald-200 bg-emerald-50 px-2 text-center text-emerald-800 dark:border-emerald-900 dark:bg-[#0d2419] dark:text-emerald-200"
                     >
                       TỔNG ĐH (&ge;97.2%) {renderSortIcon('total_dung_hen_pct')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('tk_dung_hen_pct')}
-                      className="cursor-pointer border-b border-emerald-200 bg-emerald-50 px-1.5 text-center text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      className="min-w-[74px] cursor-pointer whitespace-nowrap border-b border-emerald-200 bg-emerald-50 px-2 text-center text-emerald-800 dark:border-emerald-900 dark:bg-[#0d2419] dark:text-emerald-200"
                     >
                       ĐH TK (%) {renderSortIcon('tk_dung_hen_pct')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('bt_dung_hen_pct')}
-                      className="cursor-pointer border-b border-r border-emerald-200 bg-emerald-50 px-1.5 text-center text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      className="min-w-[74px] cursor-pointer whitespace-nowrap border-b border-r border-emerald-200 bg-emerald-50 px-2 text-center text-emerald-800 dark:border-emerald-900 dark:bg-[#0d2419] dark:text-emerald-200"
                     >
                       ĐH BT (%) {renderSortIcon('bt_dung_hen_pct')}
                     </th>
                   </tr>
                 </thead>
 
-                <tbody className="divide-y divide-border">
+                <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                   {sortedEmployees.length === 0 ? (
                     <tr>
                       <td colSpan={19} className="py-10 text-center text-muted-foreground">
@@ -1485,9 +1485,9 @@ const KpisTongQuanTab: React.FC = () => {
                         </td>
                         <td className="border-r border-border/60 px-2.5 py-2">
                           {emp.team_lead === 'Chưa xác nhận' ? (
-                            <Badge className="h-5 border border-amber-300 bg-amber-100 px-1.5 text-[10px] font-extrabold text-amber-800 hover:bg-amber-100">
+                            <span className="inline-flex items-center whitespace-nowrap rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold leading-none text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300">
                               ⚠️ Chưa xác nhận
-                            </Badge>
+                            </span>
                           ) : (
                             <div className="font-semibold text-foreground">{emp.team_lead}</div>
                           )}
@@ -1546,44 +1546,48 @@ const KpisTongQuanTab: React.FC = () => {
                         </td>
 
                         {/* 3 cột Khối lượng */}
-                        <td className="px-1.5 py-2 text-center">
-                          <div className="font-extrabold text-blue-600 dark:text-blue-400">
+                        <td className="whitespace-nowrap px-2 py-2 text-center">
+                          <div className="font-extrabold tabular-nums text-blue-600 dark:text-blue-400">
                             {emp.tk_kpi_volume}
                           </div>
                           {emp.tk_gt_72h > 0 ? (
-                            <Badge className="mt-0.5 h-4 bg-red-600 px-1 text-[9.5px] font-extrabold text-white hover:bg-red-600">
+                            <span className="mt-1 inline-flex items-center whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-extrabold leading-none text-white">
                               &gt;72H: {emp.tk_gt_72h}
-                            </Badge>
+                            </span>
                           ) : (
-                            <div className="text-[10px] text-muted-foreground">&gt;72H: 0</div>
+                            <div className="mt-0.5 whitespace-nowrap text-[10px] text-muted-foreground">
+                              &gt;72H: 0
+                            </div>
                           )}
                         </td>
-                        <td className="px-1.5 py-2 text-center">
-                          <div className="font-extrabold text-teal-700 dark:text-teal-400">
+                        <td className="whitespace-nowrap px-2 py-2 text-center">
+                          <div className="font-extrabold tabular-nums text-teal-700 dark:text-teal-400">
                             {emp.bt_volume}
                           </div>
                           {emp.bt_gt_24h > 0 ? (
-                            <Badge className="mt-0.5 h-4 bg-red-600 px-1 text-[9.5px] font-extrabold text-white hover:bg-red-600">
+                            <span className="mt-1 inline-flex items-center whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-extrabold leading-none text-white">
                               &gt;24H: {emp.bt_gt_24h}
-                            </Badge>
+                            </span>
                           ) : (
-                            <div className="text-[10px] text-muted-foreground">&gt;24H: 0</div>
+                            <div className="mt-0.5 whitespace-nowrap text-[10px] text-muted-foreground">
+                              &gt;24H: 0
+                            </div>
                           )}
                         </td>
-                        <td className="border-r border-blue-200/70 px-1.5 py-2 text-center font-semibold text-muted-foreground dark:border-blue-900/50">
+                        <td className="border-r border-blue-200/70 px-1.5 py-2 text-center font-semibold tabular-nums text-muted-foreground dark:border-blue-900/50">
                           {emp.tk_swap_volume}
                         </td>
 
                         {/* 2 cột RT */}
-                        <td className="px-1.5 py-2 text-center">
+                        <td className="whitespace-nowrap px-2 py-2 text-center">
                           {emp.rt_tk_hours !== null && emp.rt_tk_hours > 72.0 ? (
-                            <Badge className="h-5 bg-red-600 px-1.5 text-[11px] font-extrabold text-white hover:bg-red-600">
+                            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-extrabold leading-none text-white">
                               {emp.rt_tk_fmt}
-                            </Badge>
+                            </span>
                           ) : (
                             <span
                               className={cn(
-                                'font-extrabold',
+                                'font-extrabold tabular-nums',
                                 emp.rt_tk_hours === null
                                   ? 'text-muted-foreground'
                                   : emp.rt_tk_hours <= 18.0
@@ -1595,15 +1599,15 @@ const KpisTongQuanTab: React.FC = () => {
                             </span>
                           )}
                         </td>
-                        <td className="border-r border-orange-200/70 px-1.5 py-2 text-center dark:border-orange-900/50">
+                        <td className="whitespace-nowrap border-r border-orange-200/70 px-2 py-2 text-center dark:border-orange-900/50">
                           {emp.rt_bt_hours !== null && emp.rt_bt_hours > 24.0 ? (
-                            <Badge className="h-5 bg-red-600 px-1.5 text-[11px] font-extrabold text-white hover:bg-red-600">
+                            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-extrabold leading-none text-white">
                               {emp.rt_bt_fmt}
-                            </Badge>
+                            </span>
                           ) : (
                             <span
                               className={cn(
-                                'font-extrabold',
+                                'font-extrabold tabular-nums',
                                 emp.rt_bt_hours === null
                                   ? 'text-muted-foreground'
                                   : emp.rt_bt_hours <= 8.0
@@ -1670,18 +1674,16 @@ const KpisTongQuanTab: React.FC = () => {
                         </td>
 
                         {/* 3 cột Đúng Hẹn */}
-                        <td className="bg-emerald-50/30 px-1.5 py-2 text-center dark:bg-emerald-950/10">
-                          <Badge
+                        <td className="whitespace-nowrap bg-emerald-50/30 px-2 py-2 text-center dark:bg-emerald-950/10">
+                          <span
                             className={cn(
-                              'h-5 px-2 text-[10.5px] font-extrabold text-white',
-                              emp.total_dung_hen_pct >= 97.2
-                                ? 'bg-emerald-600 hover:bg-emerald-600'
-                                : 'bg-red-600 hover:bg-red-600'
+                              'inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-[10.5px] font-extrabold leading-none text-white',
+                              emp.total_dung_hen_pct >= 97.2 ? 'bg-emerald-600' : 'bg-red-600'
                             )}
                           >
                             {emp.total_dung_hen_pct}%{' '}
                             {emp.total_dung_hen_pct >= 97.2 ? 'Đạt' : 'Chưa đạt'}
-                          </Badge>
+                          </span>
                         </td>
                         <td
                           className={cn(
@@ -1746,17 +1748,17 @@ const KpisTongQuanTab: React.FC = () => {
               CHI TIẾT KHỐI LƯỢNG TỪNG LOẠI GIAO DỊCH TRIỂN KHAI
             </DialogTitle>
           </DialogHeader>
-          <div className="max-h-[420px] overflow-auto rounded-lg border border-border">
-            <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 bg-muted">
-                <tr>
-                  <th className="w-12 px-2.5 py-2 text-center font-bold">STT</th>
-                  <th className="px-2.5 py-2 text-left font-bold">Phân Loại Giao Dịch</th>
-                  <th className="w-24 px-2.5 py-2 text-center font-bold">Số Lượng</th>
-                  <th className="w-24 px-2.5 py-2 text-center font-bold">Tỷ Lệ</th>
+          <div className="max-h-[420px] overflow-auto rounded-lg border border-border bg-card">
+            <table className="w-full border-separate border-spacing-0 text-xs">
+              <thead className="sticky top-0 z-20 bg-slate-100 shadow-[0_1px_0_0_hsl(var(--border))] dark:bg-slate-800">
+                <tr className="bg-slate-100 dark:bg-slate-800">
+                  <th className="w-12 border-b border-border bg-slate-100 px-2.5 py-2 text-center font-bold dark:bg-slate-800">STT</th>
+                  <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">Phân Loại Giao Dịch</th>
+                  <th className="w-24 border-b border-border bg-slate-100 px-2.5 py-2 text-center font-bold dark:bg-slate-800">Số Lượng</th>
+                  <th className="w-24 border-b border-border bg-slate-100 px-2.5 py-2 text-center font-bold dark:bg-slate-800">Tỷ Lệ</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                 {(() => {
                   const entries = Object.entries(summary?.all_tx_type_counts || {}).sort(
                     (a, b) => b[1] - a[1]
@@ -1777,9 +1779,9 @@ const KpisTongQuanTab: React.FC = () => {
                       <td className="px-2.5 py-2 font-semibold">
                         {name}
                         {name.toLowerCase().includes('swap') && (
-                          <Badge className="ml-2 h-4 bg-amber-500 px-1.5 text-[10px] text-white">
+                          <span className="ml-2 inline-flex items-center whitespace-nowrap rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold leading-none text-white">
                             Swap
-                          </Badge>
+                          </span>
                         )}
                       </td>
                       <td className="px-2.5 py-2 text-center font-bold">{nf.format(cnt)}</td>
@@ -1808,17 +1810,17 @@ const KpisTongQuanTab: React.FC = () => {
               CHI TIẾT KHỐI LƯỢNG TỪNG LOẠI PHIẾU BẢO TRÌ
             </DialogTitle>
           </DialogHeader>
-          <div className="max-h-[420px] overflow-auto rounded-lg border border-border">
-            <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 bg-muted">
-                <tr>
-                  <th className="w-12 px-2.5 py-2 text-center font-bold">STT</th>
-                  <th className="px-2.5 py-2 text-left font-bold">Tình Trạng Lên Phiếu Bảo Trì</th>
-                  <th className="w-24 px-2.5 py-2 text-center font-bold">Số Lượng</th>
-                  <th className="w-24 px-2.5 py-2 text-center font-bold">Tỷ Lệ</th>
+          <div className="max-h-[420px] overflow-auto rounded-lg border border-border bg-card">
+            <table className="w-full border-separate border-spacing-0 text-xs">
+              <thead className="sticky top-0 z-20 bg-slate-100 shadow-[0_1px_0_0_hsl(var(--border))] dark:bg-slate-800">
+                <tr className="bg-slate-100 dark:bg-slate-800">
+                  <th className="w-12 border-b border-border bg-slate-100 px-2.5 py-2 text-center font-bold dark:bg-slate-800">STT</th>
+                  <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">Tình Trạng Lên Phiếu Bảo Trì</th>
+                  <th className="w-24 border-b border-border bg-slate-100 px-2.5 py-2 text-center font-bold dark:bg-slate-800">Số Lượng</th>
+                  <th className="w-24 border-b border-border bg-slate-100 px-2.5 py-2 text-center font-bold dark:bg-slate-800">Tỷ Lệ</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                 {(() => {
                   const entries = Object.entries(summary?.all_bt_type_counts || {}).sort(
                     (a, b) => b[1] - a[1]
@@ -1933,23 +1935,23 @@ const KpisTongQuanTab: React.FC = () => {
                 <Loader2 className="h-5 w-5 animate-spin text-primary" />
               </div>
             ) : (
-              <div className="max-h-[460px] overflow-auto rounded-lg border border-border">
-                <table className="w-full border-collapse text-xs">
-                  <thead className="sticky top-0 bg-muted">
-                    <tr>
-                      <th className="w-10 px-2 py-2 text-center font-bold">STT</th>
-                      <th className="px-2 py-2 text-left font-bold">Số HĐ</th>
-                      <th className="px-2 py-2 text-left font-bold">Khách Hàng</th>
-                      <th className="px-2 py-2 text-left font-bold">KTV Triển Khai</th>
-                      <th className="px-2 py-2 text-left font-bold">Đội Trưởng</th>
-                      <th className="px-2 py-2 text-left font-bold">Hoàn Tất TK</th>
-                      <th className="px-2 py-2 text-left font-bold">TG Tạo BT</th>
-                      <th className="px-2 py-2 text-center font-bold">Cách</th>
-                      <th className="px-2 py-2 text-left font-bold">KTV Bảo Trì</th>
-                      <th className="px-2 py-2 text-left font-bold">Lý Do / Nguyên Nhân</th>
+              <div className="max-h-[460px] overflow-auto rounded-lg border border-border bg-card">
+                <table className="w-full border-separate border-spacing-0 text-xs">
+                  <thead className="sticky top-0 z-20 bg-slate-100 shadow-[0_1px_0_0_hsl(var(--border))] dark:bg-slate-800">
+                    <tr className="bg-slate-100 dark:bg-slate-800">
+                      <th className="w-10 border-b border-border bg-slate-100 px-2 py-2 text-center font-bold dark:bg-slate-800">STT</th>
+                      <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">Số HĐ</th>
+                      <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">Khách Hàng</th>
+                      <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">KTV Triển Khai</th>
+                      <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">Đội Trưởng</th>
+                      <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">Hoàn Tất TK</th>
+                      <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">TG Tạo BT</th>
+                      <th className="border-b border-border bg-slate-100 px-2 py-2 text-center font-bold dark:bg-slate-800">Cách</th>
+                      <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">KTV Bảo Trì</th>
+                      <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">Lý Do / Nguyên Nhân</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border">
+                  <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                     {filteredClpnItems.length === 0 ? (
                       <tr>
                         <td colSpan={10} className="py-8 text-center text-muted-foreground">
@@ -1975,10 +1977,10 @@ const KpisTongQuanTab: React.FC = () => {
                           <td className="px-2 py-1.5 text-muted-foreground">{t.team_lead || '-'}</td>
                           <td className="whitespace-nowrap px-2 py-1.5 text-[11px]">{t.tk_hoan_tat || '-'}</td>
                           <td className="whitespace-nowrap px-2 py-1.5 text-[11px]">{t.tg_tao_bt || '-'}</td>
-                          <td className="px-2 py-1.5 text-center">
-                            <Badge className="h-5 bg-red-100 px-1.5 text-[10px] font-extrabold text-red-700 hover:bg-red-100">
+                          <td className="whitespace-nowrap px-2 py-1.5 text-center">
+                            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-extrabold leading-none text-red-700 dark:bg-red-950 dark:text-red-300">
                               {t.so_ngay !== null ? `${t.so_ngay} ngày` : '-'}
-                            </Badge>
+                            </span>
                           </td>
                           <td className="px-2 py-1.5 font-semibold text-teal-700 dark:text-teal-400">
                             {t.nv_bao_tri || '-'}
@@ -2040,32 +2042,32 @@ const KpisTongQuanTab: React.FC = () => {
                   <Loader2 className="h-5 w-5 animate-spin text-primary" />
                 </div>
               ) : (
-                <div className="max-h-[460px] overflow-auto rounded-lg border border-border">
+                <div className="max-h-[460px] overflow-auto rounded-lg border border-border bg-card">
                   {empTab === 'tk' && (
-                    <table className="w-full border-collapse text-xs">
-                      <thead className="sticky top-0 bg-muted">
-                        <tr>
-                          <th className="px-2.5 py-2 text-left font-bold">Số HĐ</th>
-                          <th className="px-2.5 py-2 text-left font-bold">Gói / Loại GD</th>
-                          <th className="px-2.5 py-2 text-left font-bold">TG Tạo / Hoàn Tất</th>
-                          <th className="px-2.5 py-2 text-center font-bold">RT</th>
-                          <th className="px-2.5 py-2 text-center font-bold">Đúng Hẹn</th>
+                    <table className="w-full border-separate border-spacing-0 text-xs">
+                      <thead className="sticky top-0 z-20 bg-slate-100 shadow-[0_1px_0_0_hsl(var(--border))] dark:bg-slate-800">
+                        <tr className="bg-slate-100 dark:bg-slate-800">
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">Số HĐ</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">Gói / Loại GD</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">TG Tạo / Hoàn Tất</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-center font-bold dark:bg-slate-800">RT</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-center font-bold dark:bg-slate-800">Đúng Hẹn</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-border">
+                      <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                         {(empDetails?.tk_tickets || []).map((t, idx) => (
                           <tr key={idx} className="hover:bg-muted/40">
                             <td className="px-2.5 py-1.5 font-bold">
                               {t.contract_no}
                               {t.is_gsafe && (
-                                <Badge className="ml-1.5 h-4 bg-red-600 px-1 text-[9px] text-white">
+                                <span className="ml-1.5 inline-flex items-center whitespace-nowrap rounded-full bg-red-600 px-1.5 py-0.5 text-[9.5px] font-bold leading-none text-white">
                                   Gsafe
-                                </Badge>
+                                </span>
                               )}
                               {t.is_swap && (
-                                <Badge className="ml-1.5 h-4 bg-amber-500 px-1 text-[9px] text-white">
+                                <span className="ml-1.5 inline-flex items-center whitespace-nowrap rounded-full bg-amber-500 px-1.5 py-0.5 text-[9.5px] font-bold leading-none text-white">
                                   Swap
-                                </Badge>
+                                </span>
                               )}
                             </td>
                             <td className="px-2.5 py-1.5">
@@ -2076,11 +2078,11 @@ const KpisTongQuanTab: React.FC = () => {
                               <div>Tạo: {t.dt_created || '-'}</div>
                               <div className="font-semibold">Xong: {t.dt_complete || '-'}</div>
                             </td>
-                            <td className="px-2.5 py-1.5 text-center font-extrabold">
+                            <td className="whitespace-nowrap px-2.5 py-1.5 text-center font-extrabold">
                               <span
                                 className={cn(
                                   t.rt_hours !== null && t.rt_hours > 72
-                                    ? 'rounded-sm bg-red-600 px-1.5 py-0.5 text-white'
+                                    ? 'inline-flex items-center whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 leading-none text-white'
                                     : t.rt_hours !== null && t.rt_hours > 18
                                       ? 'text-red-600'
                                       : 'text-blue-600'
@@ -2089,15 +2091,15 @@ const KpisTongQuanTab: React.FC = () => {
                                 {t.rt_fmt}
                               </span>
                             </td>
-                            <td className="px-2.5 py-1.5 text-center">
-                              <Badge
+                            <td className="whitespace-nowrap px-2.5 py-1.5 text-center">
+                              <span
                                 className={cn(
-                                  'h-5 text-[10px] font-bold text-white',
+                                  'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold leading-none text-white',
                                   t.dung_hen === 1 ? 'bg-emerald-600' : 'bg-red-600'
                                 )}
                               >
                                 {t.dung_hen === 1 ? 'Đúng' : 'Trễ'}
-                              </Badge>
+                              </span>
                             </td>
                           </tr>
                         ))}
@@ -2113,17 +2115,17 @@ const KpisTongQuanTab: React.FC = () => {
                   )}
 
                   {empTab === 'bt' && (
-                    <table className="w-full border-collapse text-xs">
-                      <thead className="sticky top-0 bg-muted">
-                        <tr>
-                          <th className="px-2.5 py-2 text-left font-bold">Số HĐ</th>
-                          <th className="px-2.5 py-2 text-left font-bold">Khách Hàng / Loại Phiếu</th>
-                          <th className="px-2.5 py-2 text-left font-bold">TG Tạo / Hoàn Tất</th>
-                          <th className="px-2.5 py-2 text-center font-bold">RT</th>
-                          <th className="px-2.5 py-2 text-center font-bold">Đúng Hẹn</th>
+                    <table className="w-full border-separate border-spacing-0 text-xs">
+                      <thead className="sticky top-0 z-20 bg-slate-100 shadow-[0_1px_0_0_hsl(var(--border))] dark:bg-slate-800">
+                        <tr className="bg-slate-100 dark:bg-slate-800">
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">Số HĐ</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">Khách Hàng / Loại Phiếu</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">TG Tạo / Hoàn Tất</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-center font-bold dark:bg-slate-800">RT</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-center font-bold dark:bg-slate-800">Đúng Hẹn</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-border">
+                      <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                         {(empDetails?.bt_tickets || []).map((t, idx) => (
                           <tr key={idx} className="hover:bg-muted/40">
                             <td className="px-2.5 py-1.5 font-bold">{t.contract_no}</td>
@@ -2137,11 +2139,11 @@ const KpisTongQuanTab: React.FC = () => {
                               <div>Tạo: {t.dt_created || '-'}</div>
                               <div className="font-semibold">Xong: {t.dt_complete || '-'}</div>
                             </td>
-                            <td className="px-2.5 py-1.5 text-center font-extrabold">
+                            <td className="whitespace-nowrap px-2.5 py-1.5 text-center font-extrabold">
                               <span
                                 className={cn(
                                   t.rt_hours !== null && t.rt_hours > 24
-                                    ? 'rounded-sm bg-red-600 px-1.5 py-0.5 text-white'
+                                    ? 'inline-flex items-center whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 leading-none text-white'
                                     : t.rt_hours !== null && t.rt_hours > 8
                                       ? 'text-red-600'
                                       : 'text-teal-700'
@@ -2150,15 +2152,15 @@ const KpisTongQuanTab: React.FC = () => {
                                 {t.rt_fmt}
                               </span>
                             </td>
-                            <td className="px-2.5 py-1.5 text-center">
-                              <Badge
+                            <td className="whitespace-nowrap px-2.5 py-1.5 text-center">
+                              <span
                                 className={cn(
-                                  'h-5 text-[10px] font-bold text-white',
+                                  'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold leading-none text-white',
                                   t.dung_hen === 1 ? 'bg-emerald-600' : 'bg-red-600'
                                 )}
                               >
                                 {t.dung_hen === 1 ? 'Đúng' : 'Trễ'}
-                              </Badge>
+                              </span>
                             </td>
                           </tr>
                         ))}
@@ -2174,18 +2176,18 @@ const KpisTongQuanTab: React.FC = () => {
                   )}
 
                   {(empTab === 'cll' || empTab === 'clps') && (
-                    <table className="w-full border-collapse text-xs">
-                      <thead className="sticky top-0 bg-muted">
-                        <tr>
-                          <th className="w-10 px-2 py-2 text-center font-bold">STT</th>
-                          <th className="px-2.5 py-2 text-left font-bold">Số HĐ</th>
-                          <th className="px-2.5 py-2 text-left font-bold">Khách Hàng</th>
-                          <th className="px-2.5 py-2 text-left font-bold">TG Hoàn Tất CLPS</th>
-                          <th className="px-2.5 py-2 text-left font-bold">Tình Trạng Đầu Vào</th>
-                          <th className="px-2.5 py-2 text-left font-bold">Hướng Xử Lý</th>
+                    <table className="w-full border-separate border-spacing-0 text-xs">
+                      <thead className="sticky top-0 z-20 bg-slate-100 shadow-[0_1px_0_0_hsl(var(--border))] dark:bg-slate-800">
+                        <tr className="bg-slate-100 dark:bg-slate-800">
+                          <th className="w-10 border-b border-border bg-slate-100 px-2 py-2 text-center font-bold dark:bg-slate-800">STT</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">Số HĐ</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">Khách Hàng</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">TG Hoàn Tất CLPS</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">Tình Trạng Đầu Vào</th>
+                          <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-bold dark:bg-slate-800">Hướng Xử Lý</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-border">
+                      <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                         {((empTab === 'cll'
                           ? empDetails?.cll_tickets
                           : empDetails?.clps7n_tickets) || []
@@ -2195,9 +2197,9 @@ const KpisTongQuanTab: React.FC = () => {
                             <td className="px-2.5 py-1.5 font-bold">
                               {t.contract_no}
                               {t.is_clps_7n_bt && (
-                                <Badge className="ml-1.5 h-4 bg-purple-100 px-1 text-[9.5px] font-bold text-purple-700 hover:bg-purple-100">
+                                <span className="ml-1.5 inline-flex items-center whitespace-nowrap rounded-full bg-purple-100 px-2 py-0.5 text-[9.5px] font-bold leading-none text-purple-700 dark:bg-purple-950 dark:text-purple-300">
                                   CLPS 7N
-                                </Badge>
+                                </span>
                               )}
                             </td>
                             <td className="px-2.5 py-1.5">{t.customer_name || '-'}</td>
@@ -2222,20 +2224,20 @@ const KpisTongQuanTab: React.FC = () => {
                   )}
 
                   {empTab === 'clpn' && (
-                    <table className="w-full border-collapse text-xs">
-                      <thead className="sticky top-0 bg-muted">
-                        <tr>
-                          <th className="w-10 px-2 py-2 text-center font-bold">STT</th>
-                          <th className="px-2 py-2 text-left font-bold">Số HĐ</th>
-                          <th className="px-2 py-2 text-left font-bold">Khách Hàng</th>
-                          <th className="px-2 py-2 text-left font-bold">Hoàn Tất TK</th>
-                          <th className="px-2 py-2 text-left font-bold">TG Tạo BT</th>
-                          <th className="px-2 py-2 text-center font-bold">Cách</th>
-                          <th className="px-2 py-2 text-left font-bold">KTV Bảo Trì</th>
-                          <th className="px-2 py-2 text-left font-bold">Lý Do</th>
+                    <table className="w-full border-separate border-spacing-0 text-xs">
+                      <thead className="sticky top-0 z-20 bg-slate-100 shadow-[0_1px_0_0_hsl(var(--border))] dark:bg-slate-800">
+                        <tr className="bg-slate-100 dark:bg-slate-800">
+                          <th className="w-10 border-b border-border bg-slate-100 px-2 py-2 text-center font-bold dark:bg-slate-800">STT</th>
+                          <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">Số HĐ</th>
+                          <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">Khách Hàng</th>
+                          <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">Hoàn Tất TK</th>
+                          <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">TG Tạo BT</th>
+                          <th className="border-b border-border bg-slate-100 px-2 py-2 text-center font-bold dark:bg-slate-800">Cách</th>
+                          <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">KTV Bảo Trì</th>
+                          <th className="border-b border-border bg-slate-100 px-2 py-2 text-left font-bold dark:bg-slate-800">Lý Do</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-border">
+                      <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                         {(empDetails?.clpn7n_tickets || []).map((t, idx) => (
                           <tr key={idx} className="hover:bg-muted/40">
                             <td className="px-2 py-1.5 text-center text-muted-foreground">{idx + 1}</td>
@@ -2243,10 +2245,10 @@ const KpisTongQuanTab: React.FC = () => {
                             <td className="px-2 py-1.5">{t.khach_hang || '-'}</td>
                             <td className="whitespace-nowrap px-2 py-1.5">{t.tk_hoan_tat || '-'}</td>
                             <td className="whitespace-nowrap px-2 py-1.5">{t.tg_tao_bt || '-'}</td>
-                            <td className="px-2 py-1.5 text-center">
-                              <Badge className="h-5 bg-red-100 px-1.5 text-[10px] font-bold text-red-700">
+                            <td className="whitespace-nowrap px-2 py-1.5 text-center">
+                              <span className="inline-flex items-center whitespace-nowrap rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold leading-none text-red-700 dark:bg-red-950 dark:text-red-300">
                                 {t.so_ngay !== null ? `${t.so_ngay} ngày` : '-'}
-                              </Badge>
+                              </span>
                             </td>
                             <td className="px-2 py-1.5 font-semibold text-teal-700">
                               {t.nv_bao_tri || '-'}

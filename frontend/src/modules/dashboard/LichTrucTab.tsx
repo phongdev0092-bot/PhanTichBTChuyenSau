@@ -714,25 +714,25 @@ const LichTrucTab: React.FC = () => {
             Đang tải dữ liệu Lịch Trực...
           </div>
         ) : (
-          <div className="max-h-[620px] overflow-auto">
-            <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 z-10 bg-muted text-foreground shadow-[0_1px_0_0_var(--border)]">
-                <tr>
+          <div className="max-h-[620px] overflow-auto bg-card">
+            <table className="w-full border-separate border-spacing-0 text-xs">
+              <thead className="sticky top-0 z-20 bg-slate-100 text-foreground shadow-[0_1px_0_0_hsl(var(--border)),0_2px_6px_-2px_rgba(15,23,42,0.08)] dark:bg-slate-800">
+                <tr className="bg-slate-100 dark:bg-slate-800">
                   <th
                     onClick={() => toggleSort('block')}
-                    className="min-w-[155px] cursor-pointer px-3 py-2 text-left font-extrabold whitespace-nowrap hover:bg-muted/80"
+                    className="min-w-[155px] cursor-pointer border-b border-border bg-slate-100 px-3 py-2 text-left font-extrabold whitespace-nowrap hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700"
                   >
                     Block {renderSortIcon('block')}
                   </th>
                   <th
                     onClick={() => toggleSort('doiTruong')}
-                    className="min-w-[135px] cursor-pointer px-3 py-2 text-left font-extrabold whitespace-nowrap hover:bg-muted/80"
+                    className="min-w-[135px] cursor-pointer border-b border-border bg-slate-100 px-3 py-2 text-left font-extrabold whitespace-nowrap hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700"
                   >
                     Đội Trưởng {renderSortIcon('doiTruong')}
                   </th>
                   <th
                     onClick={() => toggleSort('slActive')}
-                    className="cursor-pointer bg-blue-50/90 px-2.5 py-2 text-center font-extrabold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
+                    className="cursor-pointer border-b border-border bg-blue-50 px-2.5 py-2 text-center font-extrabold text-blue-700 dark:bg-[#102038] dark:text-blue-300"
                   >
                     SL NS
                     <br />
@@ -740,7 +740,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                   <th
                     onClick={() => toggleSort('totTK')}
-                    className="cursor-pointer bg-orange-50/90 px-2.5 py-2 text-center font-extrabold text-orange-700 dark:bg-orange-950/50 dark:text-orange-300"
+                    className="cursor-pointer border-b border-border bg-orange-50 px-2.5 py-2 text-center font-extrabold text-orange-700 dark:bg-[#332010] dark:text-orange-300"
                   >
                     Tổng Tồn
                     <br />
@@ -748,7 +748,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                   <th
                     onClick={() => toggleSort('totBT')}
-                    className="cursor-pointer bg-orange-50/90 px-2.5 py-2 text-center font-extrabold text-orange-700 dark:bg-orange-950/50 dark:text-orange-300"
+                    className="cursor-pointer border-b border-border bg-orange-50 px-2.5 py-2 text-center font-extrabold text-orange-700 dark:bg-[#332010] dark:text-orange-300"
                   >
                     Tổng Tồn
                     <br />
@@ -756,7 +756,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                   <th
                     onClick={() => toggleSort('totAll')}
-                    className="cursor-pointer bg-orange-100/90 px-2.5 py-2 text-center font-extrabold text-orange-800 dark:bg-orange-900/50 dark:text-orange-200"
+                    className="cursor-pointer border-b border-border bg-orange-100 px-2.5 py-2 text-center font-extrabold text-orange-800 dark:bg-[#3d2511] dark:text-orange-200"
                   >
                     Tổng Tồn
                     <br />
@@ -764,7 +764,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                   <th
                     onClick={() => toggleSort('ca1Ngay0')}
-                    className="cursor-pointer bg-blue-50/90 px-2.5 py-2 text-center font-extrabold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
+                    className="cursor-pointer border-b border-border bg-blue-50 px-2.5 py-2 text-center font-extrabold text-blue-700 dark:bg-[#102038] dark:text-blue-300"
                   >
                     NS Đi Làm
                     <br />
@@ -772,7 +772,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                   <th
                     onClick={() => toggleSort('tiLeTruc')}
-                    className="cursor-pointer bg-blue-50/90 px-2.5 py-2 text-center font-extrabold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
+                    className="cursor-pointer border-b border-border bg-blue-50 px-2.5 py-2 text-center font-extrabold text-blue-700 dark:bg-[#102038] dark:text-blue-300"
                   >
                     Tỉ lệ
                     <br />
@@ -780,7 +780,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                   <th
                     onClick={() => toggleSort('tonPerNs')}
-                    className="cursor-pointer bg-orange-50/90 px-2.5 py-2 text-center font-extrabold text-orange-700 dark:bg-orange-950/50 dark:text-orange-300"
+                    className="cursor-pointer border-b border-border bg-orange-50 px-2.5 py-2 text-center font-extrabold text-orange-700 dark:bg-[#332010] dark:text-orange-300"
                   >
                     Tồn/NS
                     <br />
@@ -788,7 +788,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                   <th
                     onClick={() => toggleSort('tonDuKien')}
-                    className="cursor-pointer bg-purple-50/90 px-2.5 py-2 text-center font-extrabold text-purple-800 dark:bg-purple-950/50 dark:text-purple-300"
+                    className="cursor-pointer border-b border-border bg-purple-50 px-2.5 py-2 text-center font-extrabold text-purple-800 dark:bg-[#231433] dark:text-purple-300"
                   >
                     Tồn Dự Kiến
                     <br />
@@ -796,7 +796,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                   <th
                     onClick={() => toggleSort('ca1Ngay1')}
-                    className="cursor-pointer bg-emerald-50/90 px-2.5 py-2 text-center font-extrabold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                    className="cursor-pointer border-b border-border bg-emerald-50 px-2.5 py-2 text-center font-extrabold text-emerald-800 dark:bg-[#0d2419] dark:text-emerald-300"
                   >
                     NS Đi Làm
                     <br />
@@ -804,7 +804,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                   <th
                     onClick={() => toggleSort('tonDuKien1')}
-                    className="cursor-pointer bg-emerald-50/90 px-2.5 py-2 text-center font-extrabold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                    className="cursor-pointer border-b border-border bg-emerald-50 px-2.5 py-2 text-center font-extrabold text-emerald-800 dark:bg-[#0d2419] dark:text-emerald-300"
                   >
                     Tồn/NS
                     <br />
@@ -812,7 +812,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                   <th
                     onClick={() => toggleSort('ca1Ngay2')}
-                    className="cursor-pointer bg-cyan-50/90 px-2.5 py-2 text-center font-extrabold text-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-300"
+                    className="cursor-pointer border-b border-border bg-cyan-50 px-2.5 py-2 text-center font-extrabold text-cyan-800 dark:bg-[#0c262e] dark:text-cyan-300"
                   >
                     NS Đi Làm
                     <br />
@@ -820,7 +820,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                   <th
                     onClick={() => toggleSort('tonDuKien2')}
-                    className="cursor-pointer bg-cyan-50/90 px-2.5 py-2 text-center font-extrabold text-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-300"
+                    className="cursor-pointer border-b border-border bg-cyan-50 px-2.5 py-2 text-center font-extrabold text-cyan-800 dark:bg-[#0c262e] dark:text-cyan-300"
                   >
                     Tồn/NS
                     <br />
@@ -828,7 +828,7 @@ const LichTrucTab: React.FC = () => {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                 {filteredSummary.length === 0 ? (
                   <tr>
                     <td colSpan={14} className="py-10 text-center text-muted-foreground">
@@ -953,24 +953,24 @@ const LichTrucTab: React.FC = () => {
             {data?.date0 || 'này'}.
           </div>
         ) : (
-          <div className="max-h-[420px] overflow-auto">
-            <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 z-10 bg-orange-50/95 text-foreground shadow-[0_1px_0_0_var(--border)] dark:bg-orange-950/60">
-                <tr>
-                  <th className="w-14 px-2.5 py-2 text-center font-extrabold">STT</th>
-                  <th className="min-w-[95px] px-2.5 py-2 text-left font-extrabold">Mã NV</th>
-                  <th className="min-w-[165px] px-2.5 py-2 text-left font-extrabold">Họ và Tên</th>
-                  <th className="min-w-[165px] px-2.5 py-2 text-left font-extrabold">
+          <div className="max-h-[420px] overflow-auto bg-card">
+            <table className="w-full border-separate border-spacing-0 text-xs">
+              <thead className="sticky top-0 z-20 bg-orange-50 text-foreground shadow-[0_1px_0_0_hsl(var(--border)),0_2px_6px_-2px_rgba(15,23,42,0.08)] dark:bg-[#2d1a0e]">
+                <tr className="bg-orange-50 dark:bg-[#2d1a0e]">
+                  <th className="w-14 border-b border-border bg-orange-50 px-2.5 py-2 text-center font-extrabold dark:bg-[#2d1a0e]">STT</th>
+                  <th className="min-w-[95px] border-b border-border bg-orange-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#2d1a0e]">Mã NV</th>
+                  <th className="min-w-[165px] border-b border-border bg-orange-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#2d1a0e]">Họ và Tên</th>
+                  <th className="min-w-[165px] border-b border-border bg-orange-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#2d1a0e]">
                     Email / Account
                   </th>
-                  <th className="min-w-[155px] px-2.5 py-2 text-left font-extrabold">Block</th>
-                  <th className="min-w-[135px] px-2.5 py-2 text-left font-extrabold">Đội Trưởng</th>
-                  <th className="min-w-[115px] px-2.5 py-2 text-left font-extrabold">Đối Tác</th>
-                  <th className="w-24 px-2.5 py-2 text-center font-extrabold">Ca Trực</th>
-                  <th className="w-24 px-2.5 py-2 text-center font-extrabold">Trạng Thái</th>
+                  <th className="min-w-[155px] border-b border-border bg-orange-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#2d1a0e]">Block</th>
+                  <th className="min-w-[135px] border-b border-border bg-orange-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#2d1a0e]">Đội Trưởng</th>
+                  <th className="min-w-[115px] border-b border-border bg-orange-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#2d1a0e]">Đối Tác</th>
+                  <th className="w-24 border-b border-border bg-orange-50 px-2.5 py-2 text-center font-extrabold dark:bg-[#2d1a0e]">Ca Trực</th>
+                  <th className="w-24 border-b border-border bg-orange-50 px-2.5 py-2 text-center font-extrabold dark:bg-[#2d1a0e]">Trạng Thái</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                 {filteredOffStaff.map((st, idx) => (
                   <tr
                     key={`${st.code || st.mail}_${idx}`}

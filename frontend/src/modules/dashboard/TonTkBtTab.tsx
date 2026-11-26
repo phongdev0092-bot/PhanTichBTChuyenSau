@@ -84,21 +84,21 @@ const OverdueTicketsModal: React.FC<OverdueModalProps> = ({
         </div>
       </DialogHeader>
 
-      <div className="max-h-[480px] overflow-auto rounded-lg border border-border">
-        <table className="w-full border-collapse text-xs">
-          <thead className="sticky top-0 z-10 bg-muted shadow-[0_1px_0_0_var(--border)]">
-            <tr>
-              <th className="w-12 px-2.5 py-2 text-center font-extrabold">STT</th>
-              <th className="px-2.5 py-2 text-left font-extrabold">Số HĐ (SHD)</th>
-              <th className="px-2.5 py-2 text-left font-extrabold">Tên Khách Hàng</th>
-              <th className="px-2.5 py-2 text-left font-extrabold">{kindColLabel}</th>
-              <th className="px-2.5 py-2 text-center font-extrabold">Thời Gian Tồn</th>
-              <th className="px-2.5 py-2 text-left font-extrabold">Đội Trưởng</th>
-              <th className="px-2.5 py-2 text-left font-extrabold">Nhân Viên (KTV)</th>
-              <th className="px-2.5 py-2 text-center font-extrabold">{noteColLabel}</th>
+      <div className="max-h-[480px] overflow-auto rounded-lg border border-border bg-card">
+        <table className="w-full border-separate border-spacing-0 text-xs">
+          <thead className="sticky top-0 z-20 bg-slate-100 shadow-[0_1px_0_0_hsl(var(--border)),0_2px_6px_-2px_rgba(15,23,42,0.08)] dark:bg-slate-800">
+            <tr className="bg-slate-100 dark:bg-slate-800">
+              <th className="w-12 border-b border-border bg-slate-100 px-2.5 py-2 text-center font-extrabold dark:bg-slate-800">STT</th>
+              <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-extrabold dark:bg-slate-800">Số HĐ (SHD)</th>
+              <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-extrabold dark:bg-slate-800">Tên Khách Hàng</th>
+              <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-extrabold dark:bg-slate-800">{kindColLabel}</th>
+              <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-center font-extrabold dark:bg-slate-800">Thời Gian Tồn</th>
+              <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-extrabold dark:bg-slate-800">Đội Trưởng</th>
+              <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-left font-extrabold dark:bg-slate-800">Nhân Viên (KTV)</th>
+              <th className="border-b border-border bg-slate-100 px-2.5 py-2 text-center font-extrabold dark:bg-slate-800">{noteColLabel}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border">
+          <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
             {items.length === 0 ? (
               <tr>
                 <td colSpan={8} className="py-8 text-center text-muted-foreground">
@@ -480,39 +480,39 @@ const TonTkBtTab: React.FC = () => {
               Đang tải dữ liệu Tồn TK - BT...
             </div>
           ) : (
-            <div className="max-h-[620px] overflow-auto">
-              <table className="w-full border-collapse text-xs">
-                <thead className="sticky top-0 z-10 bg-muted shadow-[0_1px_0_0_var(--border)]">
-                  <tr>
-                    <th className="w-12 px-2.5 py-2 text-center font-extrabold">STT</th>
-                    <th className="min-w-[160px] px-3 py-2 text-left font-extrabold">Block</th>
-                    <th className="min-w-[155px] px-3 py-2 text-left font-extrabold">
+            <div className="max-h-[620px] overflow-auto bg-card">
+              <table className="w-full border-separate border-spacing-0 text-xs">
+                <thead className="sticky top-0 z-20 bg-slate-100 shadow-[0_1px_0_0_hsl(var(--border)),0_2px_6px_-2px_rgba(15,23,42,0.08)] dark:bg-slate-800">
+                  <tr className="bg-slate-100 dark:bg-slate-800">
+                    <th className="w-12 border-b border-border bg-slate-100 px-2.5 py-2 text-center font-extrabold dark:bg-slate-800">STT</th>
+                    <th className="min-w-[160px] border-b border-border bg-slate-100 px-3 py-2 text-left font-extrabold dark:bg-slate-800">Block</th>
+                    <th className="min-w-[155px] border-b border-border bg-slate-100 px-3 py-2 text-left font-extrabold dark:bg-slate-800">
                       Đội Trưởng Quản Lý
                     </th>
-                    <th className="bg-red-50/90 px-2.5 py-2 text-center font-extrabold text-red-600 dark:bg-red-950/50 dark:text-red-300">
+                    <th className="border-b border-border bg-red-50 px-2.5 py-2 text-center font-extrabold text-red-600 dark:bg-[#331418] dark:text-red-300">
                       Tồn TK &gt;72H
                     </th>
-                    <th className="bg-orange-50/90 px-2.5 py-2 text-center font-extrabold text-orange-700 dark:bg-orange-950/50 dark:text-orange-300">
+                    <th className="border-b border-border bg-orange-50 px-2.5 py-2 text-center font-extrabold text-orange-700 dark:bg-[#332010] dark:text-orange-300">
                       Tồn BT &gt;24H
                     </th>
-                    <th className="bg-blue-50/90 px-2.5 py-2 text-center font-extrabold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">
+                    <th className="border-b border-border bg-blue-50 px-2.5 py-2 text-center font-extrabold text-blue-700 dark:bg-[#102038] dark:text-blue-300">
                       Tổng Tồn TK
                     </th>
-                    <th className="bg-blue-50/90 px-2.5 py-2 text-center font-extrabold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">
+                    <th className="border-b border-border bg-blue-50 px-2.5 py-2 text-center font-extrabold text-blue-700 dark:bg-[#102038] dark:text-blue-300">
                       Tổng Tồn BT
                     </th>
-                    <th className="bg-orange-100/90 px-2.5 py-2 text-center font-extrabold text-orange-800 dark:bg-orange-900/50 dark:text-orange-200">
+                    <th className="border-b border-border bg-orange-100 px-2.5 py-2 text-center font-extrabold text-orange-800 dark:bg-[#3d2511] dark:text-orange-200">
                       Tổng Tồn (TK + BT)
                     </th>
-                    <th className="bg-purple-50/90 px-2.5 py-2 text-center font-extrabold text-purple-700 dark:bg-purple-950/50 dark:text-purple-300">
+                    <th className="border-b border-border bg-purple-50 px-2.5 py-2 text-center font-extrabold text-purple-700 dark:bg-[#231433] dark:text-purple-300">
                       Tỷ Lệ Đã Ghi Chú (%)
                     </th>
-                    <th className="min-w-[115px] px-2.5 py-2 text-center font-extrabold">
+                    <th className="min-w-[115px] border-b border-border bg-slate-100 px-2.5 py-2 text-center font-extrabold dark:bg-slate-800">
                       Thao Tác
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
+                <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                   {filteredSummary.length === 0 ? (
                     <tr>
                       <td colSpan={10} className="py-10 text-center text-muted-foreground">
@@ -720,34 +720,34 @@ const TonTkBtTab: React.FC = () => {
             )}
           </div>
 
-          <div className="max-h-[620px] overflow-auto">
-            <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 z-10 bg-muted shadow-[0_1px_0_0_var(--border)]">
-                <tr>
-                  <th className="w-12 px-2.5 py-2 text-center font-extrabold">STT</th>
-                  <th className="w-24 px-2.5 py-2 text-center font-extrabold">Loại</th>
-                  <th className="min-w-[125px] px-2.5 py-2 text-left font-extrabold">
+          <div className="max-h-[620px] overflow-auto bg-card">
+            <table className="w-full border-separate border-spacing-0 text-xs">
+              <thead className="sticky top-0 z-20 bg-slate-100 shadow-[0_1px_0_0_hsl(var(--border)),0_2px_6px_-2px_rgba(15,23,42,0.08)] dark:bg-slate-800">
+                <tr className="bg-slate-100 dark:bg-slate-800">
+                  <th className="w-12 border-b border-border bg-slate-100 px-2.5 py-2 text-center font-extrabold dark:bg-slate-800">STT</th>
+                  <th className="w-24 border-b border-border bg-slate-100 px-2.5 py-2 text-center font-extrabold dark:bg-slate-800">Loại</th>
+                  <th className="min-w-[125px] border-b border-border bg-slate-100 px-2.5 py-2 text-left font-extrabold dark:bg-slate-800">
                     Số HĐ (SHD)
                   </th>
-                  <th className="min-w-[160px] px-2.5 py-2 text-left font-extrabold">
+                  <th className="min-w-[160px] border-b border-border bg-slate-100 px-2.5 py-2 text-left font-extrabold dark:bg-slate-800">
                     Tên Khách Hàng
                   </th>
-                  <th className="min-w-[165px] px-2.5 py-2 text-left font-extrabold">
+                  <th className="min-w-[165px] border-b border-border bg-slate-100 px-2.5 py-2 text-left font-extrabold dark:bg-slate-800">
                     Block / Đội Trưởng
                   </th>
-                  <th className="min-w-[175px] px-2.5 py-2 text-left font-extrabold">
+                  <th className="min-w-[175px] border-b border-border bg-slate-100 px-2.5 py-2 text-left font-extrabold dark:bg-slate-800">
                     Loại Giao Dịch / Tình Trạng
                   </th>
-                  <th className="min-w-[115px] px-2.5 py-2 text-center font-extrabold">
+                  <th className="min-w-[115px] border-b border-border bg-slate-100 px-2.5 py-2 text-center font-extrabold dark:bg-slate-800">
                     Thời Gian Tồn
                   </th>
-                  <th className="min-w-[135px] px-2.5 py-2 text-center font-extrabold">
+                  <th className="min-w-[135px] border-b border-border bg-slate-100 px-2.5 py-2 text-center font-extrabold dark:bg-slate-800">
                     Trạng Thái Ghi Chú
                   </th>
-                  <th className="min-w-[110px] px-2.5 py-2 text-center font-extrabold">Thao Tác</th>
+                  <th className="min-w-[110px] border-b border-border bg-slate-100 px-2.5 py-2 text-center font-extrabold dark:bg-slate-800">Thao Tác</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                 {filteredDetails.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="py-10 text-center text-muted-foreground">
