@@ -1291,7 +1291,7 @@ for (var i = 0; i < nodes.length; i++) {
   var t = norm(el.textContent);
   if (t !== target) continue;
   var r = el.getBoundingClientRect();
-  if (r.top < 0 || r.top > 260) continue;
+  if (r.top < 0 || r.top > 340) continue;
   if (el.children.length > 2) continue;
   if (r.top < bestTop) {
     bestTop = r.top;
@@ -1322,7 +1322,7 @@ var norm = function(s){
 };
 var targetNorm = norm(optTarget);
 
-// 1. Tìm nhãn khớp
+// 1. Tìm nhãn khớp trong frame hiện tại (trả về null nếu không có để _walk_frames tiếp tục duyệt iframe con!)
 var labelEls = [];
 var all = document.querySelectorAll('label, span, div, td, th, p, b, strong');
 for (var i = 0; i < all.length; i++) {
@@ -1339,13 +1339,13 @@ for (var i = 0; i < all.length; i++) {
     }
   }
 }
-if (!labelEls.length) return {ok: false, reason: 'label_not_found'};
+if (!labelEls.length) return null;
 
 // Nếu ưu tiên header trên cùng -> lấy label có top nhỏ nhất; ngược lại ưu tiên label bên trong form
 labelEls.sort(function(a, b){ return preferBelow ? (a.rect.top - b.rect.top) : (b.rect.top - a.rect.top); });
 if (!preferBelow && labelEls.length > 1) {
-  // Với 'Đối tác' hoặc 'Nhân viên' có thể xuất hiện ở top bar (y < 90): loại top bar khi chọn field trong form
-  var inForm = labelEls.filter(function(x){ return x.rect.top > 90; });
+  // Với 'Đối tác' hoặc 'Nhân viên' xuất hiện ở top bar (y < 150): loại top bar khi chọn field trong form
+  var inForm = labelEls.filter(function(x){ return x.rect.top > 150; });
   if (inForm.length) labelEls = inForm;
   labelEls.sort(function(a, b){ return a.rect.top - b.rect.top; });
 }
@@ -1353,13 +1353,27 @@ if (!preferBelow && labelEls.length > 1) {
 var lbl = labelEls[0];
 var lr = lbl.rect;
 
-// 2. Tìm tất cả control dropdown khả dĩ (native select, Kendo dropdown/combobox, Select2, button dropdown)
+// 2. Tìm tất cả control dropdown khả dĩ (native select, Kendo, Select2, Bootstrap-Select, Chosen, MudBlazor...)
 var widgets = [];
-document.querySelectorAll('select, .k-dropdown, .k-combobox, .k-picker, .select2-container, [role="combobox"], [role="listbox"]').forEach(function(w){
+var wSel = [
+  'select',
+  '.k-dropdown',
+  '.k-combobox',
+  '.k-picker',
+  '.select2-container',
+  '.chosen-container',
+  '.bootstrap-select',
+  '.btn-group > button.dropdown-toggle',
+  'button.dropdown-toggle',
+  '.multiselect',
+  '[role="combobox"]',
+  '[role="listbox"]'
+].join(', ');
+document.querySelectorAll(wSel).forEach(function(w){
   var vis = (w.offsetWidth > 0 && w.offsetHeight > 0);
   var wr = vis ? w.getBoundingClientRect() : (w.parentElement ? w.parentElement.getBoundingClientRect() : {top:0,left:0,width:0,height:0});
   if (wr.width === 0 || wr.height === 0) return;
-  if (wr.top < 0 || wr.top > maxTop + 90) return;
+  if (wr.top < 0 || wr.top > maxTop + 110) return;
   widgets.push({el: w, rect: wr});
 });
 
@@ -1371,7 +1385,7 @@ for (var k = 0; k < widgets.length; k++) {
     // Label nằm trên box (top header bar)
     var dy = wr.top - lr.bottom;
     var dx = Math.abs(wr.left - lr.left);
-    if (dy >= -8 && dy <= 45 && dx <= 60) {
+    if (dy >= -8 && dy <= 55 && dx <= 70) {
       var sc = dy * 2 + dx;
       if (sc < bestScore) { bestScore = sc; bestWidget = w.el; }
     }
@@ -1379,14 +1393,14 @@ for (var k = 0; k < widgets.length; k++) {
     // Label nằm bên trái box (form filter)
     var dyMid = Math.abs((wr.top + wr.height / 2) - (lr.top + lr.height / 2));
     var dxRight = wr.left - lr.right;
-    if (dyMid <= 24 && dxRight >= -10 && dxRight <= 260) {
+    if (dyMid <= 26 && dxRight >= -10 && dxRight <= 280) {
       var sc2 = dyMid * 4 + Math.max(0, dxRight);
       if (sc2 < bestScore) { bestScore = sc2; bestWidget = w.el; }
     }
   }
 }
 
-// Fallback nếu hướng kia không ra
+// Fallback khoảng cách gần nhất trong cùng vùng
 if (!bestWidget) {
   for (var k2 = 0; k2 < widgets.length; k2++) {
     var w2 = widgets[k2], wr2 = w2.rect;
@@ -1394,7 +1408,7 @@ if (!bestWidget) {
     if (dist < bestScore && dist < 240) { bestScore = dist; bestWidget = w2.el; }
   }
 }
-if (!bestWidget) return {ok: false, reason: 'widget_not_found'};
+if (!bestWidget) return null;
 
 // 3a. Thử Kendo UI widget API trước (nhanh và ổn định nhất trên Inside New V5)
 try {
@@ -1430,8 +1444,11 @@ try {
   }
 } catch (e) {}
 
-// 3b. Thử native <select>
+// 3b. Thử native <select> (kể cả select ẩn đứng sau Select2 / Bootstrap-Select / Chosen)
 var sel = bestWidget.tagName === 'SELECT' ? bestWidget : (bestWidget.querySelector ? bestWidget.querySelector('select') : null);
+if (!sel && bestWidget.parentElement) {
+  sel = bestWidget.parentElement.querySelector('select');
+}
 if (sel && sel.options && sel.options.length > 0) {
   var matchedIdx = -1;
   for (var oi = 0; oi < sel.options.length; oi++) {
@@ -1451,14 +1468,26 @@ if (sel && sel.options && sel.options.length > 0) {
     ['input', 'change'].forEach(function(ev){ sel.dispatchEvent(new Event(ev, {bubbles: true})); });
     try {
       var jq2 = window.jQuery || window.$;
-      if (jq2) jq2(sel).trigger('change');
+      if (jq2) {
+        var $s = jq2(sel);
+        $s.val(sel.options[matchedIdx].value).trigger('change');
+        if ($s.selectpicker) { try { $s.selectpicker('refresh'); } catch (e) {} }
+        if ($s.trigger) { try { $s.trigger('chosen:updated'); } catch (e) {} }
+      }
     } catch (e) {}
     return {ok: true, method: 'select', selected: (sel.options[matchedIdx].textContent || '').trim()};
   }
 }
 
-// 3c. Trả về trigger để Python bấm mở popup rồi chọn option bằng click UI
-return {ok: false, reason: 'need_click_open', trigger: bestWidget};
+// 3c. Trả về trigger hiển thị để Python bấm mở popup rồi chọn option bằng click UI
+var triggerEl = bestWidget;
+if (triggerEl.offsetWidth === 0 || triggerEl.offsetHeight === 0) {
+  triggerEl =
+    triggerEl.closest('.k-dropdown, .k-combobox, .k-picker, .bootstrap-select, .select2-container, .chosen-container, .btn-group') ||
+    triggerEl.parentElement ||
+    triggerEl;
+}
+return {ok: false, reason: 'need_click_open', trigger: triggerEl};
 """
 
 _KPI_CLICK_OPEN_OPTION_JS = """
@@ -1474,7 +1503,11 @@ var norm = function(s){
     .toLowerCase();
 };
 var targetNorm = norm(optTarget);
-var items = document.querySelectorAll('.k-animation-container li, ul.k-list li, .k-list-item, .select2-results__option, [role="option"], .dropdown-menu a, .dropdown-menu li');
+var items = document.querySelectorAll(
+  '.k-animation-container li, ul.k-list li, .k-list-item, .select2-results__option, ' +
+  '.chosen-results li, [role="option"], .dropdown-menu a, .dropdown-menu li, ' +
+  '.dropdown-menu label, .mud-list-item'
+);
 var fallback = null;
 for (var i = 0; i < items.length; i++) {
   var el = items[i];
@@ -1494,7 +1527,7 @@ if (fallback) {
   fallback.click();
   return {ok: true, selected: (fallback.textContent || '').trim()};
 }
-return {ok: false};
+return null;
 """
 
 _KPI_SET_DATES_JS = """
@@ -1511,9 +1544,11 @@ document.querySelectorAll('input').forEach(function(el){
     inputs.push(el);
   }
 });
-if (inputs.length < 2) return {ok: false, found: inputs.length};
+if (inputs.length < 2) return null;
 
 function setOne(el, dmy, iso) {
+  var cur = (el.value || '').trim();
+  if (cur === dmy || cur === iso) return cur;
   var val = (el.type === 'date') ? iso : dmy;
   var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
   if (setter && setter.set) setter.set.call(el, val); else el.value = val;
@@ -1661,15 +1696,17 @@ for (var p = 0; p < pairs.length; p++) {
   }
   return {found: true, zero: false, value: numVal, text: rawTxt, colIdx: colIdx};
 }
-return {found: false};
+return null;
 """
 
 _KPI_CLICK_DETAIL_EXPORT_JS = """
 var norm = function(s){ return (s || '').replace(/\\s+/g, ' ').trim().toLowerCase(); };
 var cands = [];
-document.querySelectorAll('button, a, input[type="button"], .k-button, .btn').forEach(function(el){
+document.querySelectorAll('button, a, input[type="button"], .k-button, .btn, span, div').forEach(function(el){
   if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
+  if ((el.tagName === 'SPAN' || el.tagName === 'DIV') && el.children.length > 2) return;
   var t = norm(el.textContent || el.value || '');
+  if (t.length > 35) return;
   if (t.indexOf('xuất excel') >= 0 || t.indexOf('xuat excel') >= 0 || t.indexOf('xuất file excel') >= 0) {
     var score = 0;
     var cls = (el.className || '').toLowerCase();
@@ -1677,6 +1714,7 @@ document.querySelectorAll('button, a, input[type="button"], .k-button, .btn').fo
     var parentTxt = norm((el.parentElement && el.parentElement.textContent) || '');
     var box = el.closest('.tab-pane, .k-content, .k-grid, [role="tabpanel"], section, div');
     var boxTxt = norm((box && box.textContent) || '').slice(0, 400);
+    if (el.tagName === 'BUTTON' || el.tagName === 'A' || cls.indexOf('btn') >= 0 || cls.indexOf('k-button') >= 0) score += 10;
     if (cls.indexOf('k-grid-excel') >= 0 || el.closest('.k-grid-toolbar')) score += 50;
     if (parentTxt.indexOf('tìm kiếm') >= 0 || parentTxt.indexOf('tim kiem') >= 0) score += 40;
     if (boxTxt.indexOf('danh sách chi tiết') >= 0 || boxTxt.indexOf('danh sach chi tiet') >= 0) score += 30;
@@ -1686,7 +1724,7 @@ document.querySelectorAll('button, a, input[type="button"], .k-button, .btn').fo
     cands.push({el: el, score: score, text: t, top: el.getBoundingClientRect().top});
   }
 });
-if (!cands.length) return {ok: false};
+if (!cands.length) return null;
 cands.sort(function(a, b){ return (b.score - a.score) || (b.top - a.top); });
 var best = cands[0];
 best.el.scrollIntoView({block: 'center'});
@@ -1726,7 +1764,7 @@ def _kpi_wait_idle(d, min_seconds: float = 5.0, max_seconds: float = 35.0) -> No
         _check_cancel()
         try:
             d.switch_to.default_content()
-            busy = _walk_frames(d, lambda drv: drv.execute_script(_KPI_LOADING_JS))
+            busy = _walk_frames(d, lambda drv: drv.execute_script(_KPI_LOADING_JS), max_depth=4)
             if not busy:
                 return
         except Exception:
@@ -1752,6 +1790,7 @@ def _kpi_select_dropdown(
             lambda drv: drv.execute_script(
                 _KPI_SELECT_DROPDOWN_JS, label_texts, option_text, prefer_below, max_top
             ),
+            max_depth=4,
         )
         if isinstance(res, dict) and res.get("ok"):
             return True, f"{res.get('selected')} ({res.get('method')})"
@@ -1760,6 +1799,11 @@ def _kpi_select_dropdown(
                 _click(d, res["trigger"])
                 time.sleep(0.7)
                 picked = d.execute_script(_KPI_CLICK_OPEN_OPTION_JS, option_text)
+                if not (isinstance(picked, dict) and picked.get("ok")):
+                    d.switch_to.default_content()
+                    picked = _walk_frames(
+                        d, lambda drv: drv.execute_script(_KPI_CLICK_OPEN_OPTION_JS, option_text), max_depth=4
+                    )
                 if isinstance(picked, dict) and picked.get("ok"):
                     return True, f"{picked.get('selected')} (popup)"
             except Exception:
@@ -1773,7 +1817,7 @@ def _kpi_click_top_tab(d, tab_name: str, timeout: int = 20) -> bool:
     while time.time() < end:
         _check_cancel()
         d.switch_to.default_content()
-        ok = _walk_frames(d, lambda drv: drv.execute_script(_KPI_CLICK_TOP_TAB_JS, tab_name))
+        ok = _walk_frames(d, lambda drv: drv.execute_script(_KPI_CLICK_TOP_TAB_JS, tab_name), max_depth=4)
         if ok:
             time.sleep(1.8)
             return True
@@ -1791,6 +1835,7 @@ def _kpi_set_dates(d, d_from: date, d_to: date, timeout: int = 20) -> bool:
         res = _walk_frames(
             d,
             lambda drv: drv.execute_script(_KPI_SET_DATES_JS, f_dmy, f_iso, t_dmy, t_iso),
+            max_depth=4,
         )
         if isinstance(res, dict) and res.get("ok"):
             return True
@@ -1842,6 +1887,7 @@ def _kpi_export_current_report(
         res = _walk_frames(
             d,
             lambda drv: drv.execute_script(_KPI_CLICK_SUMMARY_CELL_JS, summary_group, summary_leaf),
+            max_depth=4,
         )
         if isinstance(res, dict) and res.get("found"):
             clicked_info = res
@@ -1864,7 +1910,7 @@ def _kpi_export_current_report(
     while time.time() < end_det:
         _check_cancel()
         d.switch_to.default_content()
-        ready = _walk_frames(d, lambda drv: drv.execute_script(_KPI_DETAIL_READY_JS))
+        ready = _walk_frames(d, lambda drv: drv.execute_script(_KPI_DETAIL_READY_JS), max_depth=4)
         if ready:
             break
         time.sleep(1.0)
@@ -1883,7 +1929,7 @@ def _kpi_export_current_report(
     while time.time() < end_exp:
         _check_cancel()
         d.switch_to.default_content()
-        res = _walk_frames(d, lambda drv: drv.execute_script(_KPI_CLICK_DETAIL_EXPORT_JS))
+        res = _walk_frames(d, lambda drv: drv.execute_script(_KPI_CLICK_DETAIL_EXPORT_JS), max_depth=4)
         if isinstance(res, dict) and res.get("ok"):
             exp_res = res
             break
@@ -1962,7 +2008,7 @@ def run_auto_import_kpi_reports(
         # Chọn Đối tác ở thanh lọc chung phía trên (mặc định: Phương Nam-01)
         _emit_prog("logging_in", 22, f"Đang chọn Đối tác: {partner}...")
         ok_dt, dt_msg = _kpi_select_dropdown(
-            d, ["Đối tác", "Doi tac"], partner, prefer_below=True, max_top=120, timeout=20
+            d, ["Đối tác", "Doi tac"], partner, prefer_below=True, max_top=220, timeout=20
         )
         if not ok_dt:
             _shot(d, "kpi_select_partner_fail.png")
