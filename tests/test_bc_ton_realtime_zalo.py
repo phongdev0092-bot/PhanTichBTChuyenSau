@@ -275,6 +275,9 @@ class TestBcTonRealtimeZalo(unittest.TestCase):
                 self.assertEqual(captured["body"]["mentions"], [{"pos": 0, "uid": "-1", "len": 4}])
                 self.assertTrue(len(captured["body"]["imageBase64"]) > 1000)
                 self.assertIn("Cập nhật data lúc:", captured["body"]["msg"])
+                # Gửi kèm config từ UI cũng phải tự lưu xuống đĩa để lịch tự động dùng đúng bộ lọc
+                persisted = bc_svc.load_config()
+                self.assertEqual(persisted["doi_truong"], ["Nguyễn Hồng Phong"])
         finally:
             bc_svc.register_sidecar_caller(orig_caller)
 

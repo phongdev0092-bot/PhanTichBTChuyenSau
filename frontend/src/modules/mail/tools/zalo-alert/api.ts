@@ -201,7 +201,10 @@ export const zaloAlertApi = {
     }),
 
   // BC Tồn RealTime (Ảnh Dashboard Lịch Trực -> Zalo + @All)
-  getBcRealtimeConfig: () => requestJson<BcRealtimeStatusResponse>(`${BASE}/bc-realtime/config`),
+  getBcRealtimeConfig: () =>
+    requestJson<BcRealtimeStatusResponse>(`${BASE}/bc-realtime/config`, {
+      cache: 'no-store',
+    }),
 
   saveBcRealtimeConfig: (patch: Partial<BcRealtimeConfig>) =>
     requestJson<BcRealtimeStatusResponse>(`${BASE}/bc-realtime/config`, {

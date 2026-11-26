@@ -39,7 +39,7 @@ import type {
 const DEFAULT_GROUP_NAME = '[Team Phong - DVKH] Phước Long - Long Trường'
 
 const DEFAULT_CFG: BcRealtimeConfig = {
-  enabled: true,
+  enabled: false,
   branch: 'SG01',
   doi_truong: [],
   blocks: [],
@@ -87,6 +87,7 @@ export const ZaloBcRealtimeTab: React.FC<ZaloBcRealtimeTabProps> = ({
   onSent,
 }) => {
   const [cfg, setCfg] = useState<BcRealtimeConfig>(DEFAULT_CFG)
+  const [savedCfg, setSavedCfg] = useState<BcRealtimeConfig | null>(null)
   const [statusMeta, setStatusMeta] = useState<BcRealtimeStatusResponse | null>(null)
   const [options, setOptions] = useState<BcRealtimeOptionsResponse | null>(null)
   const [loadingInit, setLoadingInit] = useState(true)
@@ -116,6 +117,7 @@ export const ZaloBcRealtimeTab: React.FC<ZaloBcRealtimeTabProps> = ({
     const cfgRes = await zaloAlertApi.getBcRealtimeConfig()
     if (cfgRes.ok && cfgRes.config) {
       setCfg(cfgRes.config)
+      setSavedCfg(cfgRes.config)
       setStatusMeta(cfgRes)
       await loadOptionsForBranch(cfgRes.config.branch || 'SG01', false)
     } else {
@@ -140,42 +142,59 @@ export const ZaloBcRealtimeTab: React.FC<ZaloBcRealtimeTabProps> = ({
     }
   }, [groups, cfg.group_id, cfg.group_name])
 
+  const isDirty = useMemo(() => {
+    if (!savedCfg) return false
+    return JSON.stringify(cfg) !== JSON.stringify(savedCfg)
+  }, [cfg, savedCfg])
+
   // Danh sách Block khả dụng theo các Đội Trưởng đã chọn
   const availableBlocks = useMemo(() => {
     const allBlocks = options?.blocks || []
     const byLead = options?.blocksByLead || {}
     if (!cfg.doi_truong.length) return allBlocks
+    const selectedNorm = new Set(cfg.doi_truong.map(normStr))
     const set = new Set<string>()
-    cfg.doi_truong.forEach((lead) => {
-      ;(byLead[lead] || []).forEach((b) => set.add(b))
+    Object.entries(byLead).forEach(([leadName, blks]) => {
+      if (selectedNorm.has(normStr(leadName))) {
+        blks.forEach((b) => set.add(b))
+      }
     })
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'))
   }, [options, cfg.doi_truong])
 
   const toggleLead = (lead: string) => {
+    const targetNorm = normStr(lead)
     setCfg((prev) => {
-      const exists = prev.doi_truong.includes(lead)
+      const exists = prev.doi_truong.some((x) => normStr(x) === targetNorm)
       const nextLeads = exists
-        ? prev.doi_truong.filter((x) => x !== lead)
-        : [...prev.doi_truong, lead]
+        ? prev.doi_truong.filter((x) => normStr(x) !== targetNorm)
+        : [...prev.doi_truong, lead.normalize('NFC')]
       // Gỡ các Block không còn thuộc danh sách ĐT mới (nếu có lọc ĐT)
       const byLead = options?.blocksByLead || {}
       let nextBlocks = prev.blocks
       if (nextLeads.length > 0 && prev.blocks.length > 0) {
+        const nextLeadSet = new Set(nextLeads.map(normStr))
         const validSet = new Set<string>()
-        nextLeads.forEach((l) => (byLead[l] || []).forEach((b) => validSet.add(b)))
-        nextBlocks = prev.blocks.filter((b) => validSet.has(b))
+        Object.entries(byLead).forEach(([l, blks]) => {
+          if (nextLeadSet.has(normStr(l))) {
+            blks.forEach((b) => validSet.add(normStr(b)))
+          }
+        })
+        nextBlocks = prev.blocks.filter((b) => validSet.has(normStr(b)))
       }
       return { ...prev, doi_truong: nextLeads, blocks: nextBlocks }
     })
   }
 
   const toggleBlock = (blk: string) => {
+    const targetNorm = normStr(blk)
     setCfg((prev) => {
-      const exists = prev.blocks.includes(blk)
+      const exists = prev.blocks.some((x) => normStr(x) === targetNorm)
       return {
         ...prev,
-        blocks: exists ? prev.blocks.filter((x) => x !== blk) : [...prev.blocks, blk],
+        blocks: exists
+          ? prev.blocks.filter((x) => normStr(x) !== targetNorm)
+          : [...prev.blocks, blk.normalize('NFC')],
       }
     })
   }
@@ -196,6 +215,7 @@ export const ZaloBcRealtimeTab: React.FC<ZaloBcRealtimeTabProps> = ({
     setSaving(false)
     if (res.ok && res.config) {
       setCfg(res.config)
+      setSavedCfg(res.config)
       setStatusMeta(res)
       toast.success(
         res.config.enabled
@@ -233,7 +253,13 @@ export const ZaloBcRealtimeTab: React.FC<ZaloBcRealtimeTabProps> = ({
         `Đã gửi ảnh BC Tồn RealTime tới "${res.groupName || cfg.group_name}"${res.hasAtAll ? ' (kèm @All)' : ''}!`
       )
       const st = await zaloAlertApi.getBcRealtimeConfig()
-      if (st.ok) setStatusMeta(st)
+      if (st.ok) {
+        setStatusMeta(st)
+        if (st.config) {
+          setCfg(st.config)
+          setSavedCfg(st.config)
+        }
+      }
       onSent()
     } else {
       toast.error(res.error || 'Gửi ảnh BC Tồn RealTime thất bại')
@@ -283,10 +309,32 @@ export const ZaloBcRealtimeTab: React.FC<ZaloBcRealtimeTabProps> = ({
                   Tag ALL
                 </Badge>
               )}
+              {isDirty && (
+                <Badge
+                  variant="outline"
+                  className="border-amber-500/50 bg-amber-500/15 text-[11px] font-bold text-amber-700 dark:text-amber-300"
+                >
+                  Có thay đổi chưa lưu
+                </Badge>
+              )}
             </div>
             <p className="text-xs text-muted-foreground">
               Sau mỗi lần <strong>Update tự động dữ liệu Lịch Trực</strong> hoàn tất, hệ thống tự chụp ảnh bảng tổng hợp theo Đội Trưởng / Block và gửi vào nhóm Zalo kèm thời gian cập nhật.
             </p>
+            {savedCfg && (
+              <p className="text-[11px] text-muted-foreground">
+                Cấu hình đang lưu cho lịch tự động:{' '}
+                <strong className="text-foreground">
+                  {savedCfg.doi_truong.length
+                    ? `Đội Trưởng: ${savedCfg.doi_truong.join(', ')}`
+                    : `Toàn bộ chi nhánh ${savedCfg.branch}`}
+                </strong>
+                {' · '}
+                <strong className="text-foreground">
+                  {savedCfg.blocks.length ? `${savedCfg.blocks.length} Block đã chọn` : 'Tất cả Block thuộc phạm vi'}
+                </strong>
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
@@ -469,7 +517,7 @@ export const ZaloBcRealtimeTab: React.FC<ZaloBcRealtimeTabProps> = ({
               Tất cả Đội Trưởng
             </button>
             {(options?.teamLeads || []).map((lead) => {
-              const active = cfg.doi_truong.includes(lead)
+              const active = cfg.doi_truong.some((x) => normStr(x) === normStr(lead))
               return (
                 <button
                   key={lead}
@@ -519,7 +567,7 @@ export const ZaloBcRealtimeTab: React.FC<ZaloBcRealtimeTabProps> = ({
               Tất cả Block
             </button>
             {availableBlocks.map((blk) => {
-              const active = cfg.blocks.includes(blk)
+              const active = cfg.blocks.some((x) => normStr(x) === normStr(blk))
               return (
                 <button
                   key={blk}
@@ -544,12 +592,15 @@ export const ZaloBcRealtimeTab: React.FC<ZaloBcRealtimeTabProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
-              className="h-9 gap-1.5 font-bold"
+              className={cn(
+                'h-9 gap-1.5 font-bold',
+                isDirty && 'bg-amber-600 text-white hover:bg-amber-700'
+              )}
               onClick={() => void handleSaveConfig()}
               disabled={saving || loadingInit}
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-              Lưu cấu hình
+              {isDirty ? 'Lưu cấu hình*' : 'Lưu cấu hình'}
             </Button>
             <Button
               size="sm"

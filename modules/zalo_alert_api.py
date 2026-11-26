@@ -706,7 +706,10 @@ def api_zalo_bc_realtime_config():
 
     status = bc_ton_realtime_zalo.get_runtime_status()
     status["liveSendAllowed"] = is_live_send_enabled()
-    return jsonify({"ok": True, **status})
+    resp = jsonify({"ok": True, **status})
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
 
 
 @zalo_alert_bp.route("/bc-realtime/options", methods=["GET"])
@@ -759,10 +762,20 @@ def api_zalo_bc_realtime_send():
     cfg_override = body.get("config") if isinstance(body.get("config"), dict) else None
     date_str = (body.get("date") or "").strip() or None
     force = bool(body.get("force", False))
+    # Khi người dùng gửi trực tiếp kèm config từ UI, mặc định lưu luôn xuống đĩa
+    # để lần gửi tự động kế tiếp dùng đúng bộ lọc Đội Trưởng / Block vừa xác nhận.
+    saved_cfg = None
+    if cfg_override is not None and body.get("save_config", True):
+        try:
+            saved_cfg = bc_ton_realtime_zalo.save_config(cfg_override)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
     status_code, payload = bc_ton_realtime_zalo.send_bc_ton_realtime(
         trigger="bc_realtime_manual",
-        cfg_override=cfg_override,
+        cfg_override=saved_cfg or cfg_override,
         date_str=date_str,
         force=force,
     )
+    if saved_cfg is not None and isinstance(payload, dict):
+        payload["config"] = saved_cfg
     return jsonify(payload), status_code

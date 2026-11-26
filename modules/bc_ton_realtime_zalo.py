@@ -37,7 +37,7 @@ VN_TZ = timezone(timedelta(hours=7))
 DEFAULT_GROUP_NAME = unicodedata.normalize("NFC", "[Team Phong - DVKH] Phước Long - Long Trường")
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "enabled": True,
+    "enabled": False,
     "branch": "SG01",
     "doi_truong": [],         # [] = tất cả Đội Trưởng
     "blocks": [],             # [] = tất cả Block (thuộc ĐT đã chọn)
@@ -160,6 +160,7 @@ def save_config(patch: dict[str, Any]) -> dict[str, Any]:
 def get_runtime_status() -> dict[str, Any]:
     return {
         "config": load_config(),
+        "configPersisted": os.path.isfile(get_config_path()),
         **_last_send_meta,
     }
 
