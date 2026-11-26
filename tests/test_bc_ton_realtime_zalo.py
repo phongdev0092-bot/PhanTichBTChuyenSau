@@ -278,6 +278,20 @@ class TestBcTonRealtimeZalo(unittest.TestCase):
         finally:
             bc_svc.register_sidecar_caller(orig_caller)
 
+    def test_04_options_endpoint_returns_branches_leads_and_blocks(self):
+        with (
+            patch.object(dash_svc, "get_lich_truc_dashboard", return_value=_fake_dashboard_payload()),
+            patch.object(app_module, "_verify_current_session", return_value=({"email": "admin@test", "role": "Admin"}, None)),
+            patch("modules.zalo_alert_api._verify_current_session", return_value=({"email": "admin@test", "role": "Admin"}, None)),
+        ):
+            res = self.client.get("/api/mail/zalo/bc-realtime/options?branch=SG01")
+            self.assertEqual(res.status_code, 200)
+            body = res.get_json()
+            self.assertTrue(body["ok"])
+            self.assertIn("SG01", body["branches"])
+            self.assertIn("Nguyễn Hồng Phong", body["teamLeads"])
+            self.assertIn("Phuong Long Truong-001", body["blocksByLead"]["Nguyễn Hồng Phong"])
+
 
 if __name__ == "__main__":
     unittest.main()

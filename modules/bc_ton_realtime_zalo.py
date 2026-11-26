@@ -169,7 +169,7 @@ def get_runtime_status() -> dict[str, Any]:
 # ─────────────────────────────────────────────────────────────────────────────
 def get_filter_options(selected_branch: str | None = None, force: bool = False) -> dict[str, Any]:
     branch = _norm_nfc(selected_branch or load_config().get("branch") or "SG01") or "SG01"
-    branches = branch_manager.get_branches() or ["SG01"]
+    branches = branch_manager.load_branches() or ["SG01"]
     if branch not in branches:
         branches = [branch, *branches]
 
