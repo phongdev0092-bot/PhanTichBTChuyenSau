@@ -89,6 +89,10 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
           />
           <Route
             path="dashboard"
+            element={<Navigate to="/dashboard/lich-truc" replace />}
+          />
+          <Route
+            path="dashboard/:toolId"
             element={
               <Suspense fallback={<ModuleFallback />}>
                 <DashboardModule />

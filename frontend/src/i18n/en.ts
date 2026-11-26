@@ -1027,7 +1027,7 @@ export const en = {
     mailCap1: 'Standardized email templates per operational team',
     mailCap2: 'Automated branch-level summary report scheduling',
     mailCap3: 'SMTP delivery status monitoring and audit trail',
-    dashboardDesc: 'Platform-wide executive dashboard aggregating KPIs across all NextSu Ai HCM-DNI modules.',
+    dashboardDesc: 'Daily Shift Schedule & Deploy/Maint Backlog dashboard powered by MYBAE Supabase and HR Directory.',
     dashboardCap1: 'Real-time multi-branch operational performance metrics',
     dashboardCap2: 'Unified QA/QS quality trends, Task throughput, and Flow Action health',
     dashboardCap3: 'One-click management report exports',

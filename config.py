@@ -72,10 +72,12 @@ SECRET_KEY = _env("FLASK_SECRET_KEY") or _env("AUTH_SECRET_KEY")
 # === Cache ===
 SESSION_FILE = "session.pkl"
 
-# === Google Sheet Bypass (Hậu Kiểm) ===
+# === Google Sheet Bypass (Hậu Kiểm) & Lịch Trực ===
 BYPASS_SHEET_ID = _env("BYPASS_SHEET_ID", "1Sw-qSbLzvVdcW4rj7ywEZBEzKI6w5M82EQeYJUpdx7M")
 BYPASS_SHEET_GID = _env("BYPASS_SHEET_GID", "0")
 BYPASS_WEBHOOK_URL = _env("BYPASS_WEBHOOK_URL")
+LICH_TRUC_SHEET_ID = _env("LICH_TRUC_SHEET_ID", "1qd8O1bqbtHmbPUO_HhZv07YS9c27bo1QMWh4yvmQr2U")
+LICH_TRUC_SHEET_GID = _env("LICH_TRUC_SHEET_GID", "0")
 
 # === MobileAPP (Phân hệ Task — cấu hình backend, không đưa xuống bundle frontend) ===
 MOBILE_APP_GAS_URL = _env("MOBILE_APP_GAS_URL")

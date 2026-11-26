@@ -53,6 +53,5 @@ export const PLATFORM_NAV_ITEMS: PlatformNavItem[] = [
     path: '/dashboard',
     labelKey: 'platform.navDashboard',
     icon: LayoutDashboard,
-    badge: 'soon',
   },
 ]

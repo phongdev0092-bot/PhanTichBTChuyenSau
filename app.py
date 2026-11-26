@@ -65,11 +65,13 @@ from modules.auth_state import AuthStateUnavailableError
 from modules.app_meta_api import app_meta_bp
 from modules.mobile_app_api import mobile_app_bp
 from modules.zalo_alert_api import maybe_autostart_sidecar, zalo_alert_bp
+from modules.dashboard_api import dashboard_bp
 from modules.ton_bao_tri_alert import maybe_autostart_ton_scheduler, trigger_ton_alert_after_import
 app.register_blueprint(auth_bp)
 app.register_blueprint(mobile_app_bp)
 app.register_blueprint(app_meta_bp)
 app.register_blueprint(zalo_alert_bp)
+app.register_blueprint(dashboard_bp)
 
 _PUBLIC_UNAUTH_API_PATHS = frozenset({
     "/api/auth/check_email",

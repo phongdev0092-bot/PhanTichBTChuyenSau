@@ -1027,7 +1027,7 @@ export const vi = {
     mailCap1: 'Quản lý mẫu email chuẩn hóa cho từng nhóm nghiệp vụ',
     mailCap2: 'Lịch gửi báo cáo tổng hợp tự động theo chi nhánh',
     mailCap3: 'Theo dõi trạng thái gửi SMTP và nhật ký phản hồi',
-    dashboardDesc: 'Bảng điều khiển tổng hợp KPI toàn nền tảng NextSu Ai HCM-DNI kết nối dữ liệu từ tất cả phân hệ.',
+    dashboardDesc: 'Dashboard Lịch Trực Theo Ngày & Tồn TK - BT tổng hợp trực tiếp từ Supabase MYBAE và Sheet Nhân Sự.',
     dashboardCap1: 'Tổng quan hiệu suất vận hành đa chi nhánh theo thời gian thực',
     dashboardCap2: 'Báo cáo xu hướng chất lượng QA/QS, tiến độ Task và Flow Action',
     dashboardCap3: 'Xuất báo cáo nhanh cho cấp quản lý',
