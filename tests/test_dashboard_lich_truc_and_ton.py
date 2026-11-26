@@ -1,3 +1,4 @@
+import io
 import os
 import tempfile
 import unittest
@@ -354,6 +355,133 @@ class TestDashboardLichTrucAndTon(unittest.TestCase):
             )
             self.assertEqual(res_cancel.status_code, 200)
             self.assertTrue(res_cancel.get_json()["ok"])
+
+    def test_08_dual_schedule_config_next_run_and_history(self):
+        # 1) Chuẩn hóa danh sách mốc giờ cố định: loại trùng, bỏ sai định dạng, sort tăng dần
+        self.assertEqual(
+            svc.normalize_lt_daily_times(["17:00", "8:05", "bad", "25:99", "08:05", "11:30"]),
+            ["08:05", "11:30", "17:00"],
+        )
+
+        # 2) Lưu cấu hình 2 chế độ song song qua API
+        with (
+            patch.object(app_module, "_verify_current_session", return_value=({"email": "u@test", "role": "User"}, None)),
+            patch("modules.dashboard_api._verify_current_session", return_value=({"email": "u@test", "role": "User"}, None)),
+            patch.object(svc, "ensure_lt_auto_scheduler_started") as mock_start,
+        ):
+            res = self.client.post(
+                "/api/dashboard/lich-truc/auto-update/config",
+                json={
+                    "branch": "SG01",
+                    "includeTonBt": True,
+                    "includeTonTk": True,
+                    "intervalEnabled": False,
+                    "intervalMinutes": 45,
+                    "dailyEnabled": True,
+                    "dailyTimes": ["17:00", "08:00", "11:30"],
+                },
+                headers={"Origin": "http://localhost"},
+            )
+            self.assertEqual(res.status_code, 200)
+            cfg = res.get_json()["config"]
+            self.assertTrue(cfg["enabled"])
+            self.assertFalse(cfg["intervalEnabled"])
+            self.assertTrue(cfg["dailyEnabled"])
+            self.assertEqual(cfg["dailyTimes"], ["08:00", "11:30", "17:00"])
+            self.assertEqual(cfg["intervalMinutes"], 45)
+            mock_start.assert_called_once()
+
+        # 3) compute_lt_next_schedule_run ưu tiên mốc sớm hơn giữa chu kỳ và mốc cố định
+        now_vn = datetime(2026, 11, 26, 11, 10, 0, tzinfo=svc.VN_TZ)
+        next_dt, reason = svc.compute_lt_next_schedule_run(
+            {
+                "intervalEnabled": True,
+                "intervalMinutes": 60,
+                "dailyEnabled": True,
+                "dailyTimes": ["08:00", "11:30", "17:00"],
+            },
+            now_vn,
+            last_interval_mono=100.0,
+            now_mono=100.0,
+        )
+        self.assertEqual(next_dt, datetime(2026, 11, 26, 11, 30, 0, tzinfo=svc.VN_TZ))
+        self.assertIn("11:30", reason)
+
+        # Khi qua mốc cuối trong ngày -> tự sang 08:00 hôm sau
+        late_vn = datetime(2026, 11, 26, 20, 0, 0, tzinfo=svc.VN_TZ)
+        next_dt2, reason2 = svc.compute_lt_next_schedule_run(
+            {
+                "intervalEnabled": False,
+                "intervalMinutes": 60,
+                "dailyEnabled": True,
+                "dailyTimes": ["08:00", "17:00"],
+            },
+            late_vn,
+            last_interval_mono=0.0,
+            now_mono=100.0,
+        )
+        self.assertEqual(next_dt2, datetime(2026, 11, 27, 8, 0, 0, tzinfo=svc.VN_TZ))
+        self.assertIn("08:00", reason2)
+
+    def test_09_manual_backup_upload_endpoint_and_history(self):
+        uploaded_calls = []
+
+        def fake_import_bt(path, branch):
+            uploaded_calls.append(("bt", os.path.splitext(path)[1].lower(), branch))
+            return True, "Đã nạp 28 bản ghi Tồn Bảo Trì", 28
+
+        def fake_import_tk(path, branch):
+            uploaded_calls.append(("tk", os.path.splitext(path)[1].lower(), branch))
+            return True, "Đã nạp 19 bản ghi Tồn Triển Khai", 19
+
+        orig_importers = dict(svc._inside_importers)
+        try:
+            svc.register_inside_importers(fake_import_bt, fake_import_tk, lambda: {})
+            with (
+                patch.object(app_module, "_verify_current_session", return_value=({"email": "u@test", "name": "Tester", "role": "User"}, None)),
+                patch("modules.dashboard_api._verify_current_session", return_value=({"email": "u@test", "name": "Tester", "role": "User"}, None)),
+                patch.object(svc, "_invalidate_and_refresh_dashboard_caches") as mock_refresh,
+            ):
+                # Bảng không hợp lệ -> 400
+                r_bad_tgt = self.client.post(
+                    "/api/dashboard/lich-truc/auto-update/upload",
+                    data={"target": "invalid", "branch": "SG01", "file": (io.BytesIO(b"a,b\n1,2"), "test.csv")},
+                    content_type="multipart/form-data",
+                    headers={"Origin": "http://localhost"},
+                )
+                self.assertEqual(r_bad_tgt.status_code, 400)
+
+                # Đuôi file không hợp lệ -> 400
+                r_bad_ext = self.client.post(
+                    "/api/dashboard/lich-truc/auto-update/upload",
+                    data={"target": "bt", "branch": "SG01", "file": (io.BytesIO(b"hello"), "test.txt")},
+                    content_type="multipart/form-data",
+                    headers={"Origin": "http://localhost"},
+                )
+                self.assertEqual(r_bad_ext.status_code, 400)
+
+                # Upload hợp lệ vào ton_bao_tri (bt) -> 200 + ghi lịch sử + refresh cache
+                r_ok = self.client.post(
+                    "/api/dashboard/lich-truc/auto-update/upload",
+                    data={"target": "bt", "branch": "SG01", "file": (io.BytesIO(b"So HD,Block\nHD1,BLK1"), "ton_bt.csv")},
+                    content_type="multipart/form-data",
+                    headers={"Origin": "http://localhost"},
+                )
+                self.assertEqual(r_ok.status_code, 200)
+                body = r_ok.get_json()
+                self.assertTrue(body["ok"])
+                self.assertEqual(body["count"], 28)
+                self.assertEqual(uploaded_calls, [("bt", ".csv", "SG01")])
+                mock_refresh.assert_called_once_with("SG01")
+
+                # Lịch sử phải có bản ghi trigger=upload
+                hist = body.get("history") or []
+                self.assertGreaterEqual(len(hist), 1)
+                self.assertEqual(hist[0]["trigger"], "upload")
+                self.assertEqual(hist[0]["branch"], "SG01")
+                self.assertIn("28", hist[0]["summary"])
+        finally:
+            svc._inside_importers.update(orig_importers)
 
 
 if __name__ == "__main__":

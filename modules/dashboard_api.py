@@ -88,14 +88,18 @@ def api_lich_truc_thresholds():
 
 @dashboard_bp.route("/lich-truc/auto-update/status", methods=["GET"])
 def api_lich_truc_auto_update_status():
-    return jsonify({"ok": True, **svc.get_lt_auto_status()})
+    resp = make_response(jsonify({"ok": True, **svc.get_lt_auto_status()}))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @dashboard_bp.route("/lich-truc/auto-update/config", methods=["POST"])
 def api_lich_truc_auto_update_config():
     body = request.get_json(silent=True) or {}
     svc.save_lt_auto_config(body)
-    return jsonify({"ok": True, **svc.get_lt_auto_status()})
+    resp = make_response(jsonify({"ok": True, **svc.get_lt_auto_status()}))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @dashboard_bp.route("/lich-truc/auto-update/run", methods=["POST"])
@@ -104,10 +108,13 @@ def api_lich_truc_auto_update_run():
     branch = (body.get("branch") or "").strip() or None
     include_bt = body.get("includeTonBt") if "includeTonBt" in body else None
     include_tk = body.get("includeTonTk") if "includeTonTk" in body else None
+    user = getattr(g, "_dashboard_user", None) or {}
+    triggered_by = str(user.get("name") or user.get("email") or "").strip()
     ok, msg = svc.start_lt_auto_update_now(
         branch=branch,
         include_ton_bt=include_bt,
         include_ton_tk=include_tk,
+        triggered_by=triggered_by,
     )
     if not ok:
         return jsonify({"ok": False, "error": msg, **svc.get_lt_auto_status()}), 409
@@ -118,6 +125,30 @@ def api_lich_truc_auto_update_run():
 def api_lich_truc_auto_update_cancel():
     ok, msg = svc.cancel_lt_auto_update()
     return jsonify({"ok": ok, "message": msg, **svc.get_lt_auto_status()})
+
+
+@dashboard_bp.route("/lich-truc/auto-update/upload", methods=["POST"])
+def api_lich_truc_auto_update_upload():
+    target = str(request.form.get("target") or "").strip().lower()
+    if target not in svc.VALID_LT_UPLOAD_TARGETS:
+        return jsonify({"ok": False, "error": "Bảng mục tiêu không hợp lệ (chỉ hỗ trợ bt hoặc tk)."}), 400
+    branch = str(request.form.get("branch") or "SG01").strip() or "SG01"
+    up_file = request.files.get("file")
+    if not up_file or not up_file.filename:
+        return jsonify({"ok": False, "error": "Vui lòng chọn file Excel/CSV để tải lên."}), 400
+    user = getattr(g, "_dashboard_user", None) or {}
+    triggered_by = str(user.get("name") or user.get("email") or "").strip()
+    raw = up_file.read()
+    res = svc.import_lt_manual_file(
+        raw,
+        up_file.filename,
+        target=target,
+        branch=branch,
+        triggered_by=triggered_by,
+    )
+    if res.get("ok"):
+        return jsonify({**res, **svc.get_lt_auto_status()})
+    return jsonify(res), 400
 
 
 @dashboard_bp.route("/ton-tk-bt", methods=["GET"])

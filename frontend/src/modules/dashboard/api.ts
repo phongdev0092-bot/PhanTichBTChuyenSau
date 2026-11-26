@@ -9,7 +9,9 @@ import type {
   KpiReportResponse,
   LichTrucAutoUpdateConfig,
   LichTrucAutoUpdateStatusResponse,
+  LichTrucAutoUpdateTargetResult,
   LichTrucDashboardData,
+  LichTrucImportTarget,
   LichTrucThresholds,
   TonTkBtDashboardData,
 } from './types'
@@ -59,6 +61,7 @@ export async function saveLichTrucThresholds(
 export async function fetchLichTrucAutoUpdateStatus(): Promise<LichTrucAutoUpdateStatusResponse> {
   const res = await fetch('/api/dashboard/lich-truc/auto-update/status', {
     credentials: 'include',
+    cache: 'no-store',
   })
   return readJson<LichTrucAutoUpdateStatusResponse>(
     res,
@@ -106,6 +109,26 @@ export async function cancelLichTrucAutoUpdate(): Promise<LichTrucAutoUpdateStat
   return readJson<LichTrucAutoUpdateStatusResponse>(
     res,
     'Không thể dừng tiến trình Update tự động'
+  )
+}
+
+export async function uploadLichTrucDatasetFile(
+  target: LichTrucImportTarget,
+  file: File,
+  branch: string
+): Promise<LichTrucAutoUpdateTargetResult & Partial<LichTrucAutoUpdateStatusResponse>> {
+  const form = new FormData()
+  form.append('target', target)
+  form.append('branch', branch || 'SG01')
+  form.append('file', file)
+  const res = await fetch('/api/dashboard/lich-truc/auto-update/upload', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  })
+  return readJson<LichTrucAutoUpdateTargetResult & Partial<LichTrucAutoUpdateStatusResponse>>(
+    res,
+    'Không nạp được file dữ liệu Lịch Trực'
   )
 }
 

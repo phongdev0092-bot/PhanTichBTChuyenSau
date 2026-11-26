@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import threading
 import time
 import unicodedata
@@ -902,9 +903,15 @@ def get_ton_tk_bt_dashboard(branch: str = "SG01", force: bool = False) -> dict[s
 # ─────────────────────────────────────────────────────────────────────────────
 #  3. AUTO-UPDATE & LỊCH ĐỊNH KỲ CHO LỊCH TRỰC (TẬN DỤNG QA/QS ton_bt + ton_tk)
 # ─────────────────────────────────────────────────────────────────────────────
+_LT_TIME_HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+VALID_LT_UPLOAD_TARGETS = ("bt", "tk")
+
 DEFAULT_LT_AUTO_CONFIG: dict[str, Any] = {
     "enabled": False,
+    "intervalEnabled": False,
     "intervalMinutes": 30,
+    "dailyEnabled": False,
+    "dailyTimes": ["08:00", "11:30", "14:00", "17:00"],
     "branch": "SG01",
     "includeTonBt": True,
     "includeTonTk": True,
@@ -931,16 +938,18 @@ _lt_auto_state: dict[str, Any] = {
     "message": "",
     "logs": [],
     "branch": "SG01",
-    "lastTrigger": "",      # manual | schedule
+    "lastTrigger": "",      # manual | interval | daily | schedule | upload
     "lastRunAt": None,
     "lastCompletedAt": None,
     "lastCompletedTs": 0.0,
     "nextRunAt": None,
+    "nextRunReason": "",
     "lastStatus": "idle",   # idle | done | partial | error | cancelled
     "lastSummary": "",
     "lastError": "",
     "btCount": None,
     "tkCount": None,
+    "lastResults": {},
 }
 
 
@@ -955,6 +964,10 @@ def _lt_auto_config_path() -> str:
     return os.path.join(config.get_app_dir(), "runtime", "lich_truc_auto_update.json")
 
 
+def _lt_auto_history_path() -> str:
+    return os.path.join(config.get_app_dir(), "runtime", "lich_truc_auto_update_history.json")
+
+
 def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
     try:
         num = int(float(val))
@@ -963,8 +976,31 @@ def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, num))
 
 
+def normalize_lt_daily_times(raw_times: Any) -> list[str]:
+    """Chuẩn hóa danh sách mốc giờ cố định trong ngày dạng `HH:MM`, sắp xếp tăng dần, tối đa 12 mốc."""
+    items: list[str] = []
+    if isinstance(raw_times, str):
+        parts = re.split(r"[\s,;]+", raw_times.strip())
+    elif isinstance(raw_times, (list, tuple, set)):
+        parts = [str(x or "").strip() for x in raw_times]
+    else:
+        return list(DEFAULT_LT_AUTO_CONFIG["dailyTimes"])
+
+    seen: set[str] = set()
+    for p in parts:
+        m = _LT_TIME_HHMM_RE.match(p)
+        if not m:
+            continue
+        norm = f"{int(m.group(1)):02d}:{int(m.group(2)):02d}"
+        if norm not in seen:
+            seen.add(norm)
+            items.append(norm)
+    items.sort()
+    return items[:12]
+
+
 def get_lt_auto_config() -> dict[str, Any]:
-    """Đọc cấu hình Update tự động cho Lịch Trực từ file runtime JSON."""
+    """Đọc cấu hình Update tự động cho Lịch Trực (2 chế độ song song: chu kỳ + mốc cố định)."""
     with _lt_auto_cfg_lock:
         path = _lt_auto_config_path()
         raw: dict[str, Any] = {}
@@ -977,9 +1013,20 @@ def get_lt_auto_config() -> dict[str, Any]:
             except Exception as exc:
                 log.warning("Không đọc được lich_truc_auto_update.json (%s), dùng mặc định.", exc)
         branch = str(raw.get("branch") or DEFAULT_LT_AUTO_CONFIG["branch"]).strip()[:80] or "SG01"
+        daily_times = (
+            normalize_lt_daily_times(raw.get("dailyTimes"))
+            if "dailyTimes" in raw
+            else list(DEFAULT_LT_AUTO_CONFIG["dailyTimes"])
+        )
+        interval_enabled = bool(raw.get("intervalEnabled", raw.get("enabled", False)))
+        daily_enabled = bool(raw.get("dailyEnabled", False))
+        any_enabled = bool(interval_enabled or (daily_enabled and daily_times))
         return {
-            "enabled": bool(raw.get("enabled", DEFAULT_LT_AUTO_CONFIG["enabled"])),
+            "enabled": any_enabled,
+            "intervalEnabled": interval_enabled,
             "intervalMinutes": _clamp_int(raw.get("intervalMinutes"), 30, 5, 720),
+            "dailyEnabled": daily_enabled,
+            "dailyTimes": daily_times,
             "branch": branch,
             "includeTonBt": bool(raw.get("includeTonBt", True)),
             "includeTonTk": bool(raw.get("includeTonTk", True)),
@@ -987,10 +1034,22 @@ def get_lt_auto_config() -> dict[str, Any]:
 
 
 def save_lt_auto_config(patch: dict[str, Any]) -> dict[str, Any]:
-    """Cập nhật cấu hình Update tự động cho Lịch Trực và đánh thức scheduler."""
+    """Cập nhật cấu hình Update tự động cho Lịch Trực (chu kỳ + mốc giờ cố định) và đánh thức scheduler."""
     current = get_lt_auto_config()
-    if "enabled" in patch:
-        current["enabled"] = bool(patch.get("enabled"))
+    has_explicit_modes = ("intervalEnabled" in patch) or ("dailyEnabled" in patch)
+    if "intervalEnabled" in patch:
+        current["intervalEnabled"] = bool(patch.get("intervalEnabled"))
+    if "dailyEnabled" in patch:
+        current["dailyEnabled"] = bool(patch.get("dailyEnabled"))
+    if "dailyTimes" in patch:
+        current["dailyTimes"] = normalize_lt_daily_times(patch.get("dailyTimes"))
+    if "enabled" in patch and not has_explicit_modes:
+        if bool(patch.get("enabled")):
+            current["intervalEnabled"] = True
+        else:
+            current["intervalEnabled"] = False
+            current["dailyEnabled"] = False
+
     if "intervalMinutes" in patch:
         current["intervalMinutes"] = _clamp_int(patch.get("intervalMinutes"), current["intervalMinutes"], 5, 720)
     elif "interval_minutes" in patch:
@@ -1002,6 +1061,8 @@ def save_lt_auto_config(patch: dict[str, Any]) -> dict[str, Any]:
     if "includeTonTk" in patch:
         current["includeTonTk"] = bool(patch.get("includeTonTk"))
 
+    current["enabled"] = bool(current["intervalEnabled"] or (current["dailyEnabled"] and current["dailyTimes"]))
+
     with _lt_auto_cfg_lock:
         _atomic_write_json(_lt_auto_config_path(), current)
 
@@ -1010,8 +1071,30 @@ def save_lt_auto_config(patch: dict[str, Any]) -> dict[str, Any]:
     else:
         with _lt_auto_state_lock:
             _lt_auto_state["nextRunAt"] = None
-        _lt_sched_wake.set()
+            _lt_auto_state["nextRunReason"] = ""
+    _lt_sched_wake.set()
     return current
+
+
+def get_lt_auto_history() -> list[dict[str, Any]]:
+    path = _lt_auto_history_path()
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+        return loaded if isinstance(loaded, list) else []
+    except Exception:
+        return []
+
+
+def _append_lt_auto_history(entry: dict[str, Any]) -> None:
+    try:
+        hist = get_lt_auto_history()
+        hist.insert(0, entry)
+        _atomic_write_json(_lt_auto_history_path(), hist[:25])
+    except Exception as exc:
+        log.warning("Không ghi được lịch sử Update tự động Lịch Trực: %s", exc)
 
 
 def _append_lt_log(msg: str, level: str = "info") -> None:
@@ -1058,11 +1141,12 @@ def _compute_live_percent(phase: str, base_percent: int, include_bt: bool, inclu
 
 
 def get_lt_auto_status() -> dict[str, Any]:
-    """Trả về cấu hình + trạng thái runtime chi tiết của tiến trình Update tự động Lịch Trực."""
+    """Trả về cấu hình + trạng thái runtime + lịch sử chi tiết của Update tự động Lịch Trực."""
     cfg = get_lt_auto_config()
     with _lt_auto_state_lock:
         st = dict(_lt_auto_state)
         st["logs"] = list(_lt_auto_state.get("logs") or [])
+        st["lastResults"] = dict(_lt_auto_state.get("lastResults") or {})
 
     if st.get("running"):
         phase = st.get("phase") or "idle"
@@ -1085,11 +1169,14 @@ def get_lt_auto_status() -> dict[str, Any]:
         except Exception:
             pass
 
+    busy = _is_inside_busy()
     st["schedulerAlive"] = bool(_lt_sched_thread is not None and _lt_sched_thread.is_alive())
-    st["insideBusy"] = _is_inside_busy()
+    st["insideBusy"] = busy
     return {
         "config": cfg,
         "state": st,
+        "history": get_lt_auto_history()[:10],
+        "insideBusy": busy,
     }
 
 
@@ -1109,12 +1196,23 @@ def _invalidate_and_refresh_dashboard_caches(branch: str) -> None:
         fetch_google_sheet_table(hr_sheet_id, hr_gid, force=True, ttl=300)
 
 
+def _trigger_label_vi(trigger: str) -> str:
+    return {
+        "manual": "Thủ công",
+        "daily": "Mốc cố định",
+        "interval": "Chu kỳ",
+        "schedule": "Định kỳ",
+        "upload": "Upload tay",
+    }.get(trigger, trigger or "Thủ công")
+
+
 def run_lt_auto_update_cycle(
     *,
     branch: str | None = None,
     include_ton_bt: bool | None = None,
     include_ton_tk: bool | None = None,
     trigger: str = "manual",
+    triggered_by: str = "",
 ) -> dict[str, Any]:
     """
     Chạy trọn chu kỳ làm mới dữ liệu cho Dashboard Lịch Trực:
@@ -1145,12 +1243,13 @@ def run_lt_auto_update_cycle(
             lastError="",
             btCount=None,
             tkCount=None,
+            lastResults={},
         )
 
     _append_lt_log(
         f"🚀 Bắt đầu Update tự động Lịch Trực [{target_branch}] "
         f"({'BT' if do_bt else ''}{'+' if (do_bt and do_tk) else ''}{'TK' if do_tk else ''}{' + ' if (do_bt or do_tk) else ''}Lịch Trực Sheet) "
-        f"— nguồn: {'Thủ công' if trigger == 'manual' else 'Định kỳ'}"
+        f"— nguồn: {_trigger_label_vi(trigger)}"
     )
 
     from modules import inside_import
@@ -1162,6 +1261,7 @@ def run_lt_auto_update_cycle(
 
     errors: list[str] = []
     summary_parts: list[str] = []
+    results_map: dict[str, dict[str, Any]] = {}
     bt_count: int | None = None
     tk_count: int | None = None
 
@@ -1192,10 +1292,19 @@ def run_lt_auto_update_cycle(
             if st_bt.get("status") == "done" and res_bt.get("success"):
                 bt_count = int(res_bt.get("count") or 0)
                 summary_parts.append(f"Tồn BT: {bt_count}")
+                results_map["bt"] = {
+                    "ok": True,
+                    "target": "bt",
+                    "count": bt_count,
+                    "message": f"Đã nạp {bt_count} bản ghi Tồn Bảo Trì",
+                }
+                _set_lt_state(btCount=bt_count, lastResults=dict(results_map))
                 _append_lt_log(f"✅ Đã đổ xong Tồn Bảo Trì: {bt_count} bản ghi")
             else:
                 err_bt = str(res_bt.get("error") or st_bt.get("status") or "Lỗi không xác định")
                 errors.append(f"Tồn BT: {err_bt}")
+                results_map["bt"] = {"ok": False, "target": "bt", "error": err_bt}
+                _set_lt_state(lastResults=dict(results_map))
                 _append_lt_log(f"❌ Lỗi đổ Tồn Bảo Trì: {err_bt}", "error")
 
         # ── Pha 2: Import tự động DATA Trước Triển Khai (ton_tk) ──
@@ -1226,10 +1335,19 @@ def run_lt_auto_update_cycle(
             if st_tk.get("status") == "done" and res_tk.get("success"):
                 tk_count = int(res_tk.get("count") or 0)
                 summary_parts.append(f"Tồn TK: {tk_count}")
+                results_map["tk"] = {
+                    "ok": True,
+                    "target": "tk",
+                    "count": tk_count,
+                    "message": f"Đã nạp {tk_count} bản ghi Tồn Triển Khai",
+                }
+                _set_lt_state(tkCount=tk_count, lastResults=dict(results_map))
                 _append_lt_log(f"✅ Đã đổ xong Tồn Triển Khai: {tk_count} bản ghi")
             else:
                 err_tk = str(res_tk.get("error") or st_tk.get("status") or "Lỗi không xác định")
                 errors.append(f"Tồn TK: {err_tk}")
+                results_map["tk"] = {"ok": False, "target": "tk", "error": err_tk}
+                _set_lt_state(lastResults=dict(results_map))
                 _append_lt_log(f"❌ Lỗi đổ Tồn Triển Khai: {err_tk}", "error")
 
         # ── Pha 3: Làm mới Google Sheet Lịch Trực + Nhân Sự & xóa cache Supabase ──
@@ -1244,9 +1362,15 @@ def run_lt_auto_update_cycle(
         try:
             _invalidate_and_refresh_dashboard_caches(target_branch)
             summary_parts.append("Đã làm mới Lịch Trực & Nhân sự")
+            results_map["sheets"] = {
+                "ok": True,
+                "target": "sheets",
+                "message": "Đã làm mới Sheet Lịch Trực & Nhân sự",
+            }
             _append_lt_log("✅ Đã làm mới Google Sheet Lịch Trực & Nhân Sự")
         except Exception as sheet_exc:
             errors.append(f"Sheet: {sheet_exc}")
+            results_map["sheets"] = {"ok": False, "target": "sheets", "error": str(sheet_exc)}
             _append_lt_log(f"⚠️ Không làm mới được Sheet: {sheet_exc}", "warning")
 
         done_ts = time.time()
@@ -1274,7 +1398,18 @@ def run_lt_auto_update_cycle(
             lastError="; ".join(errors),
             btCount=bt_count,
             tkCount=tk_count,
+            lastResults=dict(results_map),
         )
+        _append_lt_auto_history({
+            "time": done_str,
+            "trigger": trigger,
+            "by": triggered_by or (f"Lịch tự động ({_trigger_label_vi(trigger)})" if trigger != "manual" else ""),
+            "branch": target_branch,
+            "status": final_status,
+            "summary": summary_text,
+            "error": "; ".join(errors) if errors else "",
+            "results": dict(results_map),
+        })
         _append_lt_log(f"═══ {final_msg} ═══", "info" if final_status == "done" else "warning")
         if final_status in ("done", "partial"):
             try:
@@ -1309,6 +1444,7 @@ def run_lt_auto_update_cycle(
                 lastError="Đã dừng",
                 btCount=bt_count,
                 tkCount=tk_count,
+                lastResults=dict(results_map),
             )
             return {"ok": False, "status": "cancelled", "error": "Đã dừng"}
         err_str = str(exc)
@@ -1322,8 +1458,121 @@ def run_lt_auto_update_cycle(
             lastError=err_str,
             btCount=bt_count,
             tkCount=tk_count,
+            lastResults=dict(results_map),
         )
+        _append_lt_auto_history({
+            "time": done_str,
+            "trigger": trigger,
+            "by": triggered_by,
+            "branch": target_branch,
+            "status": "error",
+            "summary": "Thất bại",
+            "error": err_str,
+            "results": dict(results_map),
+        })
         return {"ok": False, "status": "error", "error": err_str}
+
+
+def import_lt_manual_file(
+    raw_bytes: bytes,
+    filename: str,
+    *,
+    target: str,
+    branch: str = "SG01",
+    triggered_by: str = "",
+) -> dict[str, Any]:
+    """
+    Nạp file Excel/CSV dự phòng vào bảng `ton_bao_tri` (bt) hoặc `ton_tk` (tk) cho chi nhánh chọn,
+    giữ nguyên quy tắc xóa dữ liệu cũ của chi nhánh rồi nạp mới + làm mới cache Lịch Trực & ghi lịch sử.
+    """
+    tgt = str(target or "").strip().lower()
+    if tgt not in VALID_LT_UPLOAD_TARGETS:
+        return {"ok": False, "error": "Bảng mục tiêu không hợp lệ (chỉ hỗ trợ bt hoặc tk)."}
+    if not raw_bytes:
+        return {"ok": False, "error": "File tải lên bị rỗng."}
+
+    ext = os.path.splitext(str(filename or ""))[1].lower()
+    if ext not in (".xlsx", ".xls", ".csv"):
+        return {"ok": False, "error": "Định dạng file không hỗ trợ (chỉ nhận .xlsx, .xls hoặc .csv)."}
+
+    import_fn = _inside_importers.get("import_bt" if tgt == "bt" else "import_tk")
+    if not callable(import_fn):
+        return {"ok": False, "error": f"Chưa đăng ký bộ import cho bảng {tgt.upper()}."}
+
+    target_branch = (branch or "SG01").strip()[:80] or "SG01"
+    label = "Tồn Bảo Trì (ton_bao_tri)" if tgt == "bt" else "Tồn Triển Khai (ton_tk)"
+    tmp_path = ""
+    try:
+        tmp_dir = os.path.join(config.get_app_dir(), "runtime", "tmp_uploads")
+        os.makedirs(tmp_dir, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=tmp_dir, suffix=ext, delete=False) as tf:
+            tf.write(raw_bytes)
+            tmp_path = tf.name
+
+        ok, msg, count = import_fn(tmp_path, target_branch)
+        if not ok:
+            return {"ok": False, "target": tgt, "branch": target_branch, "error": str(msg or "Nạp file thất bại")}
+
+        try:
+            _invalidate_and_refresh_dashboard_caches(target_branch)
+        except Exception as cache_exc:
+            log.warning("Không làm mới được cache sau upload tay %s: %s", tgt, cache_exc)
+
+        done_ts = time.time()
+        done_str = datetime.fromtimestamp(done_ts, tz=VN_TZ).strftime("%d/%m/%Y %H:%M:%S")
+        cnt_int = int(count or 0)
+        summary_txt = f"{'Tồn BT' if tgt == 'bt' else 'Tồn TK'}: {cnt_int} bản ghi ({os.path.basename(filename)})"
+
+        with _lt_auto_state_lock:
+            if not _lt_auto_state.get("running"):
+                _lt_auto_state["lastCompletedAt"] = done_str
+                _lt_auto_state["lastCompletedTs"] = done_ts
+                _lt_auto_state["branch"] = target_branch
+                if tgt == "bt":
+                    _lt_auto_state["btCount"] = cnt_int
+                else:
+                    _lt_auto_state["tkCount"] = cnt_int
+                res_dict = dict(_lt_auto_state.get("lastResults") or {})
+                res_dict[tgt] = {"ok": True, "target": tgt, "count": cnt_int, "message": str(msg)}
+                _lt_auto_state["lastResults"] = res_dict
+
+        _append_lt_auto_history({
+            "time": done_str,
+            "trigger": "upload",
+            "by": triggered_by,
+            "branch": target_branch,
+            "status": "done",
+            "summary": summary_txt,
+            "error": "",
+            "results": {tgt: {"ok": True, "target": tgt, "count": cnt_int}},
+        })
+
+        try:
+            from modules import bc_ton_realtime_zalo
+            bc_ton_realtime_zalo.trigger_after_lich_truc_update(
+                branch=target_branch,
+                updated_at=done_str,
+            )
+        except Exception as bc_exc:
+            log.warning("Không kích hoạt được BC Tồn RealTime sau upload tay %s: %s", tgt, bc_exc)
+
+        return {
+            "ok": True,
+            "target": tgt,
+            "target_label": label,
+            "branch": target_branch,
+            "count": cnt_int,
+            "message": str(msg or f"Đã nạp thành công {cnt_int} bản ghi {label}."),
+        }
+    except Exception as exc:
+        log.exception("Lỗi nạp file tay Lịch Trực (%s): %s", tgt, exc)
+        return {"ok": False, "target": tgt, "branch": target_branch, "error": f"Nạp file thất bại: {exc}"}
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def start_lt_auto_update_now(
@@ -1331,6 +1580,8 @@ def start_lt_auto_update_now(
     branch: str | None = None,
     include_ton_bt: bool | None = None,
     include_ton_tk: bool | None = None,
+    trigger: str = "manual",
+    triggered_by: str = "",
 ) -> tuple[bool, str]:
     """Khởi chạy ngay 1 chu kỳ Update tự động Lịch Trực trên background thread."""
     with _lt_auto_state_lock:
@@ -1350,7 +1601,8 @@ def start_lt_auto_update_now(
             "branch": target_branch,
             "include_ton_bt": do_bt,
             "include_ton_tk": do_tk,
-            "trigger": "manual",
+            "trigger": trigger,
+            "triggered_by": triggered_by,
         },
         daemon=True,
         name="lich-truc-auto-update-manual",
@@ -1379,50 +1631,116 @@ def cancel_lt_auto_update() -> tuple[bool, str]:
     return True, "Đã gửi lệnh dừng Update tự động Lịch Trực"
 
 
+def compute_lt_next_schedule_run(
+    cfg: dict[str, Any],
+    now_vn: datetime,
+    last_interval_mono: float,
+    now_mono: float,
+) -> tuple[datetime | None, str]:
+    """Tính thời điểm chạy tự động gần nhất (ưu tiên sớm nhất giữa Chu kỳ và Mốc giờ cố định)."""
+    candidates: list[tuple[datetime, str]] = []
+
+    if cfg.get("intervalEnabled"):
+        interval_min = _clamp_int(cfg.get("intervalMinutes"), 30, 5, 720)
+        interval_sec = interval_min * 60
+        elapsed = (now_mono - last_interval_mono) if last_interval_mono > 0 else 0.0
+        rem = max(0.0, interval_sec - elapsed)
+        candidates.append((now_vn + timedelta(seconds=rem), f"Chu kỳ {interval_min} phút"))
+
+    if cfg.get("dailyEnabled"):
+        times = normalize_lt_daily_times(cfg.get("dailyTimes"))
+        for hhmm in times:
+            hh, mm = int(hhmm[:2]), int(hhmm[3:])
+            dt_today = now_vn.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if dt_today <= now_vn:
+                dt_today = dt_today + timedelta(days=1)
+            candidates.append((dt_today, f"Mốc cố định {hhmm}"))
+
+    if not candidates:
+        return None, ""
+    candidates.sort(key=lambda x: x[0])
+    return candidates[0]
+
+
 def _lt_auto_scheduler_loop() -> None:
-    last_tick = 0.0
+    last_interval_mono = 0.0
     last_interval_min = 0
+    last_daily_slot = ""  # "YYYY-MM-DD HH:MM"
+
     while True:
         cfg = get_lt_auto_config()
-        if not cfg["enabled"]:
-            _set_lt_state(nextRunAt=None)
+        has_interval = bool(cfg.get("intervalEnabled"))
+        has_daily = bool(cfg.get("dailyEnabled") and cfg.get("dailyTimes"))
+
+        if not (has_interval or has_daily):
+            _set_lt_state(nextRunAt=None, nextRunReason="")
             _lt_sched_wake.wait(timeout=30.0)
             _lt_sched_wake.clear()
-            last_tick = 0.0
+            last_interval_mono = 0.0
             last_interval_min = 0
             continue
 
-        interval_min = int(cfg["intervalMinutes"])
-        interval_sec = interval_min * 60
         now_mono = time.monotonic()
-        if last_tick == 0.0 or last_interval_min != interval_min:
-            last_tick = now_mono
-            last_interval_min = interval_min
+        now_vn = datetime.now(VN_TZ)
+        interval_min = _clamp_int(cfg.get("intervalMinutes"), 30, 5, 720)
+        if has_interval:
+            if last_interval_mono == 0.0 or last_interval_min != interval_min:
+                last_interval_mono = now_mono
+                last_interval_min = interval_min
+        else:
+            last_interval_mono = 0.0
+            last_interval_min = 0
 
-        remaining = interval_sec - (now_mono - last_tick)
-        if remaining <= 0:
+        trigger_due: str | None = None
+
+        # 1. Kiểm tra mốc giờ cố định trong ngày (khớp phút HH:MM giờ VN, mỗi mốc chạy 1 lần/ngày)
+        if has_daily:
+            slot_key = now_vn.strftime("%Y-%m-%d %H:%M")
+            hhmm_now = now_vn.strftime("%H:%M")
+            if hhmm_now in cfg["dailyTimes"] and slot_key != last_daily_slot:
+                trigger_due = "daily"
+                last_daily_slot = slot_key
+
+        # 2. Kiểm tra chu kỳ N phút
+        if trigger_due is None and has_interval:
+            if (now_mono - last_interval_mono) >= (interval_min * 60):
+                trigger_due = "interval"
+
+        if trigger_due is not None:
             with _lt_auto_state_lock:
                 already_running = bool(_lt_auto_state.get("running"))
             if already_running or _is_inside_busy():
+                if trigger_due == "daily":
+                    last_daily_slot = ""
                 _lt_sched_wake.wait(timeout=15.0)
                 _lt_sched_wake.clear()
                 continue
 
-            last_tick = time.monotonic()
+            if has_interval:
+                last_interval_mono = time.monotonic()
+
             try:
                 run_lt_auto_update_cycle(
                     branch=cfg["branch"],
                     include_ton_bt=cfg["includeTonBt"],
                     include_ton_tk=cfg["includeTonTk"],
-                    trigger="schedule",
+                    trigger=trigger_due,
+                    triggered_by=f"Lịch tự động ({_trigger_label_vi(trigger_due)})",
                 )
             except Exception as exc:
                 log.exception("Lỗi vòng lặp lịch tự động Lịch Trực: %s", exc)
-            remaining = interval_sec
 
-        next_dt = datetime.fromtimestamp(time.time() + remaining, tz=VN_TZ)
-        _set_lt_state(nextRunAt=next_dt.strftime("%d/%m/%Y %H:%M:%S"))
-        _lt_sched_wake.wait(timeout=min(30.0, max(1.0, remaining)))
+        next_dt, next_reason = compute_lt_next_schedule_run(
+            cfg,
+            datetime.now(VN_TZ),
+            last_interval_mono,
+            time.monotonic(),
+        )
+        _set_lt_state(
+            nextRunAt=next_dt.strftime("%d/%m/%Y %H:%M") if next_dt else None,
+            nextRunReason=next_reason,
+        )
+        _lt_sched_wake.wait(timeout=15.0)
         _lt_sched_wake.clear()
 
 
@@ -1444,6 +1762,6 @@ def ensure_lt_auto_scheduler_started() -> None:
 
 
 def maybe_autostart_lt_auto_scheduler() -> None:
-    """Khởi động scheduler khi app mở nếu cấu hình trước đó đang bật."""
+    """Khởi động scheduler khi app mở nếu cấu hình trước đó đang bật chu kỳ hoặc mốc giờ cố định."""
     if get_lt_auto_config().get("enabled"):
         ensure_lt_auto_scheduler_started()

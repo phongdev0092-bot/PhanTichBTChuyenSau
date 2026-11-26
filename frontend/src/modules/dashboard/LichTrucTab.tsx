@@ -4,8 +4,10 @@ import {
   ArrowUp,
   ArrowUpDown,
   Calendar,
+  CalendarClock,
   Clock,
   Download,
+  Loader2,
   Play,
   RefreshCw,
   Search,
@@ -33,15 +35,19 @@ import {
   fetchLichTrucAutoUpdateStatus,
   fetchLichTrucDashboard,
   runLichTrucAutoUpdateNow,
-  saveLichTrucAutoUpdateConfig,
   saveLichTrucThresholds,
 } from './api'
 import type {
   LichTrucAutoUpdateConfig,
+  LichTrucAutoUpdateHistoryItem,
   LichTrucAutoUpdateState,
   LichTrucDashboardData,
   LichTrucThresholds,
 } from './types'
+import {
+  LichTrucAutoUpdateModal,
+  type LichTrucAutoModalTab,
+} from './LichTrucAutoUpdateModal'
 
 type SortField =
   | 'block'
@@ -95,21 +101,21 @@ const LichTrucTab: React.FC = () => {
   const [sortField, setSortField] = useState<SortField>('block')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
 
-  // ── State Update tự động Lịch Trực (tận dụng QA/QS ton_bt + ton_tk) ──
+  // ── State Update tự động Lịch Trực (đồng bộ Auto Đổ Data của KPIs Tổng Quan) ──
   const [autoModalOpen, setAutoModalOpen] = useState<boolean>(false)
+  const [autoModalTab, setAutoModalTab] = useState<LichTrucAutoModalTab>('auto')
   const [autoConfig, setAutoConfig] = useState<LichTrucAutoUpdateConfig>({
     enabled: false,
+    intervalEnabled: false,
     intervalMinutes: 30,
+    dailyEnabled: false,
+    dailyTimes: ['08:00', '11:30', '14:00', '17:00'],
     branch: activeBranch,
     includeTonBt: true,
     includeTonTk: true,
   })
   const [autoState, setAutoState] = useState<LichTrucAutoUpdateState | null>(null)
-  const [draftEnabled, setDraftEnabled] = useState<boolean>(false)
-  const [draftInterval, setDraftInterval] = useState<string>('30')
-  const [draftIncludeBt, setDraftIncludeBt] = useState<boolean>(true)
-  const [draftIncludeTk, setDraftIncludeTk] = useState<boolean>(true)
-  const [savingAutoCfg, setSavingAutoCfg] = useState<boolean>(false)
+  const [autoHistory, setAutoHistory] = useState<LichTrucAutoUpdateHistoryItem[]>([])
   const [triggeringAuto, setTriggeringAuto] = useState<boolean>(false)
 
   const ltDateRef = useRef<string>(ltDate)
@@ -139,44 +145,38 @@ const LichTrucTab: React.FC = () => {
     [activeBranch]
   )
 
-  const syncAutoUpdateStatus = useCallback(
-    async (syncDraft = false) => {
-      try {
-        const res = await fetchLichTrucAutoUpdateStatus()
-        if (res.config) {
-          setAutoConfig(res.config)
-          if (syncDraft) {
-            setDraftEnabled(res.config.enabled)
-            setDraftInterval(String(res.config.intervalMinutes))
-            setDraftIncludeBt(res.config.includeTonBt)
-            setDraftIncludeTk(res.config.includeTonTk)
-          }
-        }
-        if (res.state) {
-          setAutoState(res.state)
-          const completedTs = Number(res.state.lastCompletedTs || 0)
-          if (lastCompletedTsRef.current === null) {
-            lastCompletedTsRef.current = completedTs
-          } else if (completedTs > lastCompletedTsRef.current) {
-            lastCompletedTsRef.current = completedTs
-            if (res.state.lastStatus === 'done') {
-              toast.success(res.state.message || 'Đã cập nhật xong dữ liệu Lịch Trực!')
-            } else if (res.state.lastStatus === 'partial') {
-              toast.warning(res.state.message || 'Cập nhật hoàn tất một phần')
-            } else if (res.state.lastStatus === 'error') {
-              toast.error(res.state.lastError || 'Cập nhật tự động gặp lỗi')
-            }
-            if (res.state.lastStatus === 'done' || res.state.lastStatus === 'partial') {
-              void loadData(ltDateRef.current, true)
-            }
-          }
-        }
-      } catch {
-        // Bỏ qua lỗi mạng tạm thời khi polling trạng thái
+  const syncAutoUpdateStatus = useCallback(async () => {
+    try {
+      const res = await fetchLichTrucAutoUpdateStatus()
+      if (res.config) {
+        setAutoConfig(res.config)
       }
-    },
-    [loadData]
-  )
+      if (Array.isArray(res.history)) {
+        setAutoHistory(res.history)
+      }
+      if (res.state) {
+        setAutoState(res.state)
+        const completedTs = Number(res.state.lastCompletedTs || 0)
+        if (lastCompletedTsRef.current === null) {
+          lastCompletedTsRef.current = completedTs
+        } else if (completedTs > lastCompletedTsRef.current) {
+          lastCompletedTsRef.current = completedTs
+          if (res.state.lastStatus === 'done') {
+            toast.success(res.state.message || 'Đã cập nhật xong dữ liệu Lịch Trực!')
+          } else if (res.state.lastStatus === 'partial') {
+            toast.warning(res.state.message || 'Cập nhật hoàn tất một phần')
+          } else if (res.state.lastStatus === 'error') {
+            toast.error(res.state.lastError || 'Cập nhật tự động gặp lỗi')
+          }
+          if (res.state.lastStatus === 'done' || res.state.lastStatus === 'partial') {
+            void loadData(ltDateRef.current, true)
+          }
+        }
+      }
+    } catch {
+      // Bỏ qua lỗi mạng tạm thời khi polling trạng thái
+    }
+  }, [loadData])
 
   useEffect(() => {
     void loadData(ltDate, false)
@@ -184,69 +184,41 @@ const LichTrucTab: React.FC = () => {
   }, [activeBranch])
 
   useEffect(() => {
-    void syncAutoUpdateStatus(true)
+    void syncAutoUpdateStatus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const isScheduleActive = Boolean(
+    autoConfig.intervalEnabled || (autoConfig.dailyEnabled && (autoConfig.dailyTimes?.length || 0) > 0)
+  )
+
   useEffect(() => {
     const isRunning = Boolean(autoState?.running)
-    const isScheduled = Boolean(autoConfig.enabled)
-    if (!isRunning && !isScheduled && !autoModalOpen) return
-    const delayMs = isRunning ? 2500 : 20000
+    if (!isRunning && !isScheduleActive && !autoModalOpen) return
+    const delayMs = isRunning ? 2500 : 15000
     const timer = window.setInterval(() => {
-      void syncAutoUpdateStatus(false)
+      void syncAutoUpdateStatus()
     }, delayMs)
     return () => window.clearInterval(timer)
-  }, [autoState?.running, autoConfig.enabled, autoModalOpen, syncAutoUpdateStatus])
+  }, [autoState?.running, isScheduleActive, autoModalOpen, syncAutoUpdateStatus])
 
-  const openAutoModal = () => {
-    setDraftEnabled(autoConfig.enabled)
-    setDraftInterval(String(autoConfig.intervalMinutes))
-    setDraftIncludeBt(autoConfig.includeTonBt)
-    setDraftIncludeTk(autoConfig.includeTonTk)
+  const openAutoModal = (tab: LichTrucAutoModalTab = 'auto') => {
+    setAutoModalTab(tab)
     setAutoModalOpen(true)
-    void syncAutoUpdateStatus(false)
+    void syncAutoUpdateStatus()
   }
 
-  const handleSaveAutoConfig = async () => {
-    setSavingAutoCfg(true)
-    try {
-      const iv = Math.max(5, Math.min(720, Math.round(Number(draftInterval) || 30)))
-      const res = await saveLichTrucAutoUpdateConfig({
-        enabled: draftEnabled,
-        intervalMinutes: iv,
-        branch: activeBranch,
-        includeTonBt: draftIncludeBt,
-        includeTonTk: draftIncludeTk,
-      })
-      if (res.config) {
-        setAutoConfig(res.config)
-        setDraftInterval(String(res.config.intervalMinutes))
-      }
-      if (res.state) setAutoState(res.state)
-      toast.success(
-        draftEnabled
-          ? `Đã bật tự động đổ data Lịch Trực mỗi ${iv} phút (${activeBranch})`
-          : 'Đã tắt lịch tự động đổ data Lịch Trực'
-      )
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Lưu cấu hình lịch tự động thất bại')
-    } finally {
-      setSavingAutoCfg(false)
-    }
-  }
-
-  const handleRunAutoNow = async (useDraftSources = false) => {
+  const handleRunAutoNow = async () => {
     setTriggeringAuto(true)
     try {
       const res = await runLichTrucAutoUpdateNow({
         branch: activeBranch,
-        includeTonBt: useDraftSources ? draftIncludeBt : autoConfig.includeTonBt,
-        includeTonTk: useDraftSources ? draftIncludeTk : autoConfig.includeTonTk,
+        includeTonBt: autoConfig.includeTonBt,
+        includeTonTk: autoConfig.includeTonTk,
       })
       if (res.state) setAutoState(res.state)
       toast.info(res.message || 'Đã bắt đầu đổ data tự động cho Lịch Trực...')
-      window.setTimeout(() => void syncAutoUpdateStatus(false), 1200)
+      window.setTimeout(() => void syncAutoUpdateStatus(), 1200)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Không khởi chạy được Update tự động')
     } finally {
@@ -263,6 +235,17 @@ const LichTrucTab: React.FC = () => {
       toast.error(err instanceof Error ? err.message : 'Không dừng được tiến trình')
     }
   }
+
+  const scheduleSummaryLabel = useMemo(() => {
+    const parts: string[] = []
+    if (autoConfig.intervalEnabled) {
+      parts.push(`Chu kỳ ${autoConfig.intervalMinutes}p`)
+    }
+    if (autoConfig.dailyEnabled && (autoConfig.dailyTimes?.length || 0) > 0) {
+      parts.push(`${autoConfig.dailyTimes.length} mốc cố định`)
+    }
+    return parts.join(' + ') || 'Định kỳ'
+  }, [autoConfig])
 
   const teamLeadOptions = useMemo(() => {
     if (!data) return []
@@ -385,8 +368,8 @@ const LichTrucTab: React.FC = () => {
     <div className="space-y-4">
       {/* TOOLBAR TRA CỨU & BỘ LỌC */}
       <div className="rounded-xl border border-border bg-card p-3.5 shadow-xs">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
-          <div className="lg:col-span-2">
+        <div className="flex flex-wrap items-end gap-2.5">
+          <div className="w-full sm:w-40">
             <label className="mb-1 block text-xs font-bold text-foreground">
               Ngày tra cứu
             </label>
@@ -400,10 +383,10 @@ const LichTrucTab: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex gap-2 sm:col-span-1 lg:col-span-4">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               size="sm"
-              className="h-9 flex-1 gap-1.5 font-bold"
+              className="h-9 gap-1.5 px-3 font-bold"
               onClick={() => void loadData(ltDate, false)}
               disabled={loading}
             >
@@ -413,7 +396,7 @@ const LichTrucTab: React.FC = () => {
             <Button
               size="sm"
               variant="outline"
-              className="h-9 gap-1.5 font-bold"
+              className="h-9 gap-1.5 px-2.5 font-bold"
               onClick={() => {
                 const today = getTodayIsoLocal()
                 setLtDate(today)
@@ -427,7 +410,7 @@ const LichTrucTab: React.FC = () => {
             <Button
               size="sm"
               variant="outline"
-              className="h-9 gap-1.5 font-bold text-sky-700 hover:text-sky-800 dark:text-sky-400"
+              className="h-9 gap-1.5 px-2.5 font-bold text-sky-700 hover:text-sky-800 dark:text-sky-400"
               onClick={() => void loadData(ltDate, true)}
               disabled={loading}
             >
@@ -436,7 +419,7 @@ const LichTrucTab: React.FC = () => {
             </Button>
           </div>
 
-          <div className="lg:col-span-3">
+          <div className="min-w-[190px] flex-1 sm:max-w-[260px]">
             <label className="mb-1 block text-xs font-bold text-foreground">
               Lọc Theo Đội Trưởng
             </label>
@@ -454,40 +437,48 @@ const LichTrucTab: React.FC = () => {
             </select>
           </div>
 
-          <div className="flex gap-2 lg:col-span-3">
+          {/* 2 nút đồng bộ với Auto Đổ Data + Lịch định kỳ của KPIs Tổng Quan + Ngưỡng */}
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <Button
               size="sm"
-              variant={autoState?.running || autoConfig.enabled ? 'default' : 'outline'}
               className={cn(
-                'h-9 flex-1 gap-1.5 font-bold',
+                'h-9 gap-1.5 px-3 text-xs font-bold text-white',
                 autoState?.running
-                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                  : autoConfig.enabled
-                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                    : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-950/40'
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
               )}
-              onClick={openAutoModal}
+              onClick={() => openAutoModal('auto')}
             >
               {autoState?.running ? (
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Zap className="h-3.5 w-3.5" />
               )}
-              <span>
-                {autoState?.running
-                  ? `Đang đổ ${autoState.percent}%`
-                  : 'Update tự động'}
-              </span>
-              {!autoState?.running && autoConfig.enabled && (
-                <span className="rounded-sm bg-white/20 px-1 py-0.5 text-[10px] font-extrabold leading-none">
-                  {autoConfig.intervalMinutes}p
-                </span>
+              {autoState?.running
+                ? `Đang đổ (${autoState.percent}%)`
+                : 'Update tự động'}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className={cn(
+                'h-9 gap-1.5 px-3 text-xs font-bold',
+                isScheduleActive
+                  ? 'border-emerald-400 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                  : 'text-foreground'
+              )}
+              onClick={() => openAutoModal('schedule')}
+            >
+              <CalendarClock className="h-3.5 w-3.5" />
+              Lịch định kỳ
+              {isScheduleActive && (
+                <span className="ml-0.5 inline-block h-2 w-2 rounded-full bg-emerald-500" />
               )}
             </Button>
             <Button
               size="sm"
               variant="outline"
-              className="h-9 gap-1.5 px-2.5 font-bold"
+              className="h-9 gap-1.5 px-2.5 text-xs font-bold"
               title="Cấu hình ngưỡng cảnh báo màu"
               onClick={() => {
                 setTempTiLeMin(String(thresholds.tiLeTrucMin))
@@ -502,7 +493,7 @@ const LichTrucTab: React.FC = () => {
         </div>
 
         {/* THANH TRẠNG THÁI UPDATE TỰ ĐỘNG (hiện khi đang chạy hoặc đang bật lịch định kỳ) */}
-        {(autoState?.running || autoConfig.enabled) && (
+        {(autoState?.running || isScheduleActive) && (
           <div className="mt-3 flex flex-col gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs dark:border-emerald-900/70 dark:bg-emerald-950/30">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -510,19 +501,19 @@ const LichTrucTab: React.FC = () => {
                   className={cn(
                     'gap-1 font-bold text-white',
                     autoState?.running
-                      ? 'bg-emerald-600 hover:bg-emerald-600'
-                      : 'bg-sky-600 hover:bg-sky-600'
+                      ? 'bg-amber-600 hover:bg-amber-600'
+                      : 'bg-emerald-600 hover:bg-emerald-600'
                   )}
                 >
                   {autoState?.running ? (
                     <>
-                      <RefreshCw className="h-3 w-3 animate-spin" />
+                      <Loader2 className="h-3 w-3 animate-spin" />
                       Đang đổ data ({autoState.percent}%)
                     </>
                   ) : (
                     <>
                       <Clock className="h-3 w-3" />
-                      Tự động mỗi {autoConfig.intervalMinutes} phút
+                      {scheduleSummaryLabel}
                     </>
                   )}
                 </Badge>
@@ -542,6 +533,7 @@ const LichTrucTab: React.FC = () => {
                 {!autoState?.running && autoState?.nextRunAt && (
                   <span className="text-[11px] font-medium text-muted-foreground">
                     · Lần kế tiếp: <strong className="text-foreground">{autoState.nextRunAt}</strong>
+                    {autoState.nextRunReason && <span> ({autoState.nextRunReason})</span>}
                   </span>
                 )}
               </div>
@@ -553,7 +545,7 @@ const LichTrucTab: React.FC = () => {
                       size="sm"
                       variant="outline"
                       className="h-7 px-2 text-[11px] font-bold"
-                      onClick={openAutoModal}
+                      onClick={() => openAutoModal('auto')}
                     >
                       Xem tiến trình
                     </Button>
@@ -573,7 +565,7 @@ const LichTrucTab: React.FC = () => {
                       size="sm"
                       variant="outline"
                       className="h-7 gap-1 border-emerald-300 px-2 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:text-emerald-300"
-                      onClick={() => void handleRunAutoNow(false)}
+                      onClick={() => void handleRunAutoNow()}
                       disabled={triggeringAuto}
                     >
                       <Play className="h-3 w-3" />
@@ -583,7 +575,7 @@ const LichTrucTab: React.FC = () => {
                       size="sm"
                       variant="ghost"
                       className="h-7 px-2 text-[11px] font-bold"
-                      onClick={openAutoModal}
+                      onClick={() => openAutoModal('schedule')}
                     >
                       Cấu hình
                     </Button>
@@ -1013,223 +1005,23 @@ const LichTrucTab: React.FC = () => {
         )}
       </div>
 
-      {/* DIALOG UPDATE TỰ ĐỘNG & LỊCH ĐỊNH KỲ LỊCH TRỰC */}
-      <Dialog open={autoModalOpen} onOpenChange={setAutoModalOpen}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 font-extrabold">
-              <Zap className="h-4 w-4 text-emerald-600" />
-              Update Tự Động Dữ Liệu Lịch Trực ({activeBranch})
-            </DialogTitle>
-          </DialogHeader>
-
-          <div className="space-y-4 py-1 text-xs">
-            <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-muted-foreground">
-              Tận dụng bộ import tự động QA/QS để kéo mới{' '}
-              <strong className="text-foreground">Tồn Bảo Trì (ton_bao_tri)</strong> &amp;{' '}
-              <strong className="text-foreground">Tồn Triển Khai (ton_tk)</strong> từ FPT Inside
-              lên Supabase, sau đó tự làm mới{' '}
-              <strong className="text-foreground">Google Sheet Lịch Trực &amp; Nhân Sự</strong>.
-            </p>
-
-            {/* Nguồn đổ tự động */}
-            <div className="space-y-2 rounded-lg border border-border p-3">
-              <div className="flex items-center justify-between">
-                <span className="font-extrabold text-foreground">1. Nguồn dữ liệu đổ mỗi chu kỳ</span>
-                <Badge variant="outline" className="text-[11px] font-bold">
-                  Chi nhánh: {activeBranch}
-                </Badge>
-              </div>
-              <div className="flex flex-wrap gap-4 pt-1">
-                <label className="flex cursor-pointer items-center gap-2 font-semibold text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={draftIncludeBt}
-                    onChange={(e) => setDraftIncludeBt(e.target.checked)}
-                    className="h-4 w-4 accent-emerald-600"
-                  />
-                  Tồn Bảo Trì (ton_bao_tri)
-                </label>
-                <label className="flex cursor-pointer items-center gap-2 font-semibold text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={draftIncludeTk}
-                    onChange={(e) => setDraftIncludeTk(e.target.checked)}
-                    className="h-4 w-4 accent-emerald-600"
-                  />
-                  Tồn Triển Khai (ton_tk)
-                </label>
-                <span className="text-[11px] text-muted-foreground">
-                  + Luôn làm mới Sheet Lịch Trực &amp; Nhân sự
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 pt-2">
-                {autoState?.running ? (
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    className="h-8 gap-1.5 font-bold"
-                    onClick={() => void handleCancelAuto()}
-                  >
-                    <Square className="h-3.5 w-3.5" />
-                    Dừng tiến trình đang chạy
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    className="h-8 gap-1.5 bg-emerald-600 font-bold text-white hover:bg-emerald-700"
-                    onClick={() => void handleRunAutoNow(true)}
-                    disabled={triggeringAuto}
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    {triggeringAuto ? 'Đang khởi chạy...' : 'Đổ data ngay'}
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {/* Cấu hình định kỳ */}
-            <div className="space-y-3 rounded-lg border border-border p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="font-extrabold text-foreground">2. Lịch tự động làm mới định kỳ</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    Hệ thống tự động chạy nền theo chu kỳ đã đặt kể cả khi chuyển tab.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={draftEnabled}
-                  onClick={() => setDraftEnabled((prev) => !prev)}
-                  className={cn(
-                    'relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors',
-                    draftEnabled ? 'bg-emerald-600' : 'bg-muted-foreground/30'
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform',
-                      draftEnabled ? 'translate-x-6' : 'translate-x-1'
-                    )}
-                  />
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="w-36">
-                  <label className="mb-1 block text-[11px] font-bold text-foreground">
-                    Chu kỳ (phút, 5–720)
-                  </label>
-                  <Input
-                    type="number"
-                    min={5}
-                    max={720}
-                    step={5}
-                    value={draftInterval}
-                    onChange={(e) => setDraftInterval(e.target.value)}
-                    className="h-8 text-xs font-bold"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {[15, 30, 60, 120].map((preset) => (
-                    <Button
-                      key={preset}
-                      type="button"
-                      size="sm"
-                      variant={Number(draftInterval) === preset ? 'default' : 'outline'}
-                      className="h-8 px-2.5 text-[11px] font-bold"
-                      onClick={() => setDraftInterval(String(preset))}
-                    >
-                      {preset} phút
-                    </Button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <div className="text-[11px] text-muted-foreground">
-                  {autoConfig.enabled && autoState?.nextRunAt ? (
-                    <>
-                      Lần chạy kế tiếp:{' '}
-                      <strong className="text-foreground">{autoState.nextRunAt}</strong>
-                    </>
-                  ) : (
-                    'Lịch định kỳ hiện đang tắt'
-                  )}
-                </div>
-                <Button
-                  size="sm"
-                  className="h-8 font-bold"
-                  onClick={() => void handleSaveAutoConfig()}
-                  disabled={savingAutoCfg}
-                >
-                  {savingAutoCfg ? 'Đang lưu...' : 'Lưu cấu hình lịch'}
-                </Button>
-              </div>
-            </div>
-
-            {/* Tiến trình & Log trực tiếp */}
-            {autoState && (autoState.running || autoState.lastRunAt || (autoState.logs?.length || 0) > 0) && (
-              <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-extrabold text-foreground">Tiến trình &amp; Nhật ký</span>
-                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                    {autoState.lastRunAt && <span>Chạy gần nhất: {autoState.lastRunAt}</span>}
-                    {autoState.running && (
-                      <Badge className="bg-emerald-600 text-white hover:bg-emerald-600">
-                        {autoState.percent}%
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-
-                {autoState.running && (
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full rounded-full bg-emerald-600 transition-all duration-300"
-                      style={{ width: `${Math.max(4, Math.min(100, autoState.percent || 0))}%` }}
-                    />
-                  </div>
-                )}
-
-                {autoState.message && (
-                  <p className="text-[11px] font-semibold text-foreground">{autoState.message}</p>
-                )}
-
-                {((autoState.logs?.length || 0) > 0 || (autoState.subLogs?.length || 0) > 0) && (
-                  <div className="max-h-40 overflow-y-auto rounded-md border border-border bg-slate-950 p-2 font-mono text-[11px] text-slate-100">
-                    {[...(autoState.logs || []), ...(autoState.subLogs || [])]
-                      .slice(-25)
-                      .map((entry, idx) => (
-                        <div
-                          key={`${entry.time}-${idx}`}
-                          className={cn(
-                            'leading-relaxed',
-                            entry.level === 'error'
-                              ? 'text-red-400'
-                              : entry.level === 'warning'
-                                ? 'text-amber-300'
-                                : 'text-slate-200'
-                          )}
-                        >
-                          <span className="text-slate-500">[{entry.time}]</span> {entry.msg}
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setAutoModalOpen(false)}>
-              Đóng
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* MODAL UPDATE TỰ ĐỘNG & LỊCH ĐỊNH KỲ LỊCH TRỰC (3 TAB ĐỒNG BỘ KPIS TỔNG QUAN) */}
+      <LichTrucAutoUpdateModal
+        open={autoModalOpen}
+        initialTab={autoModalTab}
+        onOpenChange={setAutoModalOpen}
+        activeBranch={activeBranch}
+        config={autoConfig}
+        state={autoState}
+        history={autoHistory}
+        counts={{
+          bt: data?.sources?.tonBtCount || 0,
+          tk: data?.sources?.tonTkCount || 0,
+          ltRows: data?.sources?.ltMonthRows || 0,
+        }}
+        onRefreshStatus={syncAutoUpdateStatus}
+        onAfterManualUpload={() => loadData(ltDateRef.current, true)}
+      />
 
       {/* DIALOG CẤU HÌNH NGƯỠNG MÀU */}
       <Dialog open={thresholdModalOpen} onOpenChange={setThresholdModalOpen}>

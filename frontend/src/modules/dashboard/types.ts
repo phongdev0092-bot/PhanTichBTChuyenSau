@@ -3,9 +3,14 @@ export interface LichTrucThresholds {
   tonPerNsMax: number
 }
 
+export type LichTrucImportTarget = 'bt' | 'tk'
+
 export interface LichTrucAutoUpdateConfig {
   enabled: boolean
+  intervalEnabled: boolean
   intervalMinutes: number
+  dailyEnabled: boolean
+  dailyTimes: string[]
   branch: string
   includeTonBt: boolean
   includeTonTk: boolean
@@ -15,6 +20,27 @@ export interface LichTrucAutoUpdateLogEntry {
   time: string
   level: string
   msg: string
+}
+
+export interface LichTrucAutoUpdateTargetResult {
+  ok?: boolean
+  target?: string
+  target_label?: string
+  branch?: string
+  count?: number
+  message?: string
+  error?: string
+}
+
+export interface LichTrucAutoUpdateHistoryItem {
+  time: string
+  trigger: string
+  by?: string
+  branch: string
+  status: string
+  summary: string
+  error?: string
+  results?: Record<string, LichTrucAutoUpdateTargetResult>
 }
 
 export interface LichTrucAutoUpdateState {
@@ -30,11 +56,13 @@ export interface LichTrucAutoUpdateState {
   lastCompletedAt: string | null
   lastCompletedTs: number
   nextRunAt: string | null
+  nextRunReason?: string
   lastStatus: string
   lastSummary: string
   lastError: string
   btCount: number | null
   tkCount: number | null
+  lastResults?: Record<string, LichTrucAutoUpdateTargetResult>
   schedulerAlive?: boolean
   insideBusy?: boolean
 }
@@ -45,6 +73,8 @@ export interface LichTrucAutoUpdateStatusResponse {
   error?: string
   config: LichTrucAutoUpdateConfig
   state: LichTrucAutoUpdateState
+  history?: LichTrucAutoUpdateHistoryItem[]
+  insideBusy?: boolean
 }
 
 export interface LichTrucSummaryRow {
