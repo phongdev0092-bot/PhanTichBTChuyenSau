@@ -1,4 +1,6 @@
 import type {
+  LichTrucAutoUpdateConfig,
+  LichTrucAutoUpdateStatusResponse,
   LichTrucDashboardData,
   LichTrucThresholds,
   TonTkBtDashboardData,
@@ -44,6 +46,59 @@ export async function saveLichTrucThresholds(
     body: JSON.stringify(payload),
   })
   return readJson<LichTrucThresholds>(res, 'Lưu ngưỡng cảnh báo màu thất bại')
+}
+
+export async function fetchLichTrucAutoUpdateStatus(): Promise<LichTrucAutoUpdateStatusResponse> {
+  const res = await fetch('/api/dashboard/lich-truc/auto-update/status', {
+    credentials: 'include',
+  })
+  return readJson<LichTrucAutoUpdateStatusResponse>(
+    res,
+    'Không tải được trạng thái Update tự động Lịch Trực'
+  )
+}
+
+export async function saveLichTrucAutoUpdateConfig(
+  patch: Partial<LichTrucAutoUpdateConfig>
+): Promise<LichTrucAutoUpdateStatusResponse> {
+  const res = await fetch('/api/dashboard/lich-truc/auto-update/config', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  return readJson<LichTrucAutoUpdateStatusResponse>(
+    res,
+    'Lưu cấu hình Update tự động Lịch Trực thất bại'
+  )
+}
+
+export async function runLichTrucAutoUpdateNow(payload?: {
+  branch?: string
+  includeTonBt?: boolean
+  includeTonTk?: boolean
+}): Promise<LichTrucAutoUpdateStatusResponse> {
+  const res = await fetch('/api/dashboard/lich-truc/auto-update/run', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  })
+  return readJson<LichTrucAutoUpdateStatusResponse>(
+    res,
+    'Không thể khởi chạy Update tự động Lịch Trực'
+  )
+}
+
+export async function cancelLichTrucAutoUpdate(): Promise<LichTrucAutoUpdateStatusResponse> {
+  const res = await fetch('/api/dashboard/lich-truc/auto-update/cancel', {
+    method: 'POST',
+    credentials: 'include',
+  })
+  return readJson<LichTrucAutoUpdateStatusResponse>(
+    res,
+    'Không thể dừng tiến trình Update tự động'
+  )
 }
 
 export async function fetchTonTkBtDashboard(

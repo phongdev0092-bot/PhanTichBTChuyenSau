@@ -1,4 +1,9 @@
 import type {
+  BcRealtimeConfig,
+  BcRealtimeOptionsResponse,
+  BcRealtimePreviewResponse,
+  BcRealtimeSendResponse,
+  BcRealtimeStatusResponse,
   TonAlertConfig,
   TonAlertStatusResponse,
   TonGroupMembersResponse,
@@ -193,5 +198,43 @@ export const zaloAlertApi = {
     requestJson<{ ok: boolean; cleared?: number; error?: string }>(`${BASE}/ton/state/reset`, {
       method: 'POST',
       body: JSON.stringify({}),
+    }),
+
+  // BC Tồn RealTime (Ảnh Dashboard Lịch Trực -> Zalo + @All)
+  getBcRealtimeConfig: () => requestJson<BcRealtimeStatusResponse>(`${BASE}/bc-realtime/config`),
+
+  saveBcRealtimeConfig: (patch: Partial<BcRealtimeConfig>) =>
+    requestJson<BcRealtimeStatusResponse>(`${BASE}/bc-realtime/config`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  getBcRealtimeOptions: (branch?: string, force = false) => {
+    const qs = new URLSearchParams()
+    if (branch) qs.set('branch', branch)
+    if (force) qs.set('force', '1')
+    const q = qs.toString()
+    return requestJson<BcRealtimeOptionsResponse>(`${BASE}/bc-realtime/options${q ? `?${q}` : ''}`)
+  },
+
+  previewBcRealtime: (opts?: {
+    config?: Partial<BcRealtimeConfig>
+    date?: string
+    force?: boolean
+  }) =>
+    requestJson<BcRealtimePreviewResponse>(`${BASE}/bc-realtime/preview`, {
+      method: 'POST',
+      body: JSON.stringify(opts ?? {}),
+    }),
+
+  sendBcRealtime: (opts: {
+    confirm_send: boolean
+    config?: Partial<BcRealtimeConfig>
+    date?: string
+    force?: boolean
+  }) =>
+    requestJson<BcRealtimeSendResponse>(`${BASE}/bc-realtime/send`, {
+      method: 'POST',
+      body: JSON.stringify(opts),
     }),
 }

@@ -383,3 +383,83 @@ export interface TonSendResponse extends TonPreviewResponse {
   skipped?: string
   message?: string
 }
+
+// ── BC TỒN REALTIME (ẢNH DASHBOARD LỊCH TRỰC -> ZALO + @ALL) ──
+export interface BcRealtimeConfig {
+  enabled: boolean
+  branch: string
+  doi_truong: string[]
+  blocks: string[]
+  group_id: string
+  group_name: string
+  tag_all: boolean
+  include_off_staff: boolean
+  custom_note: string
+}
+
+export interface BcRealtimeStatusResponse {
+  ok: boolean
+  error?: string
+  liveSendAllowed?: boolean
+  config?: BcRealtimeConfig
+  last_sent_at?: string | null
+  last_trigger?: string
+  last_status?: string
+  last_group_name?: string
+  last_error?: string
+  last_updated_at?: string
+}
+
+export interface BcRealtimeOptionsResponse {
+  ok: boolean
+  error?: string
+  branch?: string
+  branches?: string[]
+  teamLeads?: string[]
+  blocks?: string[]
+  blocksByLead?: Record<string, string[]>
+  defaultGroupName?: string
+  generatedAt?: string
+}
+
+export interface BcRealtimePreviewResponse {
+  ok: boolean
+  error?: string
+  liveSendAllowed?: boolean
+  imageDataUrl?: string
+  width?: number
+  height?: number
+  bytes?: number
+  caption?: string
+  hasAtAll?: boolean
+  updatedAt?: string
+  date0?: string
+  branch?: string
+  scopeLabel?: string
+  blockLabel?: string
+  summary?: {
+    ca1Total: number
+    activeTotal: number
+    tonTkTotal: number
+    tonBtTotal: number
+    tonTotal: number
+    offTotal: number
+    blockCount: number
+  }
+  config?: BcRealtimeConfig
+}
+
+export interface BcRealtimeSendResponse {
+  ok: boolean
+  error?: string
+  sent?: number
+  sentAt?: string | null
+  groupId?: string
+  groupName?: string
+  hasAtAll?: boolean
+  updatedAt?: string
+  width?: number
+  height?: number
+  bytes?: number
+  caption?: string
+}

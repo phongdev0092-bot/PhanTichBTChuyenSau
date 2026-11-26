@@ -3,6 +3,50 @@ export interface LichTrucThresholds {
   tonPerNsMax: number
 }
 
+export interface LichTrucAutoUpdateConfig {
+  enabled: boolean
+  intervalMinutes: number
+  branch: string
+  includeTonBt: boolean
+  includeTonTk: boolean
+}
+
+export interface LichTrucAutoUpdateLogEntry {
+  time: string
+  level: string
+  msg: string
+}
+
+export interface LichTrucAutoUpdateState {
+  running: boolean
+  phase: string
+  percent: number
+  message: string
+  logs: LichTrucAutoUpdateLogEntry[]
+  subLogs?: LichTrucAutoUpdateLogEntry[]
+  branch: string
+  lastTrigger: string
+  lastRunAt: string | null
+  lastCompletedAt: string | null
+  lastCompletedTs: number
+  nextRunAt: string | null
+  lastStatus: string
+  lastSummary: string
+  lastError: string
+  btCount: number | null
+  tkCount: number | null
+  schedulerAlive?: boolean
+  insideBusy?: boolean
+}
+
+export interface LichTrucAutoUpdateStatusResponse {
+  ok?: boolean
+  message?: string
+  error?: string
+  config: LichTrucAutoUpdateConfig
+  state: LichTrucAutoUpdateState
+}
+
 export interface LichTrucSummaryRow {
   block: string
   doiTruong: string

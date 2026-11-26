@@ -897,3 +897,545 @@ def get_ton_tk_bt_dashboard(branch: str = "SG01", force: bool = False) -> dict[s
         "btList": bt_list,
         "sources": hr_meta,
     }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  3. AUTO-UPDATE & LỊCH ĐỊNH KỲ CHO LỊCH TRỰC (TẬN DỤNG QA/QS ton_bt + ton_tk)
+# ─────────────────────────────────────────────────────────────────────────────
+DEFAULT_LT_AUTO_CONFIG: dict[str, Any] = {
+    "enabled": False,
+    "intervalMinutes": 30,
+    "branch": "SG01",
+    "includeTonBt": True,
+    "includeTonTk": True,
+}
+
+_lt_auto_cfg_lock = threading.Lock()
+_lt_auto_state_lock = threading.Lock()
+_lt_sched_lock = threading.Lock()
+_lt_sched_thread: threading.Thread | None = None
+_lt_sched_wake = threading.Event()
+_lt_auto_cancel = False
+
+# Callback đăng ký từ app.py để tái sử dụng nguyên bản bộ importer QA/QS (không circular import)
+_inside_importers: dict[str, Any] = {
+    "import_bt": None,
+    "import_tk": None,
+    "load_cfg": None,
+}
+
+_lt_auto_state: dict[str, Any] = {
+    "running": False,
+    "phase": "idle",        # idle | waiting_lock | ton_bt | ton_tk | refreshing_sheets | done | partial | error | cancelled
+    "percent": 0,
+    "message": "",
+    "logs": [],
+    "branch": "SG01",
+    "lastTrigger": "",      # manual | schedule
+    "lastRunAt": None,
+    "lastCompletedAt": None,
+    "lastCompletedTs": 0.0,
+    "nextRunAt": None,
+    "lastStatus": "idle",   # idle | done | partial | error | cancelled
+    "lastSummary": "",
+    "lastError": "",
+    "btCount": None,
+    "tkCount": None,
+}
+
+
+def register_inside_importers(import_bt_fn: Any, import_tk_fn: Any, load_cfg_fn: Any) -> None:
+    """Đăng ký callback import Tồn Bảo Trì / Tồn Triển Khai và đọc user config từ app.py."""
+    _inside_importers["import_bt"] = import_bt_fn
+    _inside_importers["import_tk"] = import_tk_fn
+    _inside_importers["load_cfg"] = load_cfg_fn
+
+
+def _lt_auto_config_path() -> str:
+    return os.path.join(config.get_app_dir(), "runtime", "lich_truc_auto_update.json")
+
+
+def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        num = int(float(val))
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, num))
+
+
+def get_lt_auto_config() -> dict[str, Any]:
+    """Đọc cấu hình Update tự động cho Lịch Trực từ file runtime JSON."""
+    with _lt_auto_cfg_lock:
+        path = _lt_auto_config_path()
+        raw: dict[str, Any] = {}
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    raw = loaded
+            except Exception as exc:
+                log.warning("Không đọc được lich_truc_auto_update.json (%s), dùng mặc định.", exc)
+        branch = str(raw.get("branch") or DEFAULT_LT_AUTO_CONFIG["branch"]).strip()[:80] or "SG01"
+        return {
+            "enabled": bool(raw.get("enabled", DEFAULT_LT_AUTO_CONFIG["enabled"])),
+            "intervalMinutes": _clamp_int(raw.get("intervalMinutes"), 30, 5, 720),
+            "branch": branch,
+            "includeTonBt": bool(raw.get("includeTonBt", True)),
+            "includeTonTk": bool(raw.get("includeTonTk", True)),
+        }
+
+
+def save_lt_auto_config(patch: dict[str, Any]) -> dict[str, Any]:
+    """Cập nhật cấu hình Update tự động cho Lịch Trực và đánh thức scheduler."""
+    current = get_lt_auto_config()
+    if "enabled" in patch:
+        current["enabled"] = bool(patch.get("enabled"))
+    if "intervalMinutes" in patch:
+        current["intervalMinutes"] = _clamp_int(patch.get("intervalMinutes"), current["intervalMinutes"], 5, 720)
+    elif "interval_minutes" in patch:
+        current["intervalMinutes"] = _clamp_int(patch.get("interval_minutes"), current["intervalMinutes"], 5, 720)
+    if "branch" in patch and str(patch.get("branch") or "").strip():
+        current["branch"] = str(patch.get("branch")).strip()[:80]
+    if "includeTonBt" in patch:
+        current["includeTonBt"] = bool(patch.get("includeTonBt"))
+    if "includeTonTk" in patch:
+        current["includeTonTk"] = bool(patch.get("includeTonTk"))
+
+    with _lt_auto_cfg_lock:
+        _atomic_write_json(_lt_auto_config_path(), current)
+
+    if current["enabled"]:
+        ensure_lt_auto_scheduler_started()
+    else:
+        with _lt_auto_state_lock:
+            _lt_auto_state["nextRunAt"] = None
+        _lt_sched_wake.set()
+    return current
+
+
+def _append_lt_log(msg: str, level: str = "info") -> None:
+    entry = {
+        "time": datetime.now(VN_TZ).strftime("%H:%M:%S"),
+        "level": level,
+        "msg": str(msg),
+    }
+    with _lt_auto_state_lock:
+        logs = _lt_auto_state.setdefault("logs", [])
+        logs.append(entry)
+        if len(logs) > 80:
+            del logs[:-80]
+
+
+def _set_lt_state(**kwargs: Any) -> None:
+    with _lt_auto_state_lock:
+        _lt_auto_state.update(kwargs)
+
+
+def _is_inside_busy() -> bool:
+    try:
+        from modules import inside_fpt, inside_import
+        return bool(getattr(inside_import, "_running", False) or getattr(inside_fpt, "_auto_note_running", False))
+    except Exception:
+        return False
+
+
+def _compute_live_percent(phase: str, base_percent: int, include_bt: bool, include_tk: bool) -> int:
+    try:
+        from modules import inside_import
+        if phase == "ton_bt":
+            sub_pct = int(inside_import.get_state().get("percent") or 0)
+            span = 45 if include_tk else 85
+            return min(span, max(base_percent, int(sub_pct * span / 100)))
+        if phase == "ton_tk":
+            sub_pct = int(inside_import.get_tk_state().get("percent") or 0)
+            start = 45 if include_bt else 0
+            span = 45 if include_bt else 85
+            return min(start + span, max(base_percent, start + int(sub_pct * span / 100)))
+    except Exception:
+        pass
+    return base_percent
+
+
+def get_lt_auto_status() -> dict[str, Any]:
+    """Trả về cấu hình + trạng thái runtime chi tiết của tiến trình Update tự động Lịch Trực."""
+    cfg = get_lt_auto_config()
+    with _lt_auto_state_lock:
+        st = dict(_lt_auto_state)
+        st["logs"] = list(_lt_auto_state.get("logs") or [])
+
+    if st.get("running"):
+        phase = st.get("phase") or "idle"
+        st["percent"] = _compute_live_percent(
+            phase,
+            int(st.get("percent") or 0),
+            bool(cfg.get("includeTonBt", True)),
+            bool(cfg.get("includeTonTk", True)),
+        )
+        # Ghép thêm log live của inside_import trong pha đang chạy để người dùng thấy tiến độ trực quan
+        try:
+            from modules import inside_import
+            sub_logs: list[dict[str, Any]] = []
+            if phase == "ton_bt":
+                sub_logs = list(inside_import.get_state().get("logs") or [])[-12:]
+            elif phase == "ton_tk":
+                sub_logs = list(inside_import.get_tk_state().get("logs") or [])[-12:]
+            if sub_logs:
+                st["subLogs"] = sub_logs
+        except Exception:
+            pass
+
+    st["schedulerAlive"] = bool(_lt_sched_thread is not None and _lt_sched_thread.is_alive())
+    st["insideBusy"] = _is_inside_busy()
+    return {
+        "config": cfg,
+        "state": st,
+    }
+
+
+def _invalidate_and_refresh_dashboard_caches(branch: str) -> None:
+    """Xóa cache Supabase và nạp mới Google Sheets (Lịch Trực + Nhân Sự)."""
+    supabase_db._cache_store.clear()
+    supabase_db._cache_times.clear()
+
+    lt_sheet_id = getattr(config, "LICH_TRUC_SHEET_ID", "")
+    lt_gid = getattr(config, "LICH_TRUC_SHEET_GID", "0")
+    hr_sheet_id = getattr(config, "MOBILE_APP_EMPLOYEE_SHEET_ID", "") or getattr(config, "SHEET_ID", "")
+    hr_gid = getattr(config, "MOBILE_APP_EMPLOYEE_SHEET_GID", "32204814") or "32204814"
+
+    if lt_sheet_id:
+        fetch_google_sheet_table(lt_sheet_id, lt_gid, force=True, ttl=120)
+    if hr_sheet_id:
+        fetch_google_sheet_table(hr_sheet_id, hr_gid, force=True, ttl=300)
+
+
+def run_lt_auto_update_cycle(
+    *,
+    branch: str | None = None,
+    include_ton_bt: bool | None = None,
+    include_ton_tk: bool | None = None,
+    trigger: str = "manual",
+) -> dict[str, Any]:
+    """
+    Chạy trọn chu kỳ làm mới dữ liệu cho Dashboard Lịch Trực:
+      1. Tận dụng QA/QS auto-import Tồn Bảo Trì (`ton_bao_tri`) từ FPT Inside -> Supabase
+      2. Tận dụng QA/QS auto-import DATA Trước Triển Khai (`ton_tk`) từ FPT Inside -> Supabase
+      3. Xóa cache Supabase & nạp mới Google Sheet Lịch Trực + Nhân Sự
+    """
+    global _lt_auto_cancel
+    cfg = get_lt_auto_config()
+    target_branch = (branch or cfg["branch"] or "SG01").strip() or "SG01"
+    do_bt = cfg["includeTonBt"] if include_ton_bt is None else bool(include_ton_bt)
+    do_tk = cfg["includeTonTk"] if include_ton_tk is None else bool(include_ton_tk)
+
+    with _lt_auto_state_lock:
+        if _lt_auto_state.get("running"):
+            return {"ok": False, "error": "Tiến trình Update tự động Lịch Trực đang chạy."}
+        _lt_auto_cancel = False
+        now_str = datetime.now(VN_TZ).strftime("%d/%m/%Y %H:%M:%S")
+        _lt_auto_state.update(
+            running=True,
+            phase="waiting_lock",
+            percent=2,
+            message="Đang khởi tạo chu kỳ cập nhật Lịch Trực...",
+            logs=[],
+            branch=target_branch,
+            lastTrigger=trigger,
+            lastRunAt=now_str,
+            lastError="",
+            btCount=None,
+            tkCount=None,
+        )
+
+    _append_lt_log(
+        f"🚀 Bắt đầu Update tự động Lịch Trực [{target_branch}] "
+        f"({'BT' if do_bt else ''}{'+' if (do_bt and do_tk) else ''}{'TK' if do_tk else ''}{' + ' if (do_bt or do_tk) else ''}Lịch Trực Sheet) "
+        f"— nguồn: {'Thủ công' if trigger == 'manual' else 'Định kỳ'}"
+    )
+
+    from modules import inside_import
+
+    load_cfg_fn = _inside_importers.get("load_cfg")
+    import_bt_fn = _inside_importers.get("import_bt")
+    import_tk_fn = _inside_importers.get("import_tk")
+    user_cfg = load_cfg_fn() if callable(load_cfg_fn) else {}
+
+    errors: list[str] = []
+    summary_parts: list[str] = []
+    bt_count: int | None = None
+    tk_count: int | None = None
+
+    try:
+        # ── Pha 1: Import tự động Tồn Bảo Trì (ton_bao_tri) ──
+        if do_bt:
+            if _lt_auto_cancel:
+                raise RuntimeError("__CANCELLED__")
+            if not callable(import_bt_fn):
+                raise RuntimeError("Chưa đăng ký bộ import Tồn Bảo Trì từ QA/QS")
+            _set_lt_state(
+                phase="ton_bt",
+                percent=5,
+                message=f"Bước 1/{3 if do_tk else 2}: Đang đổ tự động Tồn Bảo Trì ({target_branch}) từ Inside...",
+            )
+            _append_lt_log(f"📥 Đang chạy QA/QS Auto Import Tồn Bảo Trì ({target_branch})...")
+            inside_import.run_auto_import(
+                lambda p: import_bt_fn(p, target_branch),
+                account=user_cfg.get("inside_account") or None,
+                password=user_cfg.get("inside_password") or None,
+                use_otp=user_cfg.get("use_inside_otp", True),
+                totp_secret=user_cfg.get("totp_secret") or None,
+            )
+            st_bt = inside_import.get_state()
+            res_bt = st_bt.get("result") or {}
+            if st_bt.get("status") == "cancelled" or _lt_auto_cancel:
+                raise RuntimeError("__CANCELLED__")
+            if st_bt.get("status") == "done" and res_bt.get("success"):
+                bt_count = int(res_bt.get("count") or 0)
+                summary_parts.append(f"Tồn BT: {bt_count}")
+                _append_lt_log(f"✅ Đã đổ xong Tồn Bảo Trì: {bt_count} bản ghi")
+            else:
+                err_bt = str(res_bt.get("error") or st_bt.get("status") or "Lỗi không xác định")
+                errors.append(f"Tồn BT: {err_bt}")
+                _append_lt_log(f"❌ Lỗi đổ Tồn Bảo Trì: {err_bt}", "error")
+
+        # ── Pha 2: Import tự động DATA Trước Triển Khai (ton_tk) ──
+        if do_tk:
+            if _lt_auto_cancel:
+                raise RuntimeError("__CANCELLED__")
+            if not callable(import_tk_fn):
+                raise RuntimeError("Chưa đăng ký bộ import Tồn Triển Khai từ QA/QS")
+            step_idx = 2 if do_bt else 1
+            total_steps = 3 if do_bt else 2
+            _set_lt_state(
+                phase="ton_tk",
+                percent=48 if do_bt else 5,
+                message=f"Bước {step_idx}/{total_steps}: Đang đổ tự động Tồn Triển Khai ({target_branch}) từ Inside...",
+            )
+            _append_lt_log(f"📥 Đang chạy QA/QS Auto Import Tồn Triển Khai ({target_branch})...")
+            inside_import.run_auto_import_tk(
+                lambda p: import_tk_fn(p, target_branch),
+                account=user_cfg.get("inside_account") or None,
+                password=user_cfg.get("inside_password") or None,
+                use_otp=user_cfg.get("use_inside_otp", True),
+                totp_secret=user_cfg.get("totp_secret") or None,
+            )
+            st_tk = inside_import.get_tk_state()
+            res_tk = st_tk.get("result") or {}
+            if st_tk.get("status") == "cancelled" or _lt_auto_cancel:
+                raise RuntimeError("__CANCELLED__")
+            if st_tk.get("status") == "done" and res_tk.get("success"):
+                tk_count = int(res_tk.get("count") or 0)
+                summary_parts.append(f"Tồn TK: {tk_count}")
+                _append_lt_log(f"✅ Đã đổ xong Tồn Triển Khai: {tk_count} bản ghi")
+            else:
+                err_tk = str(res_tk.get("error") or st_tk.get("status") or "Lỗi không xác định")
+                errors.append(f"Tồn TK: {err_tk}")
+                _append_lt_log(f"❌ Lỗi đổ Tồn Triển Khai: {err_tk}", "error")
+
+        # ── Pha 3: Làm mới Google Sheet Lịch Trực + Nhân Sự & xóa cache Supabase ──
+        if _lt_auto_cancel:
+            raise RuntimeError("__CANCELLED__")
+        _set_lt_state(
+            phase="refreshing_sheets",
+            percent=92,
+            message="Bước cuối: Đang làm mới Google Sheet Lịch Trực & Nhân Sự...",
+        )
+        _append_lt_log("🔄 Đang làm mới cache Supabase + Google Sheet Lịch Trực & Nhân Sự...")
+        try:
+            _invalidate_and_refresh_dashboard_caches(target_branch)
+            summary_parts.append("Đã làm mới Lịch Trực & Nhân sự")
+            _append_lt_log("✅ Đã làm mới Google Sheet Lịch Trực & Nhân Sự")
+        except Exception as sheet_exc:
+            errors.append(f"Sheet: {sheet_exc}")
+            _append_lt_log(f"⚠️ Không làm mới được Sheet: {sheet_exc}", "warning")
+
+        done_ts = time.time()
+        done_str = datetime.fromtimestamp(done_ts, tz=VN_TZ).strftime("%d/%m/%Y %H:%M:%S")
+        summary_text = " · ".join(summary_parts) if summary_parts else "Hoàn tất chu kỳ cập nhật"
+        if not errors:
+            final_status = "done"
+            final_msg = f"Hoàn tất cập nhật: {summary_text}"
+        elif summary_parts:
+            final_status = "partial"
+            final_msg = f"Hoàn tất một phần ({summary_text}) — Có lỗi: {'; '.join(errors)}"
+        else:
+            final_status = "error"
+            final_msg = f"Cập nhật thất bại: {'; '.join(errors)}"
+
+        _set_lt_state(
+            running=False,
+            phase=final_status,
+            percent=100 if final_status in ("done", "partial") else 0,
+            message=final_msg,
+            lastCompletedAt=done_str,
+            lastCompletedTs=done_ts,
+            lastStatus=final_status,
+            lastSummary=summary_text,
+            lastError="; ".join(errors),
+            btCount=bt_count,
+            tkCount=tk_count,
+        )
+        _append_lt_log(f"═══ {final_msg} ═══", "info" if final_status == "done" else "warning")
+        if final_status in ("done", "partial"):
+            try:
+                from modules import bc_ton_realtime_zalo
+                bc_ton_realtime_zalo.trigger_after_lich_truc_update(
+                    branch=target_branch,
+                    updated_at=done_str,
+                )
+            except Exception as bc_exc:
+                log.warning("Không kích hoạt được BC Tồn RealTime Zalo sau update: %s", bc_exc)
+        return {"ok": final_status in ("done", "partial"), "status": final_status, "message": final_msg}
+
+    except Exception as exc:
+        done_ts = time.time()
+        done_str = datetime.fromtimestamp(done_ts, tz=VN_TZ).strftime("%d/%m/%Y %H:%M:%S")
+        if str(exc) == "__CANCELLED__":
+            _append_lt_log("⛔ Đã dừng chu kỳ Update tự động Lịch Trực theo yêu cầu.", "warning")
+            _set_lt_state(
+                running=False,
+                phase="cancelled",
+                message="Đã dừng theo yêu cầu người dùng",
+                lastCompletedAt=done_str,
+                lastStatus="cancelled",
+                lastError="Đã dừng",
+                btCount=bt_count,
+                tkCount=tk_count,
+            )
+            return {"ok": False, "status": "cancelled", "error": "Đã dừng"}
+        err_str = str(exc)
+        _append_lt_log(f"❌ Lỗi chu kỳ Update tự động: {err_str}", "error")
+        _set_lt_state(
+            running=False,
+            phase="error",
+            message=f"Lỗi cập nhật: {err_str}",
+            lastCompletedAt=done_str,
+            lastStatus="error",
+            lastError=err_str,
+            btCount=bt_count,
+            tkCount=tk_count,
+        )
+        return {"ok": False, "status": "error", "error": err_str}
+
+
+def start_lt_auto_update_now(
+    *,
+    branch: str | None = None,
+    include_ton_bt: bool | None = None,
+    include_ton_tk: bool | None = None,
+) -> tuple[bool, str]:
+    """Khởi chạy ngay 1 chu kỳ Update tự động Lịch Trực trên background thread."""
+    with _lt_auto_state_lock:
+        if _lt_auto_state.get("running"):
+            return False, "Tiến trình Update tự động Lịch Trực đang chạy, vui lòng đợi hoàn tất."
+    if _is_inside_busy():
+        return False, "Đang có tiến trình Inside khác chạy (Auto Import / Auto Note), vui lòng đợi."
+
+    cfg = get_lt_auto_config()
+    target_branch = (branch or cfg["branch"] or "SG01").strip() or "SG01"
+    do_bt = cfg["includeTonBt"] if include_ton_bt is None else bool(include_ton_bt)
+    do_tk = cfg["includeTonTk"] if include_ton_tk is None else bool(include_ton_tk)
+
+    t = threading.Thread(
+        target=run_lt_auto_update_cycle,
+        kwargs={
+            "branch": target_branch,
+            "include_ton_bt": do_bt,
+            "include_ton_tk": do_tk,
+            "trigger": "manual",
+        },
+        daemon=True,
+        name="lich-truc-auto-update-manual",
+    )
+    t.start()
+    parts = []
+    if do_bt:
+        parts.append("Tồn BT")
+    if do_tk:
+        parts.append("Tồn TK")
+    parts.append("Lịch Trực Sheet")
+    return True, f"Đã bắt đầu Update tự động ({' + '.join(parts)}) cho chi nhánh {target_branch}..."
+
+
+def cancel_lt_auto_update() -> tuple[bool, str]:
+    """Gửi tín hiệu dừng tiến trình Update tự động Lịch Trực đang chạy."""
+    global _lt_auto_cancel
+    _lt_auto_cancel = True
+    try:
+        from modules import inside_import
+        if getattr(inside_import, "_running", False):
+            inside_import.cancel()
+    except Exception:
+        pass
+    _append_lt_log("⛔ Đang gửi lệnh dừng chu kỳ Update tự động...", "warning")
+    return True, "Đã gửi lệnh dừng Update tự động Lịch Trực"
+
+
+def _lt_auto_scheduler_loop() -> None:
+    last_tick = 0.0
+    last_interval_min = 0
+    while True:
+        cfg = get_lt_auto_config()
+        if not cfg["enabled"]:
+            _set_lt_state(nextRunAt=None)
+            _lt_sched_wake.wait(timeout=30.0)
+            _lt_sched_wake.clear()
+            last_tick = 0.0
+            last_interval_min = 0
+            continue
+
+        interval_min = int(cfg["intervalMinutes"])
+        interval_sec = interval_min * 60
+        now_mono = time.monotonic()
+        if last_tick == 0.0 or last_interval_min != interval_min:
+            last_tick = now_mono
+            last_interval_min = interval_min
+
+        remaining = interval_sec - (now_mono - last_tick)
+        if remaining <= 0:
+            with _lt_auto_state_lock:
+                already_running = bool(_lt_auto_state.get("running"))
+            if already_running or _is_inside_busy():
+                _lt_sched_wake.wait(timeout=15.0)
+                _lt_sched_wake.clear()
+                continue
+
+            last_tick = time.monotonic()
+            try:
+                run_lt_auto_update_cycle(
+                    branch=cfg["branch"],
+                    include_ton_bt=cfg["includeTonBt"],
+                    include_ton_tk=cfg["includeTonTk"],
+                    trigger="schedule",
+                )
+            except Exception as exc:
+                log.exception("Lỗi vòng lặp lịch tự động Lịch Trực: %s", exc)
+            remaining = interval_sec
+
+        next_dt = datetime.fromtimestamp(time.time() + remaining, tz=VN_TZ)
+        _set_lt_state(nextRunAt=next_dt.strftime("%d/%m/%Y %H:%M:%S"))
+        _lt_sched_wake.wait(timeout=min(30.0, max(1.0, remaining)))
+        _lt_sched_wake.clear()
+
+
+def ensure_lt_auto_scheduler_started() -> None:
+    """Đảm bảo background scheduler Lịch Trực đang chạy (bỏ qua nếu PUBLIC_EDITION=1)."""
+    global _lt_sched_thread
+    if (os.getenv("PUBLIC_EDITION") or "").strip().lower() in ("1", "true", "yes"):
+        return
+    with _lt_sched_lock:
+        if _lt_sched_thread is not None and _lt_sched_thread.is_alive():
+            _lt_sched_wake.set()
+            return
+        _lt_sched_thread = threading.Thread(
+            target=_lt_auto_scheduler_loop,
+            daemon=True,
+            name="lich-truc-auto-update-scheduler",
+        )
+        _lt_sched_thread.start()
+
+
+def maybe_autostart_lt_auto_scheduler() -> None:
+    """Khởi động scheduler khi app mở nếu cấu hình trước đó đang bật."""
+    if get_lt_auto_config().get("enabled"):
+        ensure_lt_auto_scheduler_started()

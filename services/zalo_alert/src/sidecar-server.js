@@ -1556,6 +1556,215 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
+        if (method === "POST" && pathname === "/internal/send-image") {
+            loadRuntimeOverrides();
+            const body = await readJsonBody(req, 10 * 1024 * 1024);
+            const rawGroupId = typeof body.groupId === "string" ? body.groupId.trim() : "";
+            const rawGroupName = typeof body.groupName === "string" ? body.groupName.trim().slice(0, 150) : "";
+            const msg = typeof body.msg === "string" ? body.msg.slice(0, 2000) : "";
+            const trigger = typeof body.trigger === "string" && body.trigger.trim() ? body.trigger.trim().slice(0, 50) : "bc_realtime";
+            const mailType = typeof body.mailType === "string" && body.mailType.trim() ? body.mailType.trim().slice(0, 40) : "bc_ton_realtime";
+            const ruleName = typeof body.ruleName === "string" && body.ruleName.trim() ? body.ruleName.trim().slice(0, 120) : "BC Tồn RealTime";
+            const dryRun = Boolean(body.dryRun);
+            const rawB64 = typeof body.imageBase64 === "string" ? body.imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, "").trim() : "";
+            const rawFilename = typeof body.filename === "string" ? body.filename.trim() : "bc_ton_realtime.png";
+            const safeFilename = /^[a-zA-Z0-9_.-]+\.(png|jpg|jpeg)$/i.test(rawFilename) ? rawFilename : "bc_ton_realtime.png";
+            const imgWidth = Math.max(1, Math.min(8000, Number(body.width) || 1680));
+            const imgHeight = Math.max(1, Math.min(12000, Number(body.height) || 900));
+
+            if (!rawB64) {
+                sendJson(res, 400, { ok: false, error: "Thiếu dữ liệu ảnh (imageBase64)." });
+                return;
+            }
+            const imgBuffer = Buffer.from(rawB64, "base64");
+            if (!imgBuffer.length || imgBuffer.length > 8 * 1024 * 1024) {
+                sendJson(res, 400, { ok: false, error: "Kích thước ảnh không hợp lệ (tối đa 8MB)." });
+                return;
+            }
+
+            const mentions = Array.isArray(body.mentions)
+                ? body.mentions
+                      .filter(
+                          (m) =>
+                              m &&
+                              typeof m === "object" &&
+                              Number.isInteger(m.pos) &&
+                              m.pos >= 0 &&
+                              Number.isInteger(m.len) &&
+                              m.len > 0 &&
+                              (String(m.uid) === "-1" || /^\d{5,30}$/.test(String(m.uid || "")))
+                      )
+                      .map((m) => ({ pos: m.pos, uid: String(m.uid), len: m.len }))
+                : [];
+            const hasAtAll = mentions.some((m) => String(m.uid) === "-1");
+
+            if (dryRun) {
+                sendJson(res, 200, {
+                    ok: true,
+                    dryRun: true,
+                    sent: 0,
+                    groupId: rawGroupId || config.zalo.groupId || "",
+                    groupName: rawGroupName || config.zalo.groupName || "",
+                    hasAtAll,
+                    bytes: imgBuffer.length,
+                });
+                return;
+            }
+
+            if (!LIVE_SEND_ALLOWED) {
+                sendJson(res, 403, {
+                    ok: false,
+                    code: "LIVE_SEND_DISABLED",
+                    error: "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+                });
+                return;
+            }
+
+            const quota = getHourlyQuotaState();
+            if (quota.hourlyLimitReached) {
+                await appendMetadataLog({
+                    mode: "live",
+                    trigger,
+                    mailType,
+                    found: 1,
+                    processed: 0,
+                    sent: 0,
+                    hasAtAll,
+                    status: "hourly_limit",
+                    targetGroupName: rawGroupName || config.zalo.groupName || "",
+                    errorCode: "MAX_SEND_PER_HOUR_REACHED",
+                });
+                sendJson(res, 429, {
+                    ok: false,
+                    code: "MAX_SEND_PER_HOUR_REACHED",
+                    error: `Đã chạm trần gửi theo giờ (${quota.sentLastHour}/${quota.maxSendPerHour}).`,
+                });
+                return;
+            }
+
+            const api = await ensureZaloApi();
+            let targetGroupId = rawGroupId;
+            let resolvedGroupName = rawGroupName;
+
+            if (!targetGroupId && rawGroupName) {
+                const found = await findGroupByName(api, rawGroupName);
+                if (found.matched) {
+                    targetGroupId = found.matched.id;
+                    resolvedGroupName = found.matched.name || rawGroupName;
+                }
+            }
+            if (!targetGroupId) {
+                targetGroupId = config.zalo.groupId || "";
+                resolvedGroupName = resolvedGroupName || config.zalo.groupName || targetGroupId;
+            }
+            if (!targetGroupId) {
+                sendJson(res, 400, {
+                    ok: false,
+                    error: rawGroupName
+                        ? `Không tìm thấy nhóm Zalo khớp tên "${rawGroupName}". Vui lòng chọn nhóm trong danh sách.`
+                        : "Chưa chọn nhóm Zalo nhận báo cáo.",
+                });
+                return;
+            }
+
+            const zaloPayload = {
+                msg,
+                attachments: [
+                    {
+                        data: imgBuffer,
+                        filename: safeFilename,
+                        metadata: {
+                            totalSize: imgBuffer.length,
+                            width: imgWidth,
+                            height: imgHeight,
+                        },
+                    },
+                ],
+            };
+            if (mentions.length > 0) {
+                zaloPayload.mentions = mentions;
+            }
+
+            try {
+                await sendAlertToGroup(api, targetGroupId, zaloPayload);
+                const sentAtIso = new Date().toISOString();
+                await recordHourlySends(1);
+                await appendMetadataLog({
+                    mode: "live",
+                    trigger,
+                    mailType,
+                    found: 1,
+                    processed: 1,
+                    sent: 1,
+                    zaloSentAt: sentAtIso,
+                    caseCount: Number(body.caseCount || 0),
+                    hasAtAll,
+                    status: "ok",
+                    zaloSendStatus: "sent",
+                    targetGroupName: resolvedGroupName || targetGroupId,
+                    details: [
+                        {
+                            mailType,
+                            ruleName,
+                            targetGroupName: resolvedGroupName || targetGroupId,
+                            date: sentAtIso,
+                            sent: true,
+                            sentAt: sentAtIso,
+                            caseCount: Number(body.caseCount || 0),
+                            urgency: 0,
+                            hasAtAll,
+                            mentions,
+                            styles: [],
+                            msg: `${msg}\n[Ảnh đính kèm: ${safeFilename} (${imgWidth}x${imgHeight})]`,
+                        },
+                    ],
+                });
+                sendJson(res, 200, {
+                    ok: true,
+                    dryRun: false,
+                    sent: 1,
+                    sentAt: sentAtIso,
+                    groupId: targetGroupId,
+                    groupName: resolvedGroupName || targetGroupId,
+                    hasAtAll,
+                    bytes: imgBuffer.length,
+                });
+            } catch (err) {
+                const errMsg = err?.message || "Gửi ảnh báo cáo lên Zalo thất bại";
+                await appendMetadataLog({
+                    mode: "live",
+                    trigger,
+                    mailType,
+                    found: 1,
+                    processed: 1,
+                    sent: 0,
+                    hasAtAll,
+                    status: "error",
+                    zaloSendStatus: "error",
+                    targetGroupName: resolvedGroupName || targetGroupId,
+                    errorCode: "SEND_IMAGE_FAILED",
+                    details: [
+                        {
+                            mailType,
+                            ruleName,
+                            targetGroupName: resolvedGroupName || targetGroupId,
+                            date: new Date().toISOString(),
+                            sent: false,
+                            sentAt: null,
+                            caseCount: Number(body.caseCount || 0),
+                            urgency: 0,
+                            hasAtAll,
+                            mentions,
+                            styles: [],
+                            msg: `${msg}\n[Lỗi gửi ảnh: ${errMsg}]`,
+                        },
+                    ],
+                });
+                sendJson(res, 502, { ok: false, sent: 0, error: errMsg });
+            }
+            return;
+        }
+
         if (method === "GET" && pathname === "/internal/groups/current") {
             const api = await ensureZaloApi();
             const targetId = config.zalo.groupId;

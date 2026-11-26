@@ -22,7 +22,7 @@ from flask import Blueprint, jsonify, request
 import config
 from modules.auth_app import _check_origin_csrf, _is_public_edition, _verify_current_session
 from modules.auth_state import AuthStateUnavailableError
-from modules import ton_bao_tri_alert
+from modules import bc_ton_realtime_zalo, ton_bao_tri_alert
 
 log = logging.getLogger("zalo_alert_api")
 
@@ -436,6 +436,7 @@ def _call_sidecar_json(
 
 
 ton_bao_tri_alert.register_sidecar_caller(_call_sidecar_json)
+bc_ton_realtime_zalo.register_sidecar_caller(_call_sidecar_json)
 
 
 def _proxy_sidecar(method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 10.0, no_store: bool = False):
@@ -685,3 +686,83 @@ def api_zalo_ton_send():
 def api_zalo_ton_state_reset():
     cleared = ton_bao_tri_alert.reset_dedup_state()
     return jsonify({"ok": True, "cleared": cleared})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  BC TỒN REALTIME (ẢNH DASHBOARD LỊCH TRỰC -> NHÓM ZALO + @ALL)
+# ─────────────────────────────────────────────────────────────────────────────
+@zalo_alert_bp.route("/bc-realtime/config", methods=["GET", "PUT"])
+def api_zalo_bc_realtime_config():
+    if request.method == "PUT":
+        body = request.get_json(silent=True) or {}
+        try:
+            saved = bc_ton_realtime_zalo.save_config(body)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        status = bc_ton_realtime_zalo.get_runtime_status()
+        status["config"] = saved
+        status["liveSendAllowed"] = is_live_send_enabled()
+        return jsonify({"ok": True, **status})
+
+    status = bc_ton_realtime_zalo.get_runtime_status()
+    status["liveSendAllowed"] = is_live_send_enabled()
+    return jsonify({"ok": True, **status})
+
+
+@zalo_alert_bp.route("/bc-realtime/options", methods=["GET"])
+def api_zalo_bc_realtime_options():
+    branch = (request.args.get("branch") or "").strip() or None
+    force = (request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
+    try:
+        opts = bc_ton_realtime_zalo.get_filter_options(selected_branch=branch, force=force)
+        return jsonify({"ok": True, **opts})
+    except Exception as exc:
+        log.exception("Lỗi tải bộ lọc động BC Tồn RealTime: %s", exc)
+        return jsonify({"ok": False, "error": f"Không tải được danh sách Đội Trưởng / Block: {exc}"}), 500
+
+
+@zalo_alert_bp.route("/bc-realtime/preview", methods=["POST"])
+def api_zalo_bc_realtime_preview():
+    body = request.get_json(silent=True) or {}
+    cfg_override = body.get("config") if isinstance(body.get("config"), dict) else None
+    date_str = (body.get("date") or "").strip() or None
+    force = bool(body.get("force", False))
+    try:
+        preview = bc_ton_realtime_zalo.generate_preview(
+            cfg_override=cfg_override,
+            date_str=date_str,
+            force=force,
+        )
+        return jsonify({"ok": True, "liveSendAllowed": is_live_send_enabled(), **preview})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        log.exception("Lỗi tạo ảnh xem trước BC Tồn RealTime: %s", exc)
+        return jsonify({"ok": False, "error": f"Không tạo được ảnh xem trước BC Tồn RealTime: {exc}"}), 500
+
+
+@zalo_alert_bp.route("/bc-realtime/send", methods=["POST"])
+def api_zalo_bc_realtime_send():
+    if not is_live_send_enabled():
+        return jsonify({
+            "ok": False,
+            "code": "LIVE_SEND_DISABLED",
+            "error": "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+        }), 403
+    body = request.get_json(silent=True) or {}
+    if body.get("confirm_send") is not True:
+        return jsonify({
+            "ok": False,
+            "code": "CONFIRM_REQUIRED",
+            "error": "Bắt buộc xác nhận gửi ảnh báo cáo thật (confirm_send=true).",
+        }), 400
+    cfg_override = body.get("config") if isinstance(body.get("config"), dict) else None
+    date_str = (body.get("date") or "").strip() or None
+    force = bool(body.get("force", False))
+    status_code, payload = bc_ton_realtime_zalo.send_bc_ton_realtime(
+        trigger="bc_realtime_manual",
+        cfg_override=cfg_override,
+        date_str=date_str,
+        force=force,
+    )
+    return jsonify(payload), status_code

@@ -220,6 +220,141 @@ class TestDashboardLichTrucAndTon(unittest.TestCase):
             self.assertEqual(dash["summaryTable"][0]["tk72h"], 1)
             self.assertEqual(dash["summaryTable"][0]["bt24h"], 1)
 
+    def test_05_auto_update_config_persist_clamp_and_csrf(self):
+        # Không có session -> 401
+        self.assertEqual(self.client.get("/api/dashboard/lich-truc/auto-update/status").status_code, 401)
+
+        with (
+            patch.object(app_module, "_verify_current_session", return_value=({"email": "u@test", "role": "User"}, None)),
+            patch("modules.dashboard_api._verify_current_session", return_value=({"email": "u@test", "role": "User"}, None)),
+            patch.object(svc, "ensure_lt_auto_scheduler_started") as mock_start,
+        ):
+            # Thiếu Origin -> 403
+            res_no_csrf = self.client.post(
+                "/api/dashboard/lich-truc/auto-update/config",
+                json={"enabled": True, "intervalMinutes": 15},
+            )
+            self.assertEqual(res_no_csrf.status_code, 403)
+
+            # Clamp dưới (<5 -> 5) & bật lịch -> gọi ensure_lt_auto_scheduler_started
+            res_low = self.client.post(
+                "/api/dashboard/lich-truc/auto-update/config",
+                json={"enabled": True, "intervalMinutes": 2, "branch": "SG01", "includeTonBt": True, "includeTonTk": True},
+                headers={"Origin": "http://localhost"},
+            )
+            self.assertEqual(res_low.status_code, 200)
+            body_low = res_low.get_json()
+            self.assertTrue(body_low["ok"])
+            self.assertTrue(body_low["config"]["enabled"])
+            self.assertEqual(body_low["config"]["intervalMinutes"], 5)
+            mock_start.assert_called_once()
+
+            # Clamp trên (>720 -> 720) & tắt lịch
+            res_hi = self.client.post(
+                "/api/dashboard/lich-truc/auto-update/config",
+                json={"enabled": False, "intervalMinutes": 9999, "includeTonBt": False},
+                headers={"Origin": "http://localhost"},
+            )
+            self.assertEqual(res_hi.status_code, 200)
+            body_hi = res_hi.get_json()
+            self.assertFalse(body_hi["config"]["enabled"])
+            self.assertEqual(body_hi["config"]["intervalMinutes"], 720)
+            self.assertFalse(body_hi["config"]["includeTonBt"])
+            self.assertTrue(body_hi["config"]["includeTonTk"])
+
+            # GET phản ánh đúng giá trị đã lưu bền vững trên đĩa
+            res_get = self.client.get("/api/dashboard/lich-truc/auto-update/status")
+            self.assertEqual(res_get.status_code, 200)
+            self.assertEqual(res_get.get_json()["config"]["intervalMinutes"], 720)
+
+    def test_06_auto_update_cycle_runs_bt_tk_and_refreshes_sheets(self):
+        from modules import inside_import
+
+        calls = []
+
+        def fake_import_bt(path, branch):
+            calls.append(("bt", path, branch))
+            return True, "BT OK", 12
+
+        def fake_import_tk(path, branch):
+            calls.append(("tk", path, branch))
+            return True, "TK OK", 34
+
+        def fake_run_bt(on_file, **kwargs):
+            ok, msg, cnt = on_file("fake_bt.xlsx")
+            return ok, msg, cnt
+
+        def fake_run_tk(on_file, **kwargs):
+            ok, msg, cnt = on_file("fake_tk.xlsx")
+            return ok, msg, cnt
+
+        sheet_refreshes = []
+
+        def fake_sheet(sheet_id, gid, force=False, ttl=120):
+            sheet_refreshes.append((sheet_id, str(gid), force))
+            return [], [], 1700000000.0
+
+        orig_importers = dict(svc._inside_importers)
+        try:
+            svc.register_inside_importers(fake_import_bt, fake_import_tk, lambda: {})
+            with (
+                patch.object(inside_import, "run_auto_import", side_effect=fake_run_bt),
+                patch.object(inside_import, "run_auto_import_tk", side_effect=fake_run_tk),
+                patch.object(inside_import, "get_state", return_value={"status": "done", "result": {"success": True, "count": 12}}),
+                patch.object(inside_import, "get_tk_state", return_value={"status": "done", "result": {"success": True, "count": 34}}),
+                patch.object(svc, "fetch_google_sheet_table", side_effect=fake_sheet),
+            ):
+                res = svc.run_lt_auto_update_cycle(branch="SG01", include_ton_bt=True, include_ton_tk=True, trigger="manual")
+        finally:
+            svc._inside_importers.update(orig_importers)
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["status"], "done")
+        self.assertEqual(calls, [("bt", "fake_bt.xlsx", "SG01"), ("tk", "fake_tk.xlsx", "SG01")])
+        self.assertEqual(len(sheet_refreshes), 2)
+        self.assertTrue(all(f is True for _, _, f in sheet_refreshes))
+
+        status = svc.get_lt_auto_status()["state"]
+        self.assertFalse(status["running"])
+        self.assertEqual(status["lastStatus"], "done")
+        self.assertEqual(status["btCount"], 12)
+        self.assertEqual(status["tkCount"], 34)
+        self.assertGreater(status["lastCompletedTs"], 0.0)
+
+    def test_07_auto_update_run_endpoint_busy_guard_and_cancel(self):
+        with (
+            patch.object(app_module, "_verify_current_session", return_value=({"email": "u@test", "role": "User"}, None)),
+            patch("modules.dashboard_api._verify_current_session", return_value=({"email": "u@test", "role": "User"}, None)),
+        ):
+            # Khi Inside đang bận -> 409
+            with patch.object(svc, "_is_inside_busy", return_value=True):
+                res_busy = self.client.post(
+                    "/api/dashboard/lich-truc/auto-update/run",
+                    json={"branch": "SG01"},
+                    headers={"Origin": "http://localhost"},
+                )
+                self.assertEqual(res_busy.status_code, 409)
+                self.assertFalse(res_busy.get_json()["ok"])
+
+            # Khi rảnh -> 200 và gọi start_lt_auto_update_now
+            with patch.object(svc, "start_lt_auto_update_now", return_value=(True, "Started")) as mock_run:
+                res_ok = self.client.post(
+                    "/api/dashboard/lich-truc/auto-update/run",
+                    json={"branch": "SG01", "includeTonBt": True, "includeTonTk": True},
+                    headers={"Origin": "http://localhost"},
+                )
+                self.assertEqual(res_ok.status_code, 200)
+                self.assertTrue(res_ok.get_json()["ok"])
+                mock_run.assert_called_once()
+
+            # Cancel -> 200
+            res_cancel = self.client.post(
+                "/api/dashboard/lich-truc/auto-update/cancel",
+                headers={"Origin": "http://localhost"},
+            )
+            self.assertEqual(res_cancel.status_code, 200)
+            self.assertTrue(res_cancel.get_json()["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

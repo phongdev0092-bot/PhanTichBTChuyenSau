@@ -74,6 +74,40 @@ def api_lich_truc_thresholds():
     return jsonify({"ok": True, **saved})
 
 
+@dashboard_bp.route("/lich-truc/auto-update/status", methods=["GET"])
+def api_lich_truc_auto_update_status():
+    return jsonify({"ok": True, **svc.get_lt_auto_status()})
+
+
+@dashboard_bp.route("/lich-truc/auto-update/config", methods=["POST"])
+def api_lich_truc_auto_update_config():
+    body = request.get_json(silent=True) or {}
+    svc.save_lt_auto_config(body)
+    return jsonify({"ok": True, **svc.get_lt_auto_status()})
+
+
+@dashboard_bp.route("/lich-truc/auto-update/run", methods=["POST"])
+def api_lich_truc_auto_update_run():
+    body = request.get_json(silent=True) or {}
+    branch = (body.get("branch") or "").strip() or None
+    include_bt = body.get("includeTonBt") if "includeTonBt" in body else None
+    include_tk = body.get("includeTonTk") if "includeTonTk" in body else None
+    ok, msg = svc.start_lt_auto_update_now(
+        branch=branch,
+        include_ton_bt=include_bt,
+        include_ton_tk=include_tk,
+    )
+    if not ok:
+        return jsonify({"ok": False, "error": msg, **svc.get_lt_auto_status()}), 409
+    return jsonify({"ok": True, "message": msg, **svc.get_lt_auto_status()})
+
+
+@dashboard_bp.route("/lich-truc/auto-update/cancel", methods=["POST"])
+def api_lich_truc_auto_update_cancel():
+    ok, msg = svc.cancel_lt_auto_update()
+    return jsonify({"ok": ok, "message": msg, **svc.get_lt_auto_status()})
+
+
 @dashboard_bp.route("/ton-tk-bt", methods=["GET"])
 def api_ton_tk_bt_dashboard():
     branch = (request.args.get("branch") or "SG01").strip() or "SG01"

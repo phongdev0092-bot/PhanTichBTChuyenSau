@@ -1307,6 +1307,15 @@ def api_auto_import_tk_schedule():
     return jsonify({"success": True, "schedule": _get_ton_tk_schedule_config()})
 
 
+# Đăng ký bộ importer QA/QS (ton_bao_tri + ton_tk) cho Dashboard Lịch Trực Auto-Update
+from modules import dashboard_ops_service as _dashboard_ops_service
+_dashboard_ops_service.register_inside_importers(
+    _import_ton_bao_tri_file,
+    _import_ton_tk_file,
+    load_user_config,
+)
+
+
 # ─────────────────────────────────────────────
 #  AUTO NOTE TON BAO TRI - API ENDPOINTS
 # ─────────────────────────────────────────────
@@ -3114,6 +3123,7 @@ def start_scheduler():
     quality360_scheduler.start()
     if _get_ton_tk_schedule_config().get("enabled"):
         _ensure_ton_tk_scheduler_started()
+    _dashboard_ops_service.maybe_autostart_lt_auto_scheduler()
 
 
 # ============================================================
