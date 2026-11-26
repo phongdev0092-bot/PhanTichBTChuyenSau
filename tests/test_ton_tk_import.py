@@ -186,6 +186,18 @@ class TestTonTkImport(unittest.TestCase):
             mock_clear.assert_called_once_with("ton_tk", branch="SG01")
             mock_imp.assert_called_once()
 
+    def test_06_wait_download_detects_overwritten_same_day_file(self):
+        with tempfile.TemporaryDirectory(prefix="tk_dl_test_") as tmp:
+            fpath = os.path.join(tmp, "bao_cao_chi_tiet_ton__2026-11-26.xlsx")
+            with open(fpath, "wb") as f:
+                f.write(b"old-content")
+            before = inside_import._snapshot_dir(tmp)
+            # Giả lập Chrome ghi đè đúng tên file cũ trong cùng ngày
+            with open(fpath, "wb") as f:
+                f.write(b"new-overwritten-content-with-more-bytes")
+            found = inside_import._wait_download(before, timeout=3, download_dir=tmp, poll_interval=0.05)
+            self.assertEqual(found, fpath)
+
 
 if __name__ == "__main__":
     unittest.main()

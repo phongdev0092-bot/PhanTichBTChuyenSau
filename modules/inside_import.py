@@ -615,19 +615,79 @@ def _pick_date(d, inp, target: date) -> bool:
     return val in (target.strftime("%d/%m/%Y"), target.isoformat())
 
 
-def _wait_download(before: set, timeout=300, download_dir: str = None) -> str | None:
-    """Chờ file Excel mới xuất hiện trong thư mục tải xuống và tải xong."""
+def _clear_old_downloads(target_dir: str) -> None:
+    """Xóa best-effort các file Excel/tạm cũ trong thư mục tải trước khi bấm Xuất Excel để tránh trùng tên cùng ngày."""
+    if not os.path.isdir(target_dir):
+        return
+    for name in os.listdir(target_dir):
+        path = os.path.join(target_dir, name)
+        if os.path.isfile(path):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def _snapshot_dir(target_dir: str) -> dict[str, tuple[int, int]]:
+    """Chụp trạng thái {tên_file: (mtime_ns, size)} để nhận diện cả file mới lẫn file bị Chrome ghi đè cùng tên."""
+    snap: dict[str, tuple[int, int]] = {}
+    if not os.path.isdir(target_dir):
+        return snap
+    for name in os.listdir(target_dir):
+        path = os.path.join(target_dir, name)
+        try:
+            st = os.stat(path)
+            snap[name] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            continue
+    return snap
+
+
+def _changed_files(target_dir: str, before) -> list[str]:
+    """Trả về danh sách tên file mới xuất hiện hoặc vừa bị ghi đè (thay đổi mtime_ns/size)."""
+    if not os.path.isdir(target_dir):
+        return []
+    is_dict = isinstance(before, dict)
+    changed: list[str] = []
+    for name in os.listdir(target_dir):
+        path = os.path.join(target_dir, name)
+        if not os.path.isfile(path):
+            continue
+        if is_dict:
+            prev = before.get(name)
+            if prev is None:
+                changed.append(name)
+            else:
+                try:
+                    st = os.stat(path)
+                    if (st.st_mtime_ns, st.st_size) != prev:
+                        changed.append(name)
+                except OSError:
+                    continue
+        else:
+            if name not in before:
+                changed.append(name)
+    return changed
+
+
+def _wait_download(before, timeout=300, download_dir: str = None, poll_interval: float = 1.0) -> str | None:
+    """Chờ file Excel mới (hoặc file cùng tên vừa được Chrome ghi đè) tải xong ổn định."""
     target_dir = download_dir or DOWNLOAD_DIR
     end = time.time() + timeout
     last_size, stable = {}, 0
     while time.time() < end:
         _check_cancel()
-        files = set(os.listdir(target_dir)) - before
-        done = [f for f in files if not f.lower().endswith((".crdownload", ".tmp"))]
-        partial = [f for f in files if f.lower().endswith((".crdownload", ".tmp"))]
+        all_names = os.listdir(target_dir) if os.path.isdir(target_dir) else []
+        partial = [f for f in all_names if f.lower().endswith((".crdownload", ".tmp"))]
+        changed = _changed_files(target_dir, before)
+        done = [f for f in changed if not f.lower().endswith((".crdownload", ".tmp"))]
         if done and not partial:
-            path = os.path.join(target_dir, sorted(done)[0])
-            size = os.path.getsize(path)
+            done.sort(key=lambda f: os.path.getmtime(os.path.join(target_dir, f)), reverse=True)
+            path = os.path.join(target_dir, done[0])
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
             if size > 0 and last_size.get(path) == size:
                 stable += 1
                 if stable >= 2:
@@ -635,7 +695,7 @@ def _wait_download(before: set, timeout=300, download_dir: str = None) -> str | 
             else:
                 stable = 0
             last_size[path] = size
-        time.sleep(1.5)
+        time.sleep(poll_interval)
     return None
 
 
@@ -1000,7 +1060,8 @@ def run_auto_import(on_file, account=None, password=None, use_otp=True, totp_sec
         except Exception:
             pass
 
-        before = set(os.listdir(DOWNLOAD_DIR))
+        _clear_old_downloads(DOWNLOAD_DIR)
+        before = _snapshot_dir(DOWNLOAD_DIR)
         _click(d, exp)
 
         # Popup xác nhận "Xuất Excel?" → bấm OK
@@ -1010,7 +1071,7 @@ def run_auto_import(on_file, account=None, password=None, use_otp=True, totp_sec
             _log("Không thấy popup xác nhận 'Xuất Excel?' (bỏ qua)", "warning")
         time.sleep(3)
         try:
-            _log(f"Sau khi bấm Xuất Excel: {len(d.window_handles)} cửa sổ, file trong thư mục tải: {sorted(set(os.listdir(DOWNLOAD_DIR)) - before)}")
+            _log(f"Sau khi bấm Xuất Excel: {len(d.window_handles)} cửa sổ, file mới/cập nhật: {sorted(_changed_files(DOWNLOAD_DIR, before))}")
         except Exception:
             pass
         _shot(d, "import_after_export.png")
@@ -1150,7 +1211,8 @@ def run_auto_import_tk(on_file, account=None, password=None, use_otp=True, totp_
         except Exception:
             pass
 
-        before = set(os.listdir(DOWNLOAD_DIR_TK))
+        _clear_old_downloads(DOWNLOAD_DIR_TK)
+        before = _snapshot_dir(DOWNLOAD_DIR_TK)
         _click(d, exp)
 
         if _accept_export_confirm_popup(d, timeout=15):
@@ -1159,6 +1221,10 @@ def run_auto_import_tk(on_file, account=None, password=None, use_otp=True, totp_
             _log("Không thấy popup xác nhận 'Xuất Excel' (tiếp tục chờ tải file)", "warning")
 
         _shot(d, "import_tk_after_export.png")
+        try:
+            _log(f"File mới/cập nhật trong thư mục tải: {sorted(_changed_files(DOWNLOAD_DIR_TK, before))}")
+        except Exception:
+            pass
         _log("Đang chờ tải file Excel Tồn Triển Khai (tối đa 5 phút)...")
         _set("exporting", 75)
         path = _wait_download(before, timeout=300, download_dir=DOWNLOAD_DIR_TK)
