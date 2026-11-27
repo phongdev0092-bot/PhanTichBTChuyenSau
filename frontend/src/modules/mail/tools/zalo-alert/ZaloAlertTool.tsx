@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  BarChart3,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -40,6 +41,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { cn } from '@/lib/utils'
 import { zaloAlertApi } from './api'
+import { ZaloBcKpisTab } from './ZaloBcKpisTab'
 import { ZaloBcRealtimeTab } from './ZaloBcRealtimeTab'
 import { ZaloMessagePreview } from './ZaloMessagePreview'
 import { ZaloQuickSendTab } from './ZaloQuickSendTab'
@@ -58,7 +60,7 @@ import type {
   ZaloStatusResponse,
 } from './types'
 
-type SubTabId = 'control' | 'ton_bao_tri' | 'bc_realtime' | 'rules' | 'quick_send' | 'setup' | 'logs'
+type SubTabId = 'control' | 'ton_bao_tri' | 'bc_realtime' | 'bc_kpis' | 'rules' | 'quick_send' | 'setup' | 'logs'
 
 const PanelCard: React.FC<{ className?: string; children: React.ReactNode }> = ({ className, children }) => (
   <section className={cn('rounded-xl border border-border bg-card p-3.5 shadow-xs', className)}>{children}</section>
@@ -136,6 +138,7 @@ function fmtMailTypeLabel(mailType: string): string {
   if (mailType === 'soc_sr') return 'SOC - SR'
   if (mailType === 'ton_bao_tri') return 'Tồn Bảo Trì (MYBAE)'
   if (mailType === 'bc_ton_realtime') return 'BC Tồn RealTime'
+  if (mailType === 'bc_kpis_tong_quan') return 'BC KPIs Tổng Quan'
   if (mailType === 'custom') return 'Luồng tùy chỉnh'
   if (mailType === 'quick_send') return 'Gửi nhanh'
   if (mailType === 'mixed') return 'Nhiều loại'
@@ -518,6 +521,7 @@ export const ZaloAlertTool: React.FC = () => {
     { id: 'control', label: isEn ? 'Overview & Preview' : 'Tổng quan & Quét thử', icon: Eye },
     { id: 'ton_bao_tri', label: isEn ? 'Backlog (MYBAE)' : 'Tồn Bảo Trì (MYBAE)', icon: Database },
     { id: 'bc_realtime', label: isEn ? 'Realtime Backlog Img' : 'BC Tồn RealTime', icon: ImageIcon },
+    { id: 'bc_kpis', label: isEn ? 'KPIs Overview Img' : 'BC KPIs Tổng Quan', icon: BarChart3 },
     { id: 'rules', label: isEn ? 'Rules & New Flows' : 'Quy tắc & Luồng mới', icon: Settings2 },
     { id: 'quick_send', label: isEn ? 'Quick Send' : 'Gửi tin nhanh', icon: MessageSquarePlus },
     { id: 'setup', label: isEn ? 'Zalo QR & KTV Map' : 'Kết nối Zalo & Ánh xạ KTV', icon: QrCode },
@@ -938,6 +942,20 @@ export const ZaloAlertTool: React.FC = () => {
       {/* TAB BC TỒN REALTIME */}
       {activeTab === 'bc_realtime' && (
         <ZaloBcRealtimeTab
+          liveEnabled={liveEnabled}
+          sidecarDown={sidecarDown}
+          groups={groups}
+          onLoadGroups={() => void handleFetchGroups()}
+          onSent={() => {
+            void loadStatus(true)
+            void loadLogs()
+          }}
+        />
+      )}
+
+      {/* TAB BC KPIS TỔNG QUAN (ẢNH DASHBOARD KPIS TỔNG QUAN -> ZALO) */}
+      {activeTab === 'bc_kpis' && (
+        <ZaloBcKpisTab
           liveEnabled={liveEnabled}
           sidecarDown={sidecarDown}
           groups={groups}

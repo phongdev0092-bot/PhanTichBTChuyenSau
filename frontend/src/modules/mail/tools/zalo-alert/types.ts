@@ -543,3 +543,106 @@ export interface BcRealtimeSendResponse {
   bytes?: number
   caption?: string
 }
+
+export type BcKpisDatePreset =
+  | 'month_to_yesterday'
+  | 'month_to_today'
+  | 'yesterday'
+  | 'today'
+  | 'last_7_days'
+  | 'custom'
+
+export interface BcKpisConfig {
+  team_leads: string[]
+  date_preset: BcKpisDatePreset
+  start_date: string
+  end_date: string
+  group_id: string
+  group_name: string
+  tag_all: boolean
+  include_cskh: boolean
+  include_employee_table: boolean
+  custom_note: string
+  schedule_enabled: boolean
+  interval_enabled: boolean
+  interval_minutes: number
+  daily_enabled: boolean
+  daily_times: string[]
+}
+
+export interface BcKpisStatusResponse {
+  ok: boolean
+  error?: string
+  liveSendAllowed?: boolean
+  config?: BcKpisConfig
+  configPersisted?: boolean
+  schedulerAlive?: boolean
+  resolvedStartDate?: string
+  resolvedEndDate?: string
+  resolvedPeriodLabel?: string
+  last_sent_at?: string | null
+  last_trigger?: string
+  last_status?: string
+  last_group_name?: string
+  last_error?: string
+  last_period?: string
+  next_run_at?: string | null
+  next_run_reason?: string
+}
+
+export interface BcKpisOptionsResponse {
+  ok: boolean
+  error?: string
+  teamLeads?: string[]
+  lastSyncTime?: string
+  counts?: { hr?: number; tk?: number; bt?: number; cll30n?: number }
+  defaultGroupName?: string
+  defaultRange?: {
+    startDate: string
+    endDate: string
+    label: string
+  }
+}
+
+export interface BcKpisPreviewResponse {
+  ok: boolean
+  error?: string
+  liveSendAllowed?: boolean
+  imageDataUrl?: string
+  width?: number
+  height?: number
+  bytes?: number
+  caption?: string
+  hasAtAll?: boolean
+  startDate?: string
+  endDate?: string
+  periodLabel?: string
+  scopeLabel?: string
+  lastSyncTime?: string
+  summary?: {
+    totalEmployees: number
+    totalDungHenPct: number
+    dungHenStatus: string
+    tkVolume: number
+    btVolume: number
+    cll30nPct: number
+  }
+  config?: BcKpisConfig
+}
+
+export interface BcKpisSendResponse {
+  ok: boolean
+  error?: string
+  sent?: number
+  sentAt?: string | null
+  groupId?: string
+  groupName?: string
+  hasAtAll?: boolean
+  periodLabel?: string
+  lastSyncTime?: string
+  width?: number
+  height?: number
+  bytes?: number
+  caption?: string
+  config?: BcKpisConfig
+}

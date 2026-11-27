@@ -3898,6 +3898,8 @@ if __name__ == "__main__":
     maybe_warmup_kpis_cache()
     from modules.dashboard_kpis_importer import maybe_autostart_kpi_scheduler
     maybe_autostart_kpi_scheduler()
+    from modules.bc_kpis_tong_quan_zalo import maybe_autostart_scheduler as maybe_autostart_bc_kpis_scheduler
+    maybe_autostart_bc_kpis_scheduler()
     display_host = "localhost" if APP_HOST in ("127.0.0.1", "0.0.0.0") else APP_HOST
     log.info(f"🚀 MYBAE AUTO Dashboard khởi động tại http://{display_host}:{FLASK_PORT} (bind {APP_HOST})")
     def open_browser():

@@ -1,4 +1,9 @@
 import type {
+  BcKpisConfig,
+  BcKpisOptionsResponse,
+  BcKpisPreviewResponse,
+  BcKpisSendResponse,
+  BcKpisStatusResponse,
   BcRealtimeConfig,
   BcRealtimeOptionsResponse,
   BcRealtimePreviewResponse,
@@ -248,6 +253,40 @@ export const zaloAlertApi = {
     force?: boolean
   }) =>
     requestJson<BcRealtimeSendResponse>(`${BASE}/bc-realtime/send`, {
+      method: 'POST',
+      body: JSON.stringify(opts),
+    }),
+
+  // BC KPIs Tổng Quan (Ảnh Dashboard KPIs Tổng Quan -> Zalo + Lịch định kỳ)
+  getBcKpisConfig: () =>
+    requestJson<BcKpisStatusResponse>(`${BASE}/bc-kpis/config`, {
+      cache: 'no-store',
+    }),
+
+  saveBcKpisConfig: (patch: Partial<BcKpisConfig>) =>
+    requestJson<BcKpisStatusResponse>(`${BASE}/bc-kpis/config`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  getBcKpisOptions: (force = false) =>
+    requestJson<BcKpisOptionsResponse>(`${BASE}/bc-kpis/options${force ? '?force=1' : ''}`),
+
+  previewBcKpis: (opts?: {
+    config?: Partial<BcKpisConfig>
+    force?: boolean
+  }) =>
+    requestJson<BcKpisPreviewResponse>(`${BASE}/bc-kpis/preview`, {
+      method: 'POST',
+      body: JSON.stringify(opts ?? {}),
+    }),
+
+  sendBcKpis: (opts: {
+    confirm_send: boolean
+    config?: Partial<BcKpisConfig>
+    force?: boolean
+  }) =>
+    requestJson<BcKpisSendResponse>(`${BASE}/bc-kpis/send`, {
       method: 'POST',
       body: JSON.stringify(opts),
     }),
