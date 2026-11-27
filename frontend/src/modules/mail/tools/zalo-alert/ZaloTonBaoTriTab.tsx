@@ -6,10 +6,13 @@ import {
   CheckCircle2,
   Clock,
   Database,
+  Download,
   Eye,
   Filter,
+  Image as ImageIcon,
   ListChecks,
   Loader2,
+  Maximize2,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -73,6 +76,7 @@ const DEFAULT_TON_CONFIG: TonAlertConfig = {
   th4_enabled: true,
   th4_bt_hours: 24,
   th4_tk_hours: 72,
+  th4_send_as_image: true,
   th4_send_on_first_update: true,
   th4_interval_enabled: false,
   th4_interval_minutes: 120,
@@ -209,6 +213,18 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
   const [confirmMode, setConfirmMode] = useState<'th13' | 'th4'>('th13')
   const [confirmIgnoreDedup, setConfirmIgnoreDedup] = useState(false)
   const [newTh4Time, setNewTh4Time] = useState('17:15')
+  const [th4ZoomOpen, setTh4ZoomOpen] = useState(false)
+
+  const handleDownloadTh4Png = useCallback(() => {
+    const dataUrl = preview?.th4?.imagePreview?.imageDataUrl
+    if (!dataUrl) return
+    const link = document.createElement('a')
+    link.href = dataUrl
+    link.download = `th4_ton_qua_han_${cfg.branch || 'SG01'}.png`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+  }, [preview?.th4?.imagePreview?.imageDataUrl, cfg.branch])
 
   const handleAddTh4Time = () => {
     const clean = newTh4Time.trim()
@@ -436,7 +452,10 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
           setPreview((prev) => (prev ? { ...prev, th4: res.th4 } : prev))
         }
         if ((res.sent ?? 0) > 0) {
-          toast.success(`Đã gửi thành công ${res.sent} tin TH 4 (BT >${cfg.th4_bt_hours}H & TK >${cfg.th4_tk_hours}H) lên nhóm Zalo!`)
+          const unit = res.sendMode === 'image' || cfg.th4_send_as_image ? 'ảnh bảng Tồn' : 'tin'
+          toast.success(
+            `Đã gửi thành công ${res.sent} ${unit} TH 4 (BT >${cfg.th4_bt_hours}H & TK >${cfg.th4_tk_hours}H) lên nhóm Zalo!`
+          )
         } else {
           toast.info(res.message || 'Không có ca Tồn BT >24H / TK >72H cần gửi.')
         }
@@ -918,8 +937,26 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                   </span>
                 </label>
 
-                {/* Lịch linh hoạt cho TH 4: 3 tùy chọn bật/tắt độc lập hoặc kết hợp */}
+                {/* Lịch linh hoạt & hình thức gửi cho TH 4 */}
                 <div className={cn('space-y-2 pl-5 text-[11px]', !cfg.th4_enabled && 'opacity-55')}>
+                  {/* Tùy chọn hình thức gửi ảnh bảng Tồn */}
+                  <div className="flex flex-wrap items-center gap-2 rounded border border-rose-500/25 bg-background/80 px-2 py-1">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-rose-700 dark:text-rose-300">
+                      <input
+                        type="checkbox"
+                        checked={cfg.th4_send_as_image}
+                        onChange={(e) => {
+                          const nextCfg = { ...cfg, th4_send_as_image: e.target.checked }
+                          setCfg(nextCfg)
+                          void runPreview(nextCfg, ignoreDedupPreview)
+                        }}
+                        className="h-3.5 w-3.5 accent-rose-600"
+                      />
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      <span>Gửi dạng ảnh bảng Tồn (bỏ cột Xem Chi Tiết · kèm caption @tag KTV)</span>
+                    </label>
+                  </div>
+
                   {/* Tùy chọn 1: Sau lần update đầu ngày */}
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
@@ -1449,7 +1486,11 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
               )}
             >
               <BellRing className="h-3.5 w-3.5" />
-              TH 4 · BT &gt;{cfg.th4_bt_hours}H &amp; TK &gt;{cfg.th4_tk_hours}H ({preview?.th4?.messages.length ?? 0} tin · {preview?.th4?.summary.total ?? 0} ca)
+              TH 4 · BT &gt;{cfg.th4_bt_hours}H &amp; TK &gt;{cfg.th4_tk_hours}H (
+              {cfg.th4_send_as_image
+                ? `${preview?.th4?.imagePreview?.pagesCount ?? preview?.th4?.summary.messages_count ?? 0} ảnh`
+                : `${preview?.th4?.messages.length ?? 0} tin`}{' '}
+              · {preview?.th4?.summary.total ?? 0} ca)
             </button>
           </div>
 
@@ -1462,7 +1503,7 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
 
         {resultTab === 'th4' ? (
           <div className="space-y-3">
-            {(preview?.th4?.messages || []).length === 0 ? (
+            {(preview?.th4?.cases || []).length === 0 ? (
               <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
                 <CheckCircle2 className="mb-2 h-6 w-6 text-emerald-500" />
                 <p className="font-semibold text-foreground">
@@ -1472,57 +1513,147 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
               </div>
             ) : (
               <>
-                <div className="space-y-2.5">
-                  {(preview?.th4?.messages || []).map((msg, idx) => (
-                    <ZaloMessagePreview key={`th4-${idx}`} item={msg} index={idx} />
-                  ))}
-                </div>
+                {cfg.th4_send_as_image && preview?.th4?.imagePreview?.imageDataUrl ? (
+                  <div className="space-y-2.5 rounded-lg border border-rose-500/30 bg-rose-500/[0.03] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-bold text-rose-700 dark:text-rose-300">
+                          <ImageIcon className="h-4 w-4" />
+                          Ảnh bảng Tồn gửi Zalo (bỏ cột Xem Chi Tiết)
+                        </span>
+                        <Badge variant="outline" className="border-rose-500/30 bg-background text-[10.5px]">
+                          {preview.th4.imagePreview.width}×{preview.th4.imagePreview.height}px ·{' '}
+                          {Math.max(1, Math.round(preview.th4.imagePreview.bytes / 1024))} KB
+                        </Badge>
+                        {preview.th4.imagePreview.pagesCount > 1 && (
+                          <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[10.5px] text-amber-700 dark:text-amber-300">
+                            Xem trang 1/{preview.th4.imagePreview.pagesCount} ảnh (tự chia 60 dòng/ảnh)
+                          </Badge>
+                        )}
+                        <Badge variant="outline" className="border-sky-500/30 bg-sky-500/10 text-[10.5px] text-sky-700 dark:text-sky-300">
+                          @tag {preview.th4.imagePreview.mentions.length} KTV
+                        </Badge>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setTh4ZoomOpen(true)}
+                          className="h-7 gap-1 px-2.5 text-[11px]"
+                        >
+                          <Maximize2 className="h-3 w-3" />
+                          Phóng to
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={handleDownloadTh4Png}
+                          className="h-7 gap-1 px-2.5 text-[11px]"
+                        >
+                          <Download className="h-3 w-3" />
+                          Tải ảnh PNG
+                        </Button>
+                      </div>
+                    </div>
+
+                    {preview.th4.imagePreview.caption && (
+                      <div className="rounded-md border border-border bg-background/90 px-3 py-2 text-[11.5px] leading-relaxed text-foreground whitespace-pre-wrap">
+                        {preview.th4.imagePreview.caption}
+                      </div>
+                    )}
+
+                    <div
+                      onClick={() => setTh4ZoomOpen(true)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') setTh4ZoomOpen(true)
+                      }}
+                      title="Bấm để phóng to ảnh bảng Tồn TH 4"
+                      className="group relative cursor-zoom-in overflow-hidden rounded-lg border border-border bg-white shadow-xs"
+                    >
+                      <img
+                        src={preview.th4.imagePreview.imageDataUrl}
+                        alt="Xem trước ảnh bảng Tồn TH 4 gửi Zalo"
+                        className="h-auto w-full object-contain"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {(preview?.th4?.messages || []).map((msg, idx) => (
+                      <ZaloMessagePreview key={`th4-${idx}`} item={msg} index={idx} />
+                    ))}
+                  </div>
+                )}
+
                 <div className="max-h-[340px] overflow-auto rounded-lg border border-border">
                   <table className="w-full text-left text-xs">
                     <thead className="sticky top-0 bg-slate-100 text-[11px] text-muted-foreground dark:bg-slate-800">
                       <tr>
                         <th className="px-2.5 py-2 font-semibold">Loại</th>
                         <th className="px-2.5 py-2 font-semibold">Số HĐ</th>
-                        <th className="px-2.5 py-2 font-semibold">Giờ tồn</th>
-                        <th className="px-2.5 py-2 font-semibold">Block</th>
-                        <th className="px-2.5 py-2 font-semibold">Ghi chú</th>
-                        <th className="px-2.5 py-2 font-semibold">Nhân sự → Tag Zalo</th>
+                        <th className="px-2.5 py-2 font-semibold">Tên Khách Hàng</th>
+                        <th className="px-2.5 py-2 font-semibold">Block / Đội Trưởng</th>
+                        <th className="px-2.5 py-2 font-semibold">Loại GD / Tình Trạng</th>
+                        <th className="px-2.5 py-2 font-semibold">Thời Gian Tồn</th>
+                        <th className="px-2.5 py-2 font-semibold">Trạng Thái Ghi Chú</th>
+                        <th className="px-2.5 py-2 font-semibold">Tag Zalo</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
                       {(preview?.th4?.cases || []).map((c) => (
                         <tr key={c.case_key} className="hover:bg-muted/30">
-                          <td className="px-2.5 py-1.5">
+                          <td className="px-2.5 py-1.5 whitespace-nowrap">
                             <Badge
                               variant="outline"
                               className={cn(
                                 'text-[10.5px] font-bold',
                                 c.ticket_kind === 'BT'
-                                  ? 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300'
-                                  : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                  ? 'border-orange-500/40 bg-orange-500/10 text-orange-700 dark:text-orange-300'
+                                  : 'border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300'
                               )}
                             >
-                              {c.ticket_label}
+                              {c.ticket_kind === 'BT' ? 'Bảo Trì' : 'Triển Khai'}
                             </Badge>
                           </td>
-                          <td className="px-2.5 py-1.5 font-mono font-bold text-foreground">{c.so_hd}</td>
-                          <td className="px-2.5 py-1.5 font-semibold text-red-600 dark:text-red-400">
-                            {c.ton_hours.toFixed(1)}h
+                          <td className="px-2.5 py-1.5 font-mono font-bold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                            {c.so_hd}
                           </td>
-                          <td className="px-2.5 py-1.5 text-[11px] text-muted-foreground">{c.block || '—'}</td>
+                          <td className="px-2.5 py-1.5 font-medium text-foreground">{c.ten_kh || '—'}</td>
                           <td className="px-2.5 py-1.5 text-[11px]">
-                            <span className={c.has_note ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
-                              {c.note_label}
+                            <div className="font-semibold text-foreground">{c.block || '—'}</div>
+                            <div className="text-[10.5px] text-muted-foreground">
+                              {c.doi_truong && c.nhan_su
+                                ? `${c.doi_truong} (${c.nhan_su})`
+                                : c.doi_truong || c.nhan_su || 'Chưa phân công'}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-1.5 text-[11px] text-muted-foreground">{c.loai_gd || '—'}</td>
+                          <td className="px-2.5 py-1.5 whitespace-nowrap">
+                            <span className="inline-block rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-600 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300">
+                              {c.ton_hours.toFixed(1)} Giờ
                             </span>
                           </td>
-                          <td className="px-2.5 py-1.5 text-[11px]">
-                            <span className="font-medium text-foreground">
-                              {c.is_unassigned ? 'Chưa phân công' : c.staff_display_name || c.nhan_su || '—'}
+                          <td className="px-2.5 py-1.5 whitespace-nowrap text-[11px]">
+                            <span
+                              className={cn(
+                                'inline-block rounded-md border px-2 py-0.5 text-[10.5px] font-semibold',
+                                c.has_note
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                  : 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                              )}
+                            >
+                              {c.note_status || c.note_label}
                             </span>
-                            {c.mention && (
+                          </td>
+                          <td className="px-2.5 py-1.5 text-[11px] whitespace-nowrap">
+                            {c.mention ? (
                               <span
                                 className={cn(
-                                  'ml-1.5 inline-block rounded px-1 py-0.5 text-[10.5px] font-semibold',
+                                  'inline-block rounded px-1.5 py-0.5 text-[10.5px] font-semibold',
                                   c.mention.isFallback
                                     ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                                     : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
@@ -1530,6 +1661,8 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                               >
                                 @{c.mention.displayName}
                               </span>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
                             )}
                           </td>
                         </tr>
@@ -1740,15 +1873,29 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                 {cfg.blocks.length > 0 ? `${cfg.blocks.length} Block đã chọn` : `Tất cả Block (${cfg.branch})`}
               </strong>
             </div>
+            {confirmMode === 'th4' && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Hình thức gửi TH 4:</span>
+                <strong className="text-foreground">
+                  {cfg.th4_send_as_image
+                    ? 'Ảnh PNG bảng Tồn (bỏ cột Xem Chi Tiết) + @tag KTV'
+                    : 'Tin nhắn văn bản (gom theo KTV)'}
+                </strong>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-muted-foreground">
                 {confirmMode === 'th4'
-                  ? 'Số ca / tin TH 4 dự kiến (gom theo KTV):'
+                  ? 'Số ca / gói TH 4 dự kiến:'
                   : 'Số ca / tin dự kiến (tôn trọng chống trùng):'}
               </span>
               <strong className="text-foreground">
                 {confirmMode === 'th4'
-                  ? `${preview?.th4?.summary.total ?? 0} ca (${preview?.th4?.summary.bt_over_24h ?? 0} BT · ${preview?.th4?.summary.tk_over_72h ?? 0} TK) → ${preview?.th4?.messages.length ?? 0} tin`
+                  ? `${preview?.th4?.summary.total ?? 0} ca (${preview?.th4?.summary.bt_over_24h ?? 0} BT · ${preview?.th4?.summary.tk_over_72h ?? 0} TK) → ${
+                      cfg.th4_send_as_image
+                        ? `${preview?.th4?.imagePreview?.pagesCount ?? preview?.th4?.summary.messages_count ?? 1} ảnh PNG`
+                        : `${preview?.th4?.messages.length ?? 0} tin`
+                    }`
                   : `${summary?.totalDueCases ?? 0} ca → ${preview?.messages?.length ?? 0} tin`}
               </strong>
             </div>
@@ -1789,6 +1936,39 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
             >
               {sending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}
               Gửi ngay lên Zalo
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* DIALOG PHÓNG TO ẢNH BẢNG TỒN TH 4 */}
+      <Dialog open={th4ZoomOpen} onOpenChange={setTh4ZoomOpen}>
+        <DialogContent className="max-h-[92vh] overflow-auto sm:max-w-[92vw]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-sm">
+              <ImageIcon className="h-4 w-4 text-rose-600" />
+              Xem toàn màn hình ảnh bảng Tồn TH 4 (BT &gt;{cfg.th4_bt_hours}H &amp; TK &gt;{cfg.th4_tk_hours}H)
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Ảnh PNG sắc nét 8 cột giống bảng Tồn TK - BT (đã bỏ cột Xem Chi Tiết) kèm caption @tag KTV gửi lên nhóm Zalo.
+            </DialogDescription>
+          </DialogHeader>
+          {preview?.th4?.imagePreview?.imageDataUrl && (
+            <div className="overflow-auto rounded-lg border border-border bg-white p-1">
+              <img
+                src={preview.th4.imagePreview.imageDataUrl}
+                alt="Ảnh bảng Tồn TH 4 phóng to"
+                className="mx-auto h-auto max-w-none w-full"
+              />
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={handleDownloadTh4Png} className="gap-1.5">
+              <Download className="h-3.5 w-3.5" />
+              Tải ảnh PNG
+            </Button>
+            <Button size="sm" onClick={() => setTh4ZoomOpen(false)}>
+              Đóng
             </Button>
           </DialogFooter>
         </DialogContent>

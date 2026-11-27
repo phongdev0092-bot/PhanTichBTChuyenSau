@@ -231,6 +231,7 @@ export interface TonAlertConfig {
   th4_enabled: boolean
   th4_bt_hours: number
   th4_tk_hours: number
+  th4_send_as_image: boolean
   th4_send_on_first_update: boolean
   th4_interval_enabled: boolean
   th4_interval_minutes: number
@@ -366,8 +367,11 @@ export interface TonTh4Case {
   ticket_kind: 'BT' | 'TK'
   ticket_label: string
   so_hd: string
+  ten_kh?: string
   doi_tac: string
+  doi_truong?: string
   block: string
+  loai_gd?: string
   nhan_su: string
   staff_display_name?: string
   is_unassigned?: boolean
@@ -375,9 +379,21 @@ export interface TonTh4Case {
   ton_hours: number
   has_note: boolean
   note_label: string
+  note_status?: string
   status_label: string
   stage: 'overdue'
   mention?: TonClassifiedCase['mention']
+}
+
+export interface TonTh4ImagePreview {
+  imageDataUrl: string
+  width: number
+  height: number
+  bytes: number
+  caption: string
+  mentions: Array<{ pos: number; uid: string; len: number }>
+  pagesCount: number
+  caseCount: number
 }
 
 export interface TonTh4Summary {
@@ -388,6 +404,7 @@ export interface TonTh4Summary {
   tk_hours: number
   staff_count: number
   messages_count: number
+  send_as_image?: boolean
 }
 
 export interface TonTh4Result {
@@ -400,6 +417,7 @@ export interface TonTh4Result {
   }
   cases: TonTh4Case[]
   messages: (ZaloPreviewItem & { caseType?: string; caseKeys?: string[] })[]
+  imagePreview?: TonTh4ImagePreview | null
 }
 
 export interface TonPreviewSummary {
@@ -457,6 +475,7 @@ export interface TonTh4SendResponse {
   error?: string
   dryRun?: boolean
   sent?: number
+  sendMode?: 'image' | 'text'
   sentAt?: string | null
   skipped?: string
   message?: string

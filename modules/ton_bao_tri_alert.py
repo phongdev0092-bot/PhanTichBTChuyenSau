@@ -7,7 +7,9 @@ Tái sử dụng duy nhất 1 phiên Zalo từ sidecar Node.js hiện tại (kh�
 
 from __future__ import annotations
 
+import base64
 import copy
+import io
 import json
 import logging
 import os
@@ -17,6 +19,8 @@ import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
+
+from PIL import Image, ImageDraw, ImageFont
 
 from modules import branch_manager, supabase_db
 
@@ -53,6 +57,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "th4_enabled": True,
     "th4_bt_hours": 24,
     "th4_tk_hours": 72,
+    "th4_send_as_image": True,
     "th4_send_on_first_update": True,
     "th4_interval_enabled": False,
     "th4_interval_minutes": 120,
@@ -206,6 +211,7 @@ def _sanitize_config(raw: dict[str, Any]) -> dict[str, Any]:
     cfg["th4_enabled"] = bool(raw.get("th4_enabled", True))
     cfg["th4_bt_hours"] = _clamp_int(raw.get("th4_bt_hours"), 24, 1, 720)
     cfg["th4_tk_hours"] = _clamp_int(raw.get("th4_tk_hours"), 72, 1, 720)
+    cfg["th4_send_as_image"] = bool(raw.get("th4_send_as_image", True))
     cfg["th4_send_on_first_update"] = bool(raw.get("th4_send_on_first_update", True))
     cfg["th4_interval_enabled"] = bool(raw.get("th4_interval_enabled", False))
     cfg["th4_interval_minutes"] = _clamp_int(raw.get("th4_interval_minutes"), 120, 15, 720)
@@ -1683,6 +1689,7 @@ def evaluate_th4_alerts(
     tk_rows_override: list[dict[str, Any]] | None = None,
     now_dt: datetime | None = None,
     trigger_label: str = "",
+    include_image_preview: bool = True,
 ) -> dict[str, Any]:
     """
     Tổng hợp TH 4: Tồn Bảo Trì >24H (`ton_bao_tri`) + Tồn Triển Khai >72H (`ton_tk`).
@@ -1722,6 +1729,27 @@ def evaluate_th4_alerts(
     cases: list[dict[str, Any]] = []
     bt_over_count = 0
     tk_over_count = 0
+
+    # Nạp ánh xạ Đội Trưởng từ Sheet Nhân sự 17QLc9... GID 32204814 (khi chạy thực tế, có cache sẵn)
+    ns_by_block: dict[str, dict[str, Any]] = {}
+    hr_map: dict[str, dict[str, Any]] = {}
+    if bt_rows_override is None:
+        try:
+            from modules import dashboard_ops_service
+            ns_by_block, hr_map, _, _ = dashboard_ops_service._load_hr_directory(branch=branch, force=False)
+        except Exception as exc:
+            log.debug("Không tra được Đội trưởng từ Sheet Nhân sự cho TH4: %s", exc)
+
+    def _resolve_doi_truong_th4(d_row: dict[str, Any], ns_code: str, blk: str) -> str:
+        direct = _pick_dict_field(d_row, ("Đội trưởng", "Đội Trưởng", "Họ tên Đội trưởng", "doi_truong"))
+        if direct:
+            return direct
+        ns_u = str(ns_code or "").strip().upper()
+        if ns_u and ns_u in hr_map and hr_map[ns_u].get("truong"):
+            return str(hr_map[ns_u]["truong"])
+        if blk and blk in ns_by_block and ns_by_block[blk].get("truong"):
+            return str(ns_by_block[blk]["truong"])
+        return ""
 
     def _scope_allows(doi_tac: str, block_primary: str, block_alt: str) -> bool:
         if partners_filter and strip_accents(doi_tac) not in partners_filter:
@@ -1774,6 +1802,9 @@ def evaluate_th4_alerts(
         has_note = bool(
             _pick_dict_field(d, ("Ghi Chú CC", "Ghi chú CC", "Ghi Chú KTV Gần Nhất", "Ghi chú KTV"))
         )
+        ten_kh = _pick_dict_field(d, ("Tên đầy đủ", "Tên KH", "Tên Khách Hàng", "Khách Hàng"))
+        loai_gd = _pick_dict_field(d, ("TTSCBĐ 1", "TTSCBĐ", "Tình trạng", "Loại checklist")) or "Sự cố bảo trì"
+        doi_truong = _resolve_doi_truong_th4(d, nhan_su, block_disp)
         bt_over_count += 1
         cases.append({
             "case_key": f"TH4|BT|{so_hd.upper()}|{tg_tao}",
@@ -1781,8 +1812,11 @@ def evaluate_th4_alerts(
             "ticket_kind": "BT",
             "ticket_label": f"BT >{int(bt_threshold)}H",
             "so_hd": so_hd,
+            "ten_kh": ten_kh,
             "doi_tac": doi_tac,
+            "doi_truong": doi_truong,
             "block": block_disp,
+            "loai_gd": loai_gd,
             "nhan_su": nhan_su,
             "staff_display_name": str(mention.get("staffDisplayName") or ""),
             "is_unassigned": is_unassigned,
@@ -1790,6 +1824,7 @@ def evaluate_th4_alerts(
             "ton_hours": ton_hrs,
             "has_note": has_note,
             "note_label": "Đã có note" if has_note else "Chưa note",
+            "note_status": "Có Thông Tin" if has_note else "Chưa có Thông Tin",
             "status_label": f"Bảo Trì tồn {_fmt_hours_short(ton_hrs)} (> {int(bt_threshold)}H)",
             "stage": "overdue",
             "mention": mention,
@@ -1835,6 +1870,9 @@ def evaluate_th4_alerts(
         has_note = bool(
             _pick_dict_field(d, ("Ghi chú triển khai TIN/PNC", "Ghi chú triển khai", "Ghi chú"))
         )
+        ten_kh = _pick_dict_field(d, ("Tên KH", "Tên Khách Hàng", "Khách Hàng", "Tên đầy đủ"))
+        loai_gd = _pick_dict_field(d, ("Loại triển khai", "Loại giao dịch", "Đơn hàng & Dịch Vụ")) or "Triển khai mới"
+        doi_truong = _resolve_doi_truong_th4(d, nhan_su, block_disp)
         tk_over_count += 1
         cases.append({
             "case_key": f"TH4|TK|{so_hd.upper()}|{tg_tao}",
@@ -1842,8 +1880,11 @@ def evaluate_th4_alerts(
             "ticket_kind": "TK",
             "ticket_label": f"TK >{int(tk_threshold)}H",
             "so_hd": so_hd,
+            "ten_kh": ten_kh,
             "doi_tac": doi_tac,
+            "doi_truong": doi_truong,
             "block": block_disp,
+            "loai_gd": loai_gd,
             "nhan_su": nhan_su,
             "staff_display_name": str(mention.get("staffDisplayName") or ""),
             "is_unassigned": is_unassigned,
@@ -1851,6 +1892,7 @@ def evaluate_th4_alerts(
             "ton_hours": ton_hrs,
             "has_note": has_note,
             "note_label": "Đã có note" if has_note else "Chưa note",
+            "note_status": "Có ghi chú" if has_note else "Chưa ghi chú",
             "status_label": f"Triển Khai tồn {_fmt_hours_short(ton_hrs)} (> {int(tk_threshold)}H)",
             "stage": "overdue",
             "mention": mention,
@@ -1870,6 +1912,30 @@ def evaluate_th4_alerts(
         latest_updated_dt=latest_dt,
     )
 
+    image_preview: dict[str, Any] | None = None
+    image_pages_count = 0
+    if include_image_preview and cases and cfg.get("th4_send_as_image", True):
+        img_batches = build_th4_image_batches(
+            cases,
+            now,
+            cfg,
+            trigger_label=trigger_label,
+            latest_updated_dt=latest_dt,
+        )
+        image_pages_count = len(img_batches)
+        if img_batches:
+            first = img_batches[0]
+            image_preview = {
+                "imageDataUrl": f"data:image/png;base64,{first['imageBase64']}",
+                "width": first["width"],
+                "height": first["height"],
+                "bytes": first["bytes"],
+                "caption": first["caption"],
+                "mentions": first["mentions"],
+                "pagesCount": image_pages_count,
+                "caseCount": first["caseCount"],
+            }
+
     return {
         "summary": {
             "total": len(cases),
@@ -1878,7 +1944,8 @@ def evaluate_th4_alerts(
             "bt_hours": int(bt_threshold),
             "tk_hours": int(tk_threshold),
             "staff_count": staff_count,
-            "messages_count": len(messages),
+            "messages_count": image_pages_count if (cases and cfg.get("th4_send_as_image", True)) else len(messages),
+            "send_as_image": bool(cfg.get("th4_send_as_image", True)),
         },
         "meta": {
             "branch": branch,
@@ -1888,6 +1955,7 @@ def evaluate_th4_alerts(
         },
         "cases": cases,
         "messages": messages,
+        "imagePreview": image_preview,
     }
 
 
@@ -2041,6 +2109,478 @@ def build_th4_alert_messages(
         })
 
     return messages, total_staff
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  TH 4 DẠNG ẢNH PNG BẢNG TỒN (GIỐNG TỒN TK - BT, BỎ CỘT XEM CHI TIẾT)
+# ─────────────────────────────────────────────────────────────────────────────
+def _th4_load_font(size: int, weight: str = "regular") -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    win_fonts = os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts")
+    candidates_map = {
+        "bold": ["segoeuib.ttf", "arialbd.ttf", "tahomabd.ttf", "DejaVuSans-Bold.ttf"],
+        "semibold": ["seguisb.ttf", "segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"],
+        "regular": ["segoeui.ttf", "arial.ttf", "tahoma.ttf", "DejaVuSans.ttf"],
+    }
+    for fname in candidates_map.get(weight, candidates_map["regular"]):
+        for base in (win_fonts, "/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/truetype/liberation"):
+            fpath = os.path.join(base, fname)
+            if os.path.isfile(fpath):
+                try:
+                    return ImageFont.truetype(fpath, size=size)
+                except Exception:
+                    continue
+    return ImageFont.load_default()
+
+
+def _th4_text_size(draw: ImageDraw.ImageDraw, text: str, font: Any) -> tuple[int, int]:
+    bbox = draw.textbbox((0, 0), text, font=font)
+    return int(bbox[2] - bbox[0]), int(bbox[3] - bbox[1])
+
+
+def _th4_truncate(draw: ImageDraw.ImageDraw, text: str, font: Any, max_w: int) -> str:
+    s = str(text or "")
+    if not s:
+        return ""
+    w, _ = _th4_text_size(draw, s, font)
+    if w <= max_w:
+        return s
+    ell = "…"
+    lo, hi = 0, len(s)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        tw, _ = _th4_text_size(draw, s[:mid] + ell, font)
+        if tw <= max_w:
+            lo = mid
+        else:
+            hi = mid - 1
+    return (s[:lo] + ell) if lo > 0 else ell
+
+
+def _th4_draw_pill(
+    draw: ImageDraw.ImageDraw,
+    x: int,
+    y: int,
+    text: str,
+    font: Any,
+    bg: str,
+    fg: str,
+    border: str | None = None,
+    pad_x: int = 10,
+    pad_y: int = 4,
+    radius: int = 6,
+) -> tuple[int, int]:
+    bbox = draw.textbbox((0, 0), text, font=font)
+    tw = int(bbox[2] - bbox[0])
+    th = int(bbox[3] - bbox[1])
+    w = tw + pad_x * 2
+    h = th + pad_y * 2
+    draw.rounded_rectangle((x, y, x + w, y + h), radius=radius, fill=bg, outline=border, width=1 if border else 0)
+    draw.text((x + pad_x - bbox[0], y + pad_y - bbox[1]), text, font=font, fill=fg)
+    return w, h
+
+
+def _th4_draw_cell(
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    text: str,
+    font: Any,
+    fill: str,
+    align: str = "left",
+    pad_x: int = 12,
+) -> None:
+    x0, y0, x1, y1 = box
+    avail_w = max(12, (x1 - x0) - 2 * pad_x)
+    s = _th4_truncate(draw, text, font, avail_w)
+    bbox = draw.textbbox((0, 0), s, font=font)
+    tw = int(bbox[2] - bbox[0])
+    th = int(bbox[3] - bbox[1])
+    ty = y0 + (y1 - y0 - th) // 2 - bbox[1]
+    if align == "left":
+        tx = x0 + pad_x - bbox[0]
+    elif align == "right":
+        tx = x1 - pad_x - tw - bbox[0]
+    else:
+        tx = x0 + (x1 - x0 - tw) // 2 - bbox[0]
+    draw.text((tx, ty), s, font=font, fill=fill)
+
+
+def _th4_draw_two_line(
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    top_text: str,
+    top_font: Any,
+    top_fill: str,
+    bot_text: str,
+    bot_font: Any,
+    bot_fill: str,
+    pad_x: int = 12,
+    gap: int = 4,
+) -> None:
+    x0, y0, x1, y1 = box
+    avail_w = max(12, (x1 - x0) - 2 * pad_x)
+    s1 = _th4_truncate(draw, top_text, top_font, avail_w)
+    s2 = _th4_truncate(draw, bot_text, bot_font, avail_w)
+    b1 = draw.textbbox((0, 0), s1, font=top_font)
+    b2 = draw.textbbox((0, 0), s2, font=bot_font)
+    h1 = int(b1[3] - b1[1])
+    h2 = int(b2[3] - b2[1])
+    if not s2:
+        ty = y0 + (y1 - y0 - h1) // 2 - b1[1]
+        draw.text((x0 + pad_x - b1[0], ty), s1, font=top_font, fill=top_fill)
+        return
+    total_h = h1 + gap + h2
+    sy = y0 + (y1 - y0 - total_h) // 2
+    draw.text((x0 + pad_x - b1[0], sy - b1[1]), s1, font=top_font, fill=top_fill)
+    draw.text((x0 + pad_x - b2[0], sy + h1 + gap - b2[1]), s2, font=bot_font, fill=bot_fill)
+
+
+def render_th4_ton_table_image(
+    cases_page: list[dict[str, Any]],
+    now_dt: datetime,
+    cfg: dict[str, Any],
+    *,
+    start_stt: int = 1,
+    total_all: int | None = None,
+    total_bt: int | None = None,
+    total_tk: int | None = None,
+    part_idx: int = 0,
+    total_parts: int = 1,
+    trigger_label: str = "",
+    latest_updated_dt: datetime | None = None,
+) -> tuple[bytes, int, int]:
+    """
+    Render ảnh PNG danh sách tồn BT >24H & TK >72H chuẩn giao diện Dashboard Tồn TK - BT
+    (8 cột: STT, Loại, Số HĐ (SHD), Tên Khách Hàng, Block / Đội Trưởng,
+    Loại Giao Dịch / Tình Trạng, Thời Gian Tồn, Trạng Thái Ghi Chú — KHÔNG có cột Xem Chi Tiết).
+    """
+    W = 1680
+    PAD = 24
+    INNER_W = W - PAD * 2  # 1632px
+
+    bt_h = int(cfg.get("th4_bt_hours", 24))
+    tk_h = int(cfg.get("th4_tk_hours", 72))
+    branch = str(cfg.get("branch") or "SG01")
+    tot_all = total_all if total_all is not None else len(cases_page)
+    tot_bt = total_bt if total_bt is not None else sum(1 for c in cases_page if c.get("ticket_kind") == "BT")
+    tot_tk = total_tk if total_tk is not None else sum(1 for c in cases_page if c.get("ticket_kind") == "TK")
+
+    HEADER_H = 64
+    TBL_HDR_H = 44
+    ROW_H = 54
+    GAP = 14
+    body_rows = max(1, len(cases_page))
+    TBL_H = TBL_HDR_H + body_rows * ROW_H + 4
+    H = PAD + HEADER_H + GAP + TBL_H + PAD
+
+    img = Image.new("RGB", (W, H), "#f8fafc")
+    draw = ImageDraw.Draw(img)
+
+    f_h1 = _th4_load_font(19, "bold")
+    f_sub = _th4_load_font(12, "regular")
+    f_badge = _th4_load_font(12, "bold")
+    f_th = _th4_load_font(13, "bold")
+    f_cell = _th4_load_font(13, "regular")
+    f_cell_b = _th4_load_font(13, "bold")
+    f_small = _th4_load_font(12, "regular")
+
+    y = PAD
+
+    # ── 1. HEADER BANNER ─────────────────────────────────────────────────────
+    draw.rounded_rectangle((PAD, y, W - PAD, y + HEADER_H), radius=12, fill="#0f172a")
+    draw.rounded_rectangle((PAD, y, PAD + 8, y + HEADER_H), radius=4, fill="#e11d48")
+
+    part_tag = f"  ({part_idx + 1}/{total_parts})" if total_parts > 1 else ""
+    title_txt = f"DANH SÁCH TỒN QUÁ HẠN — BẢO TRÌ >{bt_h}H & TRIỂN KHAI >{tk_h}H{part_tag}"
+    draw.text((PAD + 22, y + 11), title_txt, font=f_h1, fill="#ffffff")
+
+    dot_lbl = trigger_label or f"Đợt {now_dt.strftime('%H:%M')}"
+    upd_str = latest_updated_dt.astimezone(VN_TZ).strftime("%H:%M %d/%m/%Y") if latest_updated_dt else now_dt.strftime("%H:%M %d/%m/%Y")
+    sub_txt = f"Chi nhánh: {branch}  ·  {dot_lbl} ({now_dt.strftime('%d/%m/%Y')})  ·  Dữ liệu lúc: {upd_str}"
+    draw.text((PAD + 22, y + 39), _th4_truncate(draw, sub_txt, f_sub, 980), font=f_sub, fill="#cbd5e1")
+
+    # Right summary pills
+    pills = [
+        (f"Tổng: {tot_all} ca", "#334155", "#f8fafc", "#475569"),
+        (f"TK >{tk_h}H: {tot_tk}", "#1d4ed8", "#ffffff", "#3b82f6"),
+        (f"BT >{bt_h}H: {tot_bt}", "#dc2626", "#ffffff", "#f87171"),
+    ]
+    rx = W - PAD - 16
+    for p_txt, p_bg, p_fg, p_bdr in pills:
+        tw, th = _th4_text_size(draw, p_txt, f_badge)
+        pw = tw + 20
+        ph = th + 10
+        rx -= pw
+        _th4_draw_pill(draw, rx, y + (HEADER_H - ph) // 2, p_txt, f_badge, p_bg, p_fg, border=p_bdr, pad_x=10, pad_y=5, radius=8)
+        rx -= 8
+
+    y += HEADER_H + GAP
+
+    # ── 2. BẢNG 8 CỘT GIỐNG DASHBOARD TỒN TK - BT (BỎ CỘT XEM CHI TIẾT) ─────
+    tx0, ty0, tx1, ty1 = PAD, y, W - PAD, y + TBL_H
+    draw.rounded_rectangle((tx0, ty0, tx1, ty1), radius=12, fill="#ffffff", outline="#e2e8f0", width=1)
+
+    # Tổng chiều rộng đúng = 1632px
+    cols = [
+        ("stt", "STT", 54, "center"),
+        ("loai", "Loại", 116, "center"),
+        ("so_hd", "Số HĐ (SHD)", 146, "left"),
+        ("ten_kh", "Tên Khách Hàng", 226, "left"),
+        ("block_lead", "Block / Đội Trưởng", 310, "left"),
+        ("loai_gd", "Loại Giao Dịch / Tình Trạng", 420, "left"),
+        ("ton_hrs", "Thời Gian Tồn", 156, "center"),
+        ("note_status", "Trạng Thái Ghi Chú", 204, "center"),
+    ]
+
+    hy0, hy1 = ty0, ty0 + TBL_HDR_H
+    draw.rounded_rectangle((tx0 + 1, hy0 + 1, tx1 - 1, hy1), radius=11, fill="#f1f5f9")
+    draw.rectangle((tx0 + 1, hy1 - 12, tx1 - 1, hy1), fill="#f1f5f9")
+    cx = tx0
+    for _, col_lbl, col_w, align in cols:
+        _th4_draw_cell(draw, (cx, hy0, cx + col_w, hy1), col_lbl, f_th, "#334155", align=align, pad_x=12)
+        cx += col_w
+    draw.line((tx0, hy1, tx1, hy1), fill="#cbd5e1", width=1)
+
+    ry = hy1
+    for idx, c in enumerate(cases_page):
+        ry0, ry1 = ry, ry + ROW_H
+        row_bg = "#ffffff" if idx % 2 == 0 else "#f8fafc"
+        draw.rectangle((tx0 + 1, ry0, tx1 - 1, ry1), fill=row_bg)
+
+        is_bt = c.get("ticket_kind") == "BT"
+        cx = tx0
+        for key, _, col_w, align in cols:
+            box = (cx, ry0, cx + col_w, ry1)
+            if key == "stt":
+                _th4_draw_cell(draw, box, str(start_stt + idx), f_cell, "#64748b", align="center")
+            elif key == "loai":
+                lbl = "Bảo Trì" if is_bt else "Triển Khai"
+                tw, th = _th4_text_size(draw, lbl, f_badge)
+                pw, ph = tw + 20, th + 10
+                _th4_draw_pill(
+                    draw,
+                    cx + (col_w - pw) // 2,
+                    ry0 + (ROW_H - ph) // 2,
+                    lbl,
+                    f_badge,
+                    "#ffedd5" if is_bt else "#dbeafe",
+                    "#c2410c" if is_bt else "#1d4ed8",
+                    border="#fed7aa" if is_bt else "#bfdbfe",
+                    pad_x=10,
+                    pad_y=5,
+                    radius=7,
+                )
+            elif key == "so_hd":
+                _th4_draw_cell(draw, box, str(c.get("so_hd") or "-"), f_cell_b, "#2563eb", align="left", pad_x=12)
+            elif key == "ten_kh":
+                _th4_draw_cell(draw, box, str(c.get("ten_kh") or "-"), f_cell_b, "#0f172a", align="left", pad_x=12)
+            elif key == "block_lead":
+                blk = str(c.get("block") or "-")
+                dt_name = str(c.get("doi_truong") or "").strip()
+                ns_acc = str(c.get("nhan_su") or "").strip()
+                staff_nm = str(c.get("staff_display_name") or "").strip()
+                if dt_name and ns_acc:
+                    bot_s = f"{dt_name} ({ns_acc})"
+                elif dt_name:
+                    bot_s = dt_name
+                elif staff_nm and ns_acc and staff_nm.lower() != ns_acc.lower():
+                    bot_s = f"{staff_nm} ({ns_acc})"
+                elif ns_acc:
+                    bot_s = ns_acc
+                else:
+                    bot_s = "Chưa phân công"
+                _th4_draw_two_line(draw, box, blk, f_cell_b, "#0f172a", bot_s, f_small, "#64748b", pad_x=12)
+            elif key == "loai_gd":
+                _th4_draw_cell(draw, box, str(c.get("loai_gd") or "-"), f_cell, "#475569", align="left", pad_x=12)
+            elif key == "ton_hrs":
+                hrs_val = float(c.get("ton_hours") or 0.0)
+                hrs_lbl = f"{hrs_val:.1f} Giờ"
+                tw, th = _th4_text_size(draw, hrs_lbl, f_badge)
+                pw, ph = tw + 22, th + 10
+                _th4_draw_pill(
+                    draw,
+                    cx + (col_w - pw) // 2,
+                    ry0 + (ROW_H - ph) // 2,
+                    hrs_lbl,
+                    f_badge,
+                    "#fee2e2",
+                    "#dc2626",
+                    border="#fecaca",
+                    pad_x=11,
+                    pad_y=5,
+                    radius=7,
+                )
+            elif key == "note_status":
+                has_n = bool(c.get("has_note"))
+                n_lbl = str(c.get("note_status") or ("Có Thông Tin" if has_n else "Chưa có Thông Tin"))
+                tw, th = _th4_text_size(draw, n_lbl, f_badge)
+                pw, ph = tw + 20, th + 10
+                _th4_draw_pill(
+                    draw,
+                    cx + (col_w - pw) // 2,
+                    ry0 + (ROW_H - ph) // 2,
+                    n_lbl,
+                    f_badge,
+                    "#ecfdf5" if has_n else "#fff7ed",
+                    "#047857" if has_n else "#c2410c",
+                    border="#6ee7b7" if has_n else "#fdba74",
+                    pad_x=10,
+                    pad_y=5,
+                    radius=7,
+                )
+            cx += col_w
+
+        draw.line((tx0 + 1, ry1, tx1 - 1, ry1), fill="#e2e8f0", width=1)
+        ry = ry1
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    return buf.getvalue(), W, H
+
+
+def build_th4_image_caption(
+    cases_page: list[dict[str, Any]],
+    now_dt: datetime,
+    cfg: dict[str, Any],
+    *,
+    total_all: int,
+    total_bt: int,
+    total_tk: int,
+    part_idx: int = 0,
+    total_parts: int = 1,
+    trigger_label: str = "",
+    latest_updated_dt: datetime | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Dựng caption ngắn gọn kèm @tag từng KTV (chính xác offset UTF-16) đi kèm ảnh bảng Tồn TH 4."""
+    groups_map: dict[tuple[str, str, bool, str], dict[str, Any]] = {}
+    for c in cases_page:
+        m = c.get("mention") or {}
+        uid = str(m.get("uid") or "")
+        disp = str(m.get("displayName") or cfg.get("fallback_zalo_name") or "Phong Nguyễn")
+        is_unassigned = bool(c.get("is_unassigned"))
+        is_fallback = bool(m.get("isFallback"))
+        staff_tag = "chưa phân công" if is_unassigned else (
+            str(c.get("staff_display_name") or c.get("nhan_su") or "").strip() if is_fallback else ""
+        )
+        gkey = (uid, disp, is_unassigned, strip_accents(staff_tag))
+        if gkey not in groups_map:
+            groups_map[gkey] = {
+                "uid": uid,
+                "displayName": disp,
+                "isUnassigned": is_unassigned,
+                "staffTag": staff_tag,
+                "bt": 0,
+                "tk": 0,
+            }
+        if c.get("ticket_kind") == "BT":
+            groups_map[gkey]["bt"] += 1
+        else:
+            groups_map[gkey]["tk"] += 1
+
+    staff_groups = sorted(
+        groups_map.values(),
+        key=lambda g: (1 if g["isUnassigned"] else 0, -(g["bt"] + g["tk"]), strip_accents(g["displayName"])),
+    )
+
+    branch_label = str(cfg.get("branch") or "SG01")
+    bt_h = int(cfg.get("th4_bt_hours", 24))
+    tk_h = int(cfg.get("th4_tk_hours", 72))
+    dot_label = trigger_label or f"Đợt {now_dt.strftime('%H:%M')}"
+    day_dm = now_dt.strftime("%d/%m")
+    part_tag = f" ({part_idx + 1}/{total_parts})" if total_parts > 1 else ""
+
+    b = _ZaloMessageBuilder()
+    b.append(f"🚨 [TỒN QUÁ HẠN | BT >{bt_h}H & TK >{tk_h}H] {branch_label} · {dot_label} ({day_dm}){part_tag}\n")
+    b.append(
+        f"📊 Tổng hợp: {total_all} ca quá hạn ({total_bt} Bảo Trì >{bt_h}H · {total_tk} Triển Khai >{tk_h}H) · {len(staff_groups)} nhân sự\n"
+    )
+    if latest_updated_dt is not None:
+        b.append(f"🕒 Dữ liệu cập nhật lúc: {latest_updated_dt.astimezone(VN_TZ).strftime('%H:%M %d/%m')}\n")
+
+    b.append("👤 Nhân sự xử lý: ")
+    for i, g in enumerate(staff_groups):
+        if i > 0:
+            b.append(" · ")
+        if b._utf16_pos > 1750:
+            b.append(f"... và {len(staff_groups) - i} KTV khác")
+            break
+        b.add_mention(g["uid"], g["displayName"])
+        if g["staffTag"]:
+            b.append(f" [{g['staffTag']}]")
+        cnt_parts = []
+        if g["bt"]:
+            cnt_parts.append(f"{g['bt']} BT")
+        if g["tk"]:
+            cnt_parts.append(f"{g['tk']} TK")
+        b.append(f" ({' + '.join(cnt_parts)})")
+
+    b.append("\n👉 Chi tiết từng hợp đồng trong ảnh đính kèm, yêu cầu các KTV ưu tiên xử lý dứt điểm!")
+    return b.build_text(), b.mentions
+
+
+def build_th4_image_batches(
+    cases: list[dict[str, Any]],
+    now_dt: datetime,
+    cfg: dict[str, Any],
+    *,
+    trigger_label: str = "",
+    latest_updated_dt: datetime | None = None,
+    max_rows_per_image: int = 60,
+) -> list[dict[str, Any]]:
+    """Tạo danh sách gói ảnh PNG + caption có @tag KTV (chia tối đa 60 dòng/ảnh để luôn sắc nét trên điện thoại)."""
+    if not cases:
+        return []
+    total_all = len(cases)
+    total_bt = sum(1 for c in cases if c.get("ticket_kind") == "BT")
+    total_tk = sum(1 for c in cases if c.get("ticket_kind") == "TK")
+    pages = _chunk_list(cases, max_rows_per_image)
+    total_parts = len(pages)
+    stamp = now_dt.strftime("%Y%m%d_%H%M%S")
+    branch_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(cfg.get("branch") or "SG01")).strip("_") or "SG01"
+    bt_h = int(cfg.get("th4_bt_hours", 24))
+    tk_h = int(cfg.get("th4_tk_hours", 72))
+
+    batches: list[dict[str, Any]] = []
+    start_stt = 1
+    for p_idx, page_cases in enumerate(pages):
+        png_bytes, width, height = render_th4_ton_table_image(
+            page_cases,
+            now_dt,
+            cfg,
+            start_stt=start_stt,
+            total_all=total_all,
+            total_bt=total_bt,
+            total_tk=total_tk,
+            part_idx=p_idx,
+            total_parts=total_parts,
+            trigger_label=trigger_label,
+            latest_updated_dt=latest_updated_dt,
+        )
+        caption, mentions = build_th4_image_caption(
+            page_cases,
+            now_dt,
+            cfg,
+            total_all=total_all,
+            total_bt=total_bt,
+            total_tk=total_tk,
+            part_idx=p_idx,
+            total_parts=total_parts,
+            trigger_label=trigger_label,
+            latest_updated_dt=latest_updated_dt,
+        )
+        part_tag = f" ({p_idx + 1}/{total_parts})" if total_parts > 1 else ""
+        batches.append({
+            "imageBase64": base64.b64encode(png_bytes).decode("ascii"),
+            "filename": f"th4_ton_qua_han_{branch_slug}_{stamp}_p{p_idx + 1}.png",
+            "width": width,
+            "height": height,
+            "bytes": len(png_bytes),
+            "caption": caption,
+            "mentions": mentions,
+            "caseCount": len(page_cases),
+            "ruleName": f"TH4 - Ảnh Tồn BT >{bt_h}H & TK >{tk_h}H{part_tag}",
+        })
+        start_stt += len(page_cases)
+    return batches
 
 
 def commit_sent_messages_to_state(
@@ -2363,6 +2903,7 @@ def run_th4_alert_cycle(
         else:
             trig_label = f"Đợt {now.strftime('%H:%M')}"
 
+        send_as_image = bool(cfg.get("th4_send_as_image", True))
         th4_res = evaluate_th4_alerts(
             cfg_override=cfg,
             member_ctx=member_ctx,
@@ -2370,7 +2911,9 @@ def run_th4_alert_cycle(
             tk_rows_override=tk_rows_override,
             now_dt=now,
             trigger_label=trig_label,
+            include_image_preview=not send_as_image,
         )
+        cases = th4_res["cases"]
         messages = th4_res["messages"]
         meta = th4_res["meta"]
         now_iso = now.isoformat()
@@ -2392,7 +2935,7 @@ def run_th4_alert_cycle(
                 save_th4_state(th4_state, now_dt=now)
 
         # 0 ca BT >24H & 0 ca TK >72H -> bỏ qua, KHÔNG gửi tin vào nhóm
-        if not messages:
+        if not cases or not messages:
             if not effective_dry_run:
                 _persist_th4_trigger_state()
             _last_run_meta.update({
@@ -2405,6 +2948,7 @@ def run_th4_alert_cycle(
                 "ok": True,
                 "dryRun": effective_dry_run,
                 "sent": 0,
+                "sendMode": "image" if send_as_image else "text",
                 "skipped": "NO_OVERDUE_CASES",
                 "message": f"Không có ca Tồn BT >{cfg['th4_bt_hours']}H hoặc Tồn TK >{cfg['th4_tk_hours']}H — bỏ qua không gửi tin.",
                 "th4": th4_res,
@@ -2413,27 +2957,82 @@ def run_th4_alert_cycle(
         if _sidecar_caller is None:
             return 503, {"ok": False, "error": "Sidecar Zalo chưa sẵn sàng."}
 
-        batch_payload = {
-            "groupId": meta.get("targetGroupId") or "",
-            "groupName": meta.get("targetGroupName") or "",
-            "trigger": trigger,
-            "mailType": "ton_bao_tri",
-            "dryRun": effective_dry_run,
-            "messages": [
-                {
-                    "msg": m["msg"],
-                    "styles": m["styles"],
-                    "mentions": m["mentions"],
-                    "urgency": m["urgency"],
-                    "caseCount": m["caseCount"],
-                    "ruleName": m["ruleName"],
+        if send_as_image:
+            latest_dt = _parse_iso_datetime(str(meta.get("latestUpdatedAt") or ""))
+            img_batches = build_th4_image_batches(
+                cases,
+                now,
+                cfg,
+                trigger_label=trig_label,
+                latest_updated_dt=latest_dt,
+            )
+            if img_batches:
+                first_img = img_batches[0]
+                th4_res["imagePreview"] = {
+                    "imageDataUrl": f"data:image/png;base64,{first_img['imageBase64']}",
+                    "width": first_img["width"],
+                    "height": first_img["height"],
+                    "bytes": first_img["bytes"],
+                    "caption": first_img["caption"],
+                    "mentions": first_img["mentions"],
+                    "pagesCount": len(img_batches),
+                    "caseCount": first_img["caseCount"],
                 }
-                for m in messages
-            ],
-        }
-        status_code, send_res = _sidecar_caller("POST", "/internal/send-batch", batch_payload, 120.0)
-        sent_count = int(send_res.get("sent", 0)) if isinstance(send_res, dict) else 0
-        ok_send = status_code == 200 and bool((send_res or {}).get("ok", False))
+                th4_res["summary"]["messages_count"] = len(img_batches)
+
+            status_code = 200
+            send_res: dict[str, Any] = {"ok": True, "sent": 0}
+            sent_count = 0
+            all_ok = len(img_batches) > 0
+            for idx_b, b in enumerate(img_batches):
+                img_payload = {
+                    "groupId": meta.get("targetGroupId") or "",
+                    "groupName": meta.get("targetGroupName") or "",
+                    "msg": b["caption"],
+                    "mentions": b["mentions"],
+                    "imageBase64": b["imageBase64"],
+                    "filename": b["filename"],
+                    "width": b["width"],
+                    "height": b["height"],
+                    "trigger": trigger,
+                    "mailType": "ton_bao_tri",
+                    "ruleName": b["ruleName"],
+                    "caseCount": b["caseCount"],
+                    "dryRun": effective_dry_run,
+                }
+                status_code, res_item = _sidecar_caller("POST", "/internal/send-image", img_payload, 90.0)
+                send_res = res_item if isinstance(res_item, dict) else {"ok": False, "error": f"HTTP {status_code}"}
+                if status_code == 200 and bool(send_res.get("ok", False)):
+                    if not effective_dry_run:
+                        sent_count += max(1, int(send_res.get("sent") or 0))
+                    if idx_b + 1 < len(img_batches) and not effective_dry_run:
+                        time.sleep(0.8)
+                else:
+                    all_ok = False
+                    break
+            ok_send = all_ok
+        else:
+            batch_payload = {
+                "groupId": meta.get("targetGroupId") or "",
+                "groupName": meta.get("targetGroupName") or "",
+                "trigger": trigger,
+                "mailType": "ton_bao_tri",
+                "dryRun": effective_dry_run,
+                "messages": [
+                    {
+                        "msg": m["msg"],
+                        "styles": m["styles"],
+                        "mentions": m["mentions"],
+                        "urgency": m["urgency"],
+                        "caseCount": m["caseCount"],
+                        "ruleName": m["ruleName"],
+                    }
+                    for m in messages
+                ],
+            }
+            status_code, send_res = _sidecar_caller("POST", "/internal/send-batch", batch_payload, 120.0)
+            sent_count = int(send_res.get("sent", 0)) if isinstance(send_res, dict) else 0
+            ok_send = status_code == 200 and bool((send_res or {}).get("ok", False))
 
         if ok_send and not effective_dry_run:
             _persist_th4_trigger_state()
@@ -2449,6 +3048,7 @@ def run_th4_alert_cycle(
             "ok": ok_send,
             "dryRun": effective_dry_run,
             "sent": sent_count,
+            "sendMode": "image" if send_as_image else "text",
             "sentAt": (send_res or {}).get("sentAt") if isinstance(send_res, dict) else None,
             "error": (send_res or {}).get("error") if not ok_send and isinstance(send_res, dict) else None,
             "th4": th4_res,

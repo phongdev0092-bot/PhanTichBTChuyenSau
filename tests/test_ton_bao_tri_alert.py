@@ -676,6 +676,107 @@ class TestTonBaoTriAlertEngine(unittest.TestCase):
             self.assertTrue(bool(ton.load_th4_state().get("last_interval_sent_at")))
             self.assertEqual(len(calls), 3)
 
+    def test_10_th4_image_render_and_send_image_with_mentions(self):
+        # 1) Mặc định th4_send_as_image=True -> evaluate_th4_alerts trả về imagePreview PNG 8 cột hợp lệ
+        bt_rows = [
+            _make_row(
+                "SGH489937",
+                doi_tac="DT-A",
+                block="Phuong Phuoc Long-002",
+                nhan_su="an.nm",
+                tg_tao="24/11/2026 06:00:00",
+            ),
+        ]
+        bt_rows[0]["data"]["Tên đầy đủ"] = "Tran Van Binh"
+        bt_rows[0]["data"]["Đội trưởng"] = "Nguyễn Hồng Phong"
+        bt_rows[0]["data"]["TTSCBĐ 1"] = "Lỗi đăng nhập/ đăng ký"
+        bt_rows[0]["data"]["Ghi Chú CC"] = "Đã liên hệ KH"
+
+        tk_rows = [
+            _make_tk_row(
+                "SGHTK777",
+                doi_tac="DT-A",
+                block="Phuong Phuoc Long-002",
+                block_ns="Phuong Phuoc Long-002 - L1",
+                nhan_su="binh.lh",
+                tg_tao_ptc="21/11/2026 08:00:00",
+                ghi_chu="",
+            ),
+        ]
+        tk_rows[0]["data"]["Tên KH"] = "Trịnh Thị Hiến"
+
+        res = ton.evaluate_th4_alerts(
+            cfg_override={"branch": "SG01", "th4_send_as_image": True},
+            member_ctx=self.member_ctx,
+            bt_rows_override=bt_rows,
+            tk_rows_override=tk_rows,
+            now_dt=self.now,
+            trigger_label="Đợt 17:15",
+        )
+        self.assertTrue(res["summary"]["send_as_image"])
+        img_prev = res.get("imagePreview")
+        self.assertIsNotNone(img_prev)
+        self.assertTrue(img_prev["imageDataUrl"].startswith("data:image/png;base64,"))
+        self.assertEqual(img_prev["width"], 1680)
+        self.assertGreater(img_prev["height"], 200)
+        self.assertEqual(img_prev["pagesCount"], 1)
+        self.assertEqual(img_prev["caseCount"], 2)
+
+        # Kiểm tra độ lệch UTF-16 chính xác của @mentions trên caption ảnh
+        caption = img_prev["caption"]
+        self.assertEqual(len(img_prev["mentions"]), 2)
+        for ment in img_prev["mentions"]:
+            sliced = _utf16_slice(caption, ment["pos"], ment["len"])
+            self.assertTrue(sliced.startswith("@"), f"TH4 image caption mention lệch UTF-16: {sliced!r}")
+            self.assertIn(ment["uid"], ("100000001", "100000002"))
+
+        # Kiểm tra byte PNG đầu chuẩn
+        png_bytes, w, h = ton.render_th4_ton_table_image(res["cases"], self.now, ton.load_ton_config())
+        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(w, 1680)
+        self.assertGreater(h, 200)
+
+        # 2) run_th4_alert_cycle với th4_send_as_image=True gọi /internal/send-image kèm imageBase64 + mentions
+        calls: list[dict] = []
+
+        def _fake_sidecar(method, path, body, timeout):
+            calls.append({"method": method, "path": path, "body": body})
+            return 200, {"ok": True, "sent": 1}
+
+        with patch.object(ton, "_sidecar_caller", _fake_sidecar):
+            code_img, res_img = ton.run_th4_alert_cycle(
+                trigger="th4_manual",
+                dry_run_override=False,
+                cfg_override={"th4_send_as_image": True},
+                bt_rows_override=bt_rows,
+                tk_rows_override=tk_rows,
+                member_ctx_override=self.member_ctx,
+                now_dt=self.now,
+            )
+            self.assertEqual(code_img, 200)
+            self.assertTrue(res_img["ok"])
+            self.assertEqual(res_img["sendMode"], "image")
+            self.assertEqual(res_img["sent"], 1)
+            self.assertEqual(calls[0]["path"], "/internal/send-image")
+            self.assertTrue(bool(calls[0]["body"].get("imageBase64")))
+            self.assertEqual(len(calls[0]["body"].get("mentions") or []), 2)
+
+            # 3) Tắt th4_send_as_image=False -> quay về /internal/send-batch dạng văn bản Kiểu A
+            code_txt, res_txt = ton.run_th4_alert_cycle(
+                trigger="th4_manual",
+                dry_run_override=False,
+                cfg_override={"th4_send_as_image": False},
+                bt_rows_override=bt_rows,
+                tk_rows_override=tk_rows,
+                member_ctx_override=self.member_ctx,
+                now_dt=self.now,
+            )
+            self.assertEqual(code_txt, 200)
+            self.assertTrue(res_txt["ok"])
+            self.assertEqual(res_txt["sendMode"], "text")
+            self.assertEqual(calls[1]["path"], "/internal/send-batch")
+            self.assertEqual(len(calls[1]["body"].get("messages") or []), 1)
+
 
 class TestTonBaoTriAlertApi(unittest.TestCase):
     def setUp(self):
