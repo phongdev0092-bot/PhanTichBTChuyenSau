@@ -1280,28 +1280,121 @@ for (var i = 0; i < els.length; i++) {
 return false;
 """
 
+_KPI_SCROLL_TOP_JS = """
+try {
+  window.scrollTo(0, 0);
+  if (document.documentElement) document.documentElement.scrollTop = 0;
+  if (document.body) document.body.scrollTop = 0;
+  var all = document.querySelectorAll('div, main, section, .k-content, .tab-content, .content-wrapper');
+  for (var i = 0; i < all.length; i++) {
+    if (all[i].scrollTop > 0) {
+      all[i].scrollTop = 0;
+    }
+  }
+} catch (e) {}
+return false;
+"""
+
 _KPI_CLICK_TOP_TAB_JS = """
 var target = (arguments[0] || '').trim().toUpperCase();
 var norm = function(s){ return (s || '').replace(/\\s+/g, ' ').trim().toUpperCase(); };
-var best = null, bestTop = 1e9;
+var KNOWN_TABS = ['DASHBOARD', 'TRIỂN KHAI', 'TRIEN KHAI', 'BẢO TRÌ', 'BAO TRI', 'PHÂN CÔNG TỐI ƯU', 'CSKH MỞ RỘNG'];
+
+// Luôn cuộn frame về đầu trang trước khi tìm tab (tránh r.top âm sau khi TK/BT cuộn xuống nút Xuất Excel)
+try {
+  window.scrollTo(0, 0);
+  if (document.documentElement) document.documentElement.scrollTop = 0;
+  if (document.body) document.body.scrollTop = 0;
+  document.querySelectorAll('div, main, section, .k-content, .tab-content, .content-wrapper').forEach(function(sc){
+    if (sc.scrollTop > 0) sc.scrollTop = 0;
+  });
+} catch (e) {}
+
+var scrollY = window.pageYOffset || (document.documentElement && document.documentElement.scrollTop) || (document.body && document.body.scrollTop) || 0;
+var cands = [];
 var nodes = document.querySelectorAll('a, button, li, span, div[role="tab"]');
 for (var i = 0; i < nodes.length; i++) {
   var el = nodes[i];
   if (el.offsetWidth === 0 || el.offsetHeight === 0) continue;
+  if (el.children.length > 2) continue;
   var t = norm(el.textContent);
   if (t !== target) continue;
+
   var r = el.getBoundingClientRect();
-  if (r.top < 0 || r.top > 340) continue;
-  if (el.children.length > 2) continue;
-  if (r.top < bestTop) {
-    bestTop = r.top;
-    best = el;
+  var docTop = r.top + scrollY;
+
+  // Nhận diện thanh tab Báo cáo dựa vào các tab anh em (DASHBOARD / TRIỂN KHAI / BẢO TRÌ / ...)
+  var inTabBar = false;
+  var anc = el.parentElement;
+  for (var depth = 0; depth < 4 && anc; depth++, anc = anc.parentElement) {
+    var ancTxt = norm(anc.textContent);
+    var hits = 0;
+    for (var k = 0; k < KNOWN_TABS.length; k++) {
+      if (ancTxt.indexOf(KNOWN_TABS[k]) >= 0) hits++;
+    }
+    if (hits >= 2 && ancTxt.length < 400) {
+      inTabBar = true;
+      break;
+    }
+  }
+
+  // Nếu không nằm trong cụm tab anh em thì chỉ xét vùng phía trên trang (tính theo tọa độ tài liệu, không loại r.top âm)
+  if (!inTabBar && (docTop < -20 || docTop > 420)) continue;
+
+  var tag = (el.tagName || '').toUpperCase();
+  var score = 0;
+  if (inTabBar) score += 1000;
+  if (tag === 'A' || tag === 'BUTTON' || el.getAttribute('role') === 'tab') score += 50;
+  else if (tag === 'LI') score += 20;
+  score -= Math.max(0, docTop) * 0.1;
+
+  cands.push({el: el, score: score, docTop: docTop, inTabBar: inTabBar});
+}
+
+if (!cands.length) return null;
+cands.sort(function(a, b){ return (b.score - a.score) || (a.docTop - b.docTop); });
+var best = cands[0];
+var clickTarget = best.el;
+if (clickTarget.tagName === 'LI' || clickTarget.tagName === 'SPAN') {
+  var innerClickable = clickTarget.querySelector('a, button, [role="tab"]');
+  if (innerClickable && innerClickable.offsetWidth > 0 && innerClickable.offsetHeight > 0) {
+    clickTarget = innerClickable;
   }
 }
-if (!best) return false;
-best.scrollIntoView({block: 'center'});
-best.click();
-return true;
+try { clickTarget.scrollIntoView({block: 'center', inline: 'nearest'}); } catch (e) {}
+clickTarget.click();
+if (clickTarget !== best.el) {
+  try { best.el.click(); } catch (e) {}
+}
+return {ok: true, inTabBar: best.inTabBar, docTop: Math.round(best.docTop), tag: clickTarget.tagName};
+"""
+
+_KPI_VERIFY_TAB_JS = """
+var tab = (arguments[0] || '').trim().toUpperCase();
+var norm = function(s){ return (s || '').replace(/\\s+/g, ' ').trim().toLowerCase(); };
+var markers = [];
+if (tab.indexOf('BẢO TRÌ') >= 0 || tab.indexOf('BAO TRI') >= 0) {
+  markers = ['trung tâm', 'xem theo tg', 'loại bc', 'ttsc ban đầu'];
+} else if (tab.indexOf('TRIỂN KHAI') >= 0 || tab.indexOf('TRIEN KHAI') >= 0) {
+  markers = ['khách hàng của', 'thuộc tính nhân viên', 'loại báo cáo', 'tài khoản siêu tốc'];
+} else {
+  return true;
+}
+var hits = 0;
+var seen = {};
+var all = document.querySelectorAll('label, span, div, td, th, p, b, strong');
+for (var i = 0; i < all.length; i++) {
+  var el = all[i];
+  if (el.offsetWidth === 0 || el.offsetHeight === 0 || el.children.length > 1) continue;
+  var t = norm(el.textContent).replace(/:$/, '');
+  for (var m = 0; m < markers.length; m++) {
+    if (t === markers[m] && !seen[markers[m]]) {
+      seen[markers[m]] = true;
+      hits++;
+    }
+  }
+}
+return hits >= 2;
 """
 
 _KPI_SELECT_DROPDOWN_JS = """
@@ -1322,7 +1415,8 @@ var norm = function(s){
 };
 var targetNorm = norm(optTarget);
 
-// 1. Tìm nhãn khớp trong frame hiện tại (trả về null nếu không có để _walk_frames tiếp tục duyệt iframe con!)
+// 1. Tìm nhãn khớp trong frame hiện tại (dùng tọa độ tài liệu docTop để không lỗi khi trang đã cuộn xuống)
+var scrollY = window.pageYOffset || (document.documentElement && document.documentElement.scrollTop) || (document.body && document.body.scrollTop) || 0;
 var labelEls = [];
 var all = document.querySelectorAll('label, span, div, td, th, p, b, strong');
 for (var i = 0; i < all.length; i++) {
@@ -1330,24 +1424,25 @@ for (var i = 0; i < all.length; i++) {
   if (el.offsetWidth === 0 || el.offsetHeight === 0) continue;
   if (el.children.length > 1) continue;
   var r = el.getBoundingClientRect();
-  if (r.top < 0 || r.top > maxTop) continue;
+  var docTop = r.top + scrollY;
+  if (docTop < -20 || docTop > maxTop) continue;
   var t = norm(el.textContent).replace(/:$/, '');
   for (var j = 0; j < labels.length; j++) {
     if (t === norm(labels[j])) {
-      labelEls.push({el: el, rect: r});
+      labelEls.push({el: el, rect: r, docTop: docTop});
       break;
     }
   }
 }
 if (!labelEls.length) return null;
 
-// Nếu ưu tiên header trên cùng -> lấy label có top nhỏ nhất; ngược lại ưu tiên label bên trong form
-labelEls.sort(function(a, b){ return preferBelow ? (a.rect.top - b.rect.top) : (b.rect.top - a.rect.top); });
+// Nếu ưu tiên header trên cùng -> lấy label có docTop nhỏ nhất; ngược lại ưu tiên label bên trong form
+labelEls.sort(function(a, b){ return preferBelow ? (a.docTop - b.docTop) : (b.docTop - a.docTop); });
 if (!preferBelow && labelEls.length > 1) {
   // Với 'Đối tác' hoặc 'Nhân viên' xuất hiện ở top bar (y < 150): loại top bar khi chọn field trong form
-  var inForm = labelEls.filter(function(x){ return x.rect.top > 150; });
+  var inForm = labelEls.filter(function(x){ return x.docTop > 150; });
   if (inForm.length) labelEls = inForm;
-  labelEls.sort(function(a, b){ return a.rect.top - b.rect.top; });
+  labelEls.sort(function(a, b){ return a.docTop - b.docTop; });
 }
 
 var lbl = labelEls[0];
@@ -1373,7 +1468,8 @@ document.querySelectorAll(wSel).forEach(function(w){
   var vis = (w.offsetWidth > 0 && w.offsetHeight > 0);
   var wr = vis ? w.getBoundingClientRect() : (w.parentElement ? w.parentElement.getBoundingClientRect() : {top:0,left:0,width:0,height:0});
   if (wr.width === 0 || wr.height === 0) return;
-  if (wr.top < 0 || wr.top > maxTop + 110) return;
+  var wDocTop = wr.top + scrollY;
+  if (wDocTop < -20 || wDocTop > maxTop + 110) return;
   widgets.push({el: w, rect: wr});
 });
 
@@ -1812,17 +1908,108 @@ def _kpi_select_dropdown(
     return False, f"Không chọn được '{option_text}' cho '{label_texts[0]}'"
 
 
+def _kpi_ensure_main_window(d) -> None:
+    """Đảm bảo Chrome đang ở cửa sổ chính của Inside và đóng các tab trống phụ (nếu tải Excel mở tab mới)."""
+    try:
+        _accept_alerts(d, timeout=0.4)
+    except Exception:
+        pass
+    try:
+        handles = list(d.window_handles or [])
+        if len(handles) > 1:
+            main_h = handles[0]
+            for h in handles[1:]:
+                try:
+                    d.switch_to.window(h)
+                    cur_u = (d.current_url or "").lower()
+                    if cur_u in ("", "about:blank") or "export" in cur_u or "download" in cur_u:
+                        d.close()
+                except Exception:
+                    pass
+            d.switch_to.window(main_h)
+    except Exception:
+        pass
+
+
+def _kpi_reset_scroll(d) -> None:
+    """Cuộn tất cả frame/container về đầu trang để thanh tab và bộ lọc phía trên luôn trong vùng nhìn thấy."""
+    try:
+        d.switch_to.default_content()
+        _walk_frames(d, lambda drv: drv.execute_script(_KPI_SCROLL_TOP_JS), max_depth=4)
+    except Exception:
+        pass
+
+
+def _kpi_is_tab_active(d, tab_name: str) -> bool:
+    try:
+        d.switch_to.default_content()
+        return bool(_walk_frames(d, lambda drv: drv.execute_script(_KPI_VERIFY_TAB_JS, tab_name), max_depth=4))
+    except Exception:
+        return False
+
+
 def _kpi_click_top_tab(d, tab_name: str, timeout: int = 20) -> bool:
     end = time.time() + timeout
     while time.time() < end:
         _check_cancel()
+        _kpi_ensure_main_window(d)
+        _kpi_reset_scroll(d)
         d.switch_to.default_content()
-        ok = _walk_frames(d, lambda drv: drv.execute_script(_KPI_CLICK_TOP_TAB_JS, tab_name), max_depth=4)
-        if ok:
-            time.sleep(1.8)
-            return True
+        res = _walk_frames(d, lambda drv: drv.execute_script(_KPI_CLICK_TOP_TAB_JS, tab_name), max_depth=4)
+        if res:
+            # Chờ form của tab đích thực sự xuất hiện (tránh click trúng lúc đang tải/overlay)
+            verify_end = min(end, time.time() + 5.0)
+            while time.time() < verify_end:
+                _check_cancel()
+                if _kpi_is_tab_active(d, tab_name):
+                    time.sleep(0.8)
+                    return True
+                time.sleep(0.5)
+            # Nếu vẫn tìm thấy trong thanh tab nhưng Inside chậm tải thêm chút -> chờ idle rồi kiểm tra lại 1 lần nữa
+            _kpi_wait_idle(d, min_seconds=1.2, max_seconds=8.0)
+            if _kpi_is_tab_active(d, tab_name):
+                return True
         time.sleep(0.8)
     return False
+
+
+def _kpi_ensure_report_tab(d, tab_name: str, partner: str, target_key: str, log_fn) -> bool:
+    """
+    Chuyển sang tab Báo cáo (`TRIỂN KHAI` / `BẢO TRÌ`) với cơ chế tự phục hồi:
+    Nếu không tìm thấy/chuyển được (VD iframe bị kẹt hoặc reload sau khi tải Excel trước đó),
+    tự động chụp ảnh chẩn đoán, mở lại Inside New V5 → Báo cáo, chọn lại Đối tác và thử lại.
+    """
+    if _kpi_click_top_tab(d, tab_name, timeout=18):
+        return True
+
+    _shot(d, f"kpi_{target_key}_tab_fail.png")
+    try:
+        cur_url = d.current_url
+        n_win = len(d.window_handles or [])
+    except Exception:
+        cur_url, n_win = "?", 0
+    log_fn(
+        f"⚠️ [{target_key.upper()}] Chưa chuyển được sang tab '{tab_name}' (URL={cur_url}, tabs={n_win}) → "
+        f"tự động mở lại trang Báo cáo & chọn lại Đối tác '{partner}'...",
+        "warning",
+    )
+
+    _kpi_ensure_main_window(d)
+    ok_nav, msg_nav = inside_fpt.navigate_to_bao_cao()
+    log_fn(f"[{target_key.upper()}] Phục hồi Báo cáo: {msg_nav}", "info" if ok_nav else "error")
+    if not ok_nav:
+        return False
+
+    ok_dt, dt_msg = _kpi_select_dropdown(
+        d, ["Đối tác", "Doi tac"], partner, prefer_below=True, max_top=220, timeout=20
+    )
+    if ok_dt:
+        log_fn(f"[{target_key.upper()}] Đã chọn lại Đối tác: {dt_msg}")
+    else:
+        log_fn(f"⚠️ [{target_key.upper()}] {dt_msg}", "warning")
+    time.sleep(1.0)
+
+    return _kpi_click_top_tab(d, tab_name, timeout=20)
 
 
 def _kpi_set_dates(d, d_from: date, d_to: date, timeout: int = 20) -> bool:
@@ -1948,6 +2135,7 @@ def _kpi_export_current_report(
         return "error", f"Hết thời gian chờ tải file Excel {target.upper()}."
 
     log_fn(f"[{target.upper()}] ✅ Đã tải file Excel: {os.path.basename(path)}")
+    _kpi_reset_scroll(d)
     return "ok", path
 
 
@@ -2024,7 +2212,7 @@ def run_auto_import_kpi_reports(
             if t == "tk":
                 _emit_prog("tk", base_pct, "Đang đổ Data Triển Khai (TK) từ Inside...")
                 _emit_log("── [1/TK] Mở tab TRIỂN KHAI → Báo cáo đúng hẹn - đúng hạn (theo Block) ──")
-                if not _kpi_click_top_tab(d, "TRIỂN KHAI"):
+                if not _kpi_ensure_report_tab(d, "TRIỂN KHAI", partner, "tk", _emit_log):
                     err = "Không chuyển được sang tab TRIỂN KHAI."
                     _emit_log(f"❌ {err}", "error")
                     out["target_errors"].append(f"TK: {err}")
@@ -2066,7 +2254,7 @@ def run_auto_import_kpi_reports(
             elif t == "bt":
                 _emit_prog("bt", base_pct, "Đang đổ Data Bảo Trì (BT) từ Inside...")
                 _emit_log("── [2/BT] Mở tab BẢO TRÌ → Báo cáo đúng hẹn - đúng hạn (theo Block) ──")
-                if not _kpi_click_top_tab(d, "BẢO TRÌ"):
+                if not _kpi_ensure_report_tab(d, "BẢO TRÌ", partner, "bt", _emit_log):
                     err = "Không chuyển được sang tab BẢO TRÌ."
                     _emit_log(f"❌ {err}", "error")
                     out["target_errors"].append(f"BT: {err}")
@@ -2108,7 +2296,7 @@ def run_auto_import_kpi_reports(
             elif t == "cll30n":
                 _emit_prog("cll30n", base_pct, "Đang đổ Data CLL30N (KHG >= 3 Checklist trong 30 ngày)...")
                 _emit_log("── [3/CLL30N] Tab BẢO TRÌ → KHG >= 3 Checklist trong 30 ngày (theo Nhân viên) ──")
-                if not _kpi_click_top_tab(d, "BẢO TRÌ"):
+                if not _kpi_ensure_report_tab(d, "BẢO TRÌ", partner, "cll30n", _emit_log):
                     err = "Không chuyển được sang tab BẢO TRÌ cho CLL30N."
                     _emit_log(f"❌ {err}", "error")
                     out["target_errors"].append(f"CLL30N: {err}")

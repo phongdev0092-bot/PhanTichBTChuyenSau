@@ -382,5 +382,90 @@ class TestDashboardKpisImporter(unittest.TestCase):
                 self.assertEqual(body["config"]["dailyTimes"], ["08:00", "13:30", "19:00"])
 
 
+class TestInsideKpiTabSwitchAndRecovery(unittest.TestCase):
+    def test_top_tab_and_dropdown_js_do_not_drop_scrolled_elements(self):
+        from modules import inside_import as ii
+
+        # Không còn điều kiện r.top < 0 làm mất tab BẢO TRÌ sau khi TK cuộn xuống Xuất Excel
+        self.assertNotIn("r.top < 0", ii._KPI_CLICK_TOP_TAB_JS)
+        self.assertIn("window.scrollTo(0, 0)", ii._KPI_CLICK_TOP_TAB_JS)
+        self.assertIn("inTabBar", ii._KPI_CLICK_TOP_TAB_JS)
+        self.assertNotIn("r.top < 0", ii._KPI_SELECT_DROPDOWN_JS)
+        self.assertNotIn("wr.top < 0", ii._KPI_SELECT_DROPDOWN_JS)
+        self.assertIn("docTop", ii._KPI_SELECT_DROPDOWN_JS)
+
+    def test_ensure_report_tab_recovers_by_renavigating_and_reselecting_partner(self):
+        from modules import inside_import as ii
+
+        class _FakeDriver:
+            current_url = "http://inside.fpt.net/default.asp"
+            window_handles = ["main"]
+
+            class _SwitchTo:
+                def default_content(self):
+                    return None
+
+                def window(self, h):
+                    return None
+
+            switch_to = _SwitchTo()
+
+        logs: list[str] = []
+        click_results = iter([False, True])
+
+        with (
+            patch.object(ii, "_kpi_click_top_tab", side_effect=lambda *a, **kw: next(click_results)),
+            patch.object(ii, "_shot") as m_shot,
+            patch.object(ii.inside_fpt, "navigate_to_bao_cao", return_value=(True, "OK")) as m_nav,
+            patch.object(ii, "_kpi_select_dropdown", return_value=(True, "Phương Nam-01 (kendo)")) as m_sel,
+            patch.object(ii.time, "sleep", return_value=None),
+        ):
+            ok = ii._kpi_ensure_report_tab(
+                _FakeDriver(),
+                "BẢO TRÌ",
+                "Phương Nam-01",
+                "bt",
+                lambda msg, level="info": logs.append(f"{level}:{msg}"),
+            )
+
+        self.assertTrue(ok)
+        m_shot.assert_called_once()
+        m_nav.assert_called_once()
+        m_sel.assert_called_once()
+        self.assertTrue(any("tự động mở lại trang Báo cáo" in x for x in logs))
+
+    def test_ensure_main_window_closes_stray_blank_tab(self):
+        from modules import inside_import as ii
+
+        closed: list[str] = []
+        switched: list[str] = []
+
+        class _FakeDriver:
+            window_handles = ["main", "blank_dl"]
+            current_url = "http://inside.fpt.net/default.asp"
+
+            def __init__(self):
+                self._cur = "main"
+                outer = self
+
+                class _SwitchTo:
+                    def window(self_inner, h):
+                        outer._cur = h
+                        switched.append(h)
+                        outer.current_url = "about:blank" if h == "blank_dl" else "http://inside.fpt.net/default.asp"
+
+                self.switch_to = _SwitchTo()
+
+            def close(self):
+                closed.append(self._cur)
+
+        drv = _FakeDriver()
+        with patch.object(ii, "_accept_alerts", return_value=False):
+            ii._kpi_ensure_main_window(drv)
+
+        self.assertEqual(closed, ["blank_dl"])
+        self.assertEqual(switched[-1], "main")
+
+
 if __name__ == "__main__":
     unittest.main()
