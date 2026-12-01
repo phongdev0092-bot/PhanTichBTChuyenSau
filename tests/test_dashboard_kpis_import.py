@@ -317,9 +317,14 @@ class TestDashboardKpisImporter(unittest.TestCase):
             self.assertEqual(cd4, "QL Chi nhánh")
 
     def test_06_date_range_and_dual_scheduler(self):
-        # Ngày 1 đầu tháng -> ngày 1 đến ngày 1
-        self.assertEqual(imp.default_kpi_date_range(date(2026, 11, 1)), (date(2026, 11, 1), date(2026, 11, 1)))
-        # Giữa tháng -> ngày 1 đến ngày hiện tại
+        # Ngày 1 đầu tháng -> tự lấy trọn tháng trước từ ngày 1 đến ngày cuối tháng trước
+        self.assertEqual(imp.default_kpi_date_range(date(2026, 12, 1)), (date(2026, 11, 1), date(2026, 11, 30)))
+        self.assertEqual(imp.default_kpi_date_range(date(2026, 11, 1)), (date(2026, 10, 1), date(2026, 10, 31)))
+        self.assertEqual(imp.default_kpi_date_range(date(2027, 1, 1)), (date(2026, 12, 1), date(2026, 12, 31)))
+        self.assertEqual(imp.default_kpi_date_range(date(2027, 3, 1)), (date(2027, 2, 1), date(2027, 2, 28)))
+        self.assertEqual(imp.default_kpi_date_range(date(2028, 3, 1)), (date(2028, 2, 1), date(2028, 2, 29)))
+        # Từ ngày 2 trở đi -> quay lại từ ngày 1 tháng hiện tại đến ngày hiện tại
+        self.assertEqual(imp.default_kpi_date_range(date(2026, 12, 2)), (date(2026, 12, 1), date(2026, 12, 2)))
         self.assertEqual(imp.default_kpi_date_range(date(2026, 11, 26)), (date(2026, 11, 1), date(2026, 11, 26)))
 
         self.assertEqual(imp.normalize_daily_times(["19:00", "8:00", "bad", "08:00", "13:30"]), ["08:00", "13:30", "19:00"])

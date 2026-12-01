@@ -1125,8 +1125,16 @@ def _append_import_history(entry: dict[str, Any]) -> None:
 
 
 def default_kpi_date_range(today: date | None = None) -> tuple[date, date]:
-    """Từ ngày 1 tháng hiện tại → ngày hiện tại (ngày 1 đầu tháng: 01/MM → 01/MM)."""
+    """
+    Khoảng ngày mặc định cho Auto Đổ Data KPI:
+    - Ngày 01 đầu tháng: tự lấy trọn tháng trước từ ngày 01 → ngày cuối tháng trước
+      (VD 01/12/2026 → 01/11/2026..30/11/2026; áp dụng tự động cho mọi tháng tiếp theo).
+    - Từ ngày 02 trở đi: từ ngày 01 tháng hiện tại → ngày hiện tại (VD 02/12 → 01/12..02/12).
+    """
     t = today or datetime.now(VN_TZ).date()
+    if t.day == 1:
+        d_to = t - timedelta(days=1)
+        return date(d_to.year, d_to.month, 1), d_to
     return date(t.year, t.month, 1), t
 
 

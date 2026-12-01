@@ -63,6 +63,17 @@ function pad2(n: number): string {
 
 function getDefaultMonthRange(): { start: string; end: string } {
   const now = new Date()
+  if (now.getDate() === 1) {
+    // Ngày 01 đầu tháng: tự lấy trọn tháng trước từ ngày 01 → ngày cuối tháng trước
+    const prevEnd = new Date(now.getFullYear(), now.getMonth(), 0)
+    const py = prevEnd.getFullYear()
+    const pm = pad2(prevEnd.getMonth() + 1)
+    const pd = pad2(prevEnd.getDate())
+    return {
+      start: `${py}-${pm}-01`,
+      end: `${py}-${pm}-${pd}`,
+    }
+  }
   const y = now.getFullYear()
   const m = pad2(now.getMonth() + 1)
   const d = pad2(now.getDate())
@@ -606,7 +617,7 @@ export const KpiAutoImportModal: React.FC<KpiAutoImportModalProps> = ({
             {/* Phạm vi bảng & Đối tác áp dụng cho lịch định kỳ */}
             <div className="space-y-2 rounded-lg border border-border p-3">
               <div className="font-extrabold text-foreground">
-                1. Phạm vi dữ liệu mỗi lần lịch chạy tự động (Từ 01/tháng → Hôm nay)
+                1. Phạm vi dữ liệu mỗi lần lịch chạy tự động (Từ 01/tháng → Hôm nay · Ngày 01 đầu tháng lấy trọn tháng trước)
               </div>
               <div className="flex flex-wrap items-center gap-4 pt-1">
                 <label className="flex cursor-pointer items-center gap-1.5 font-semibold">
