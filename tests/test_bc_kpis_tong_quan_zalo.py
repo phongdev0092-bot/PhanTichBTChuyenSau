@@ -173,9 +173,25 @@ class TestBcKpisTongQuanZalo(unittest.TestCase):
         self.assertEqual((s, e), ("2026-11-01", "2026-11-26"))
         self.assertEqual(lbl, "01/11/2026 → 26/11/2026")
 
-        # Ngày mùng 1 đầu tháng -> giữ 01/12 -> 01/12
-        s1, e1, _ = bc_kpis.resolve_date_range({"date_preset": "month_to_yesterday"}, today=date(2026, 12, 1))
-        self.assertEqual((s1, e1), ("2026-12-01", "2026-12-01"))
+        # Ngày mùng 1 đầu tháng 12 -> tự lấy trọn tháng trước 01/11 -> 30/11
+        s1, e1, lbl1 = bc_kpis.resolve_date_range({"date_preset": "month_to_yesterday"}, today=date(2026, 12, 1))
+        self.assertEqual((s1, e1), ("2026-11-01", "2026-11-30"))
+        self.assertEqual(lbl1, "01/11/2026 → 30/11/2026")
+
+        # Ngày mùng 2 quay lại tháng hiện tại 01/12 -> 01/12
+        s2, e2, lbl2 = bc_kpis.resolve_date_range({"date_preset": "month_to_yesterday"}, today=date(2026, 12, 2))
+        self.assertEqual((s2, e2), ("2026-12-01", "2026-12-01"))
+        self.assertEqual(lbl2, "01/12/2026 → 01/12/2026")
+
+        # Ngày 1 đầu năm 01/01/2027 -> tự lấy trọn tháng 12/2026 (01/12 -> 31/12)
+        sy, ey, _ = bc_kpis.resolve_date_range({"date_preset": "month_to_yesterday"}, today=date(2027, 1, 1))
+        self.assertEqual((sy, ey), ("2026-12-01", "2026-12-31"))
+
+        # Ngày 1/3 năm thường & năm nhuận -> lấy trọn tháng 2 (28 hoặc 29 ngày)
+        sf, ef, _ = bc_kpis.resolve_date_range({"date_preset": "month_to_yesterday"}, today=date(2027, 3, 1))
+        self.assertEqual((sf, ef), ("2027-02-01", "2027-02-28"))
+        sfl, efl, _ = bc_kpis.resolve_date_range({"date_preset": "month_to_yesterday"}, today=date(2028, 3, 1))
+        self.assertEqual((sfl, efl), ("2028-02-01", "2028-02-29"))
 
         # Custom dates
         sc, ec, lblc = bc_kpis.resolve_date_range(

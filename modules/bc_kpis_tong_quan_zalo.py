@@ -301,8 +301,10 @@ def resolve_date_range(
 ) -> tuple[str, str, str]:
     """
     Tính khoảng thời gian (start_ymd, end_ymd, display_label) theo `date_preset`.
-    Mặc định `month_to_yesterday`: từ ngày 01 đầu tháng đến ngày hiện tại - 1
-    (nếu hôm nay là mùng 1 đầu tháng thì giữ 01 -> 01 giống Dashboard KPIs Tổng Quan).
+    Mặc định `month_to_yesterday`:
+    - Ngày 2 trở đi: từ ngày 01 tháng hiện tại -> ngày hiện tại - 1 (VD ngày 2 lấy 01 -> 01).
+    - Ngày 1 đầu tháng: tự lấy trọn tháng trước từ ngày 01 -> ngày cuối tháng trước
+      (VD ngày 01/12 lấy 01/11 -> 30/11, áp dụng cho mọi tháng tiếp theo).
     """
     now_d = today or datetime.now(VN_TZ).date()
     preset = str(cfg.get("date_preset") or "month_to_yesterday").strip().lower()
@@ -329,9 +331,9 @@ def resolve_date_range(
         d1 = date(now_d.year, now_d.month, 1)
         d2 = now_d
     else:
-        # month_to_yesterday (mặc định)
-        d1 = date(now_d.year, now_d.month, 1)
-        d2 = now_d - timedelta(days=1) if now_d.day > 1 else now_d
+        # month_to_yesterday (mặc định): lấy trọn tháng trước vào ngày mùng 1; từ ngày 2 về 01 -> (Hôm nay - 1)
+        d2 = now_d - timedelta(days=1)
+        d1 = date(d2.year, d2.month, 1)
 
     return d1.isoformat(), d2.isoformat(), f"{d1:%d/%m/%Y} → {d2:%d/%m/%Y}"
 

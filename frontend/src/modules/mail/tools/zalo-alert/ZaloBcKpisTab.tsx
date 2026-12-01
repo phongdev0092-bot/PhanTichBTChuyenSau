@@ -73,12 +73,10 @@ function computePresetDates(preset: BcKpisDatePreset): { start: string; end: str
     const first = new Date(now.getFullYear(), now.getMonth(), 1)
     return { start: toIsoDate(first), end: toIsoDate(now) }
   }
-  // Mặc định: Đầu tháng -> Ngày hiện tại - 1 (nếu mùng 1 lấy ngày 1)
+  // Mặc định: Đầu tháng -> Hôm qua (Ngày 1 đầu tháng tự lấy trọn tháng trước 01 -> cuối tháng; ngày 2 quay lại 01 -> 01)
   const y = new Date(now)
-  if (now.getDate() > 1) {
-    y.setDate(now.getDate() - 1)
-  }
-  const first = new Date(now.getFullYear(), now.getMonth(), 1)
+  y.setDate(y.getDate() - 1)
+  const first = new Date(y.getFullYear(), y.getMonth(), 1)
   return { start: toIsoDate(first), end: toIsoDate(y) }
 }
 
@@ -587,8 +585,9 @@ export const ZaloBcKpisTab: React.FC<ZaloBcKpisTabProps> = ({
             </div>
             <div className="flex items-end sm:col-span-2">
               <p className="text-[11px] text-muted-foreground">
-                Khi chọn <strong>Đầu tháng → Hôm qua (Mặc định)</strong>, lịch tự động mỗi ngày sẽ tự cập nhật ngày chạy thành{' '}
-                <code>01/tháng → (Hôm nay - 1)</code> mà không cần sửa tay.
+                Khi chọn <strong>Đầu tháng → Hôm qua (Mặc định)</strong>, lịch tự động mỗi ngày lấy{' '}
+                <code>01/tháng → (Hôm nay - 1)</code>; riêng <strong>ngày 01 đầu tháng</strong> tự động gửi trọn{' '}
+                <strong>tháng trước (01 → cuối tháng)</strong> rồi ngày 02 quay lại tháng mới.
               </p>
             </div>
           </div>
