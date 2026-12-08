@@ -1,5 +1,5 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
-import { BarChart3, CalendarCheck2, Layers, type LucideIcon } from 'lucide-react'
+import { Activity, BarChart3, CalendarCheck2, Layers, type LucideIcon } from 'lucide-react'
 
 export interface DashboardTabEntry {
   id: string
@@ -15,6 +15,7 @@ export interface DashboardTabEntry {
 const KpisTongQuanTab = lazy(() => import('./KpisTongQuanTab'))
 const LichTrucTab = lazy(() => import('./LichTrucTab'))
 const TonTkBtTab = lazy(() => import('./TonTkBtTab'))
+const TienDoRealtimeTab = lazy(() => import('./TienDoRealtimeTab'))
 
 export const DASHBOARD_TABS: DashboardTabEntry[] = [
   {
@@ -52,6 +53,18 @@ export const DASHBOARD_TABS: DashboardTabEntry[] = [
       'Monitor Deploy >72H, Maint >24H backlog, note coverage ratio & contract details from Supabase',
     icon: Layers,
     component: TonTkBtTab,
+  },
+  {
+    id: 'tien-do-realtime',
+    tagLabel: 'TIẾN ĐỘ REALTIME',
+    labelVi: 'Báo Cáo Tiến Độ RealTime',
+    labelEn: 'Realtime Progress',
+    descriptionVi:
+      'Theo dõi sản lượng hoàn tất Triển Khai (ht_tk_theo_ngay) & Bảo Trì (ht_bt_theo_ngay) theo từng nhân sự trong ngày',
+    descriptionEn:
+      'Track daily realtime completed Deploy & Maintenance counts per staff from Supabase',
+    icon: Activity,
+    component: TienDoRealtimeTab,
   },
 ]
 

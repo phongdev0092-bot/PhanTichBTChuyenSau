@@ -5,6 +5,7 @@ import {
   ShieldCheck,
   Mail,
   LayoutDashboard,
+  Zap,
 } from 'lucide-react'
 
 export type PlatformModuleId =
@@ -13,6 +14,7 @@ export type PlatformModuleId =
   | 'qa-qs'
   | 'mail'
   | 'dashboard'
+  | 'auto'
 
 export interface PlatformNavItem {
   id: PlatformModuleId
@@ -53,5 +55,11 @@ export const PLATFORM_NAV_ITEMS: PlatformNavItem[] = [
     path: '/dashboard',
     labelKey: 'platform.navDashboard',
     icon: LayoutDashboard,
+  },
+  {
+    id: 'auto',
+    path: '/auto',
+    labelKey: 'platform.navAuto',
+    icon: Zap,
   },
 ]

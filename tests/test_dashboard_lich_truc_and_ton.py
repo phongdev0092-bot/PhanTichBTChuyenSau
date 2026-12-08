@@ -483,6 +483,187 @@ class TestDashboardLichTrucAndTon(unittest.TestCase):
         finally:
             svc._inside_importers.update(orig_importers)
 
+    def test_09_lich_truc_export_default_ca1_for_unregistered_active_staff(self):
+        from datetime import date as _date
+        import openpyxl
+
+        # Tạo 20 NS Active + 1 NS Inactive thuộc Nguyễn Hồng Phong, thêm 2 NS thuộc ĐT khác
+        headers_hr = [""] * 31
+        headers_hr[2] = "Đối tác"
+        headers_hr[3] = "Block"
+        headers_hr[4] = "Họ Tên NV"
+        headers_hr[5] = "Mã NV"
+        headers_hr[6] = "Inside Account"
+        headers_hr[10] = "Email"
+        headers_hr[12] = "Tình trạng Tài khoản"
+        headers_hr[24] = "Họ tên Đội trưởng"
+
+        def make_hr(i, status="Active", lead="Nguyễn Hồng Phong"):
+            r = [""] * 31
+            r[2] = "PNC01"
+            r[3] = "Block-P1"
+            r[4] = f"Nhan Su {i:02d}"
+            r[5] = f"NV{i:03d}"
+            r[6] = f"SG.NS{i:02d}"
+            r[10] = f"ns{i:02d}@fpt.com"
+            r[12] = status
+            r[24] = lead
+            return r
+
+        hr_rows = [make_hr(i) for i in range(1, 21)]
+        hr_rows.append(make_hr(21, status="Inactive", lead="Nguyễn Hồng Phong"))
+        hr_rows.append(make_hr(22, status="Active", lead="Đội Trưởng Khác"))
+
+        # Chỉ có 3 NS (NV001..NV003) đăng ký lịch trực tháng 11/2026
+        lt_headers = ["Mail", "CodeStaff", "Name", "Partner", "Block"] + [f"Day{d}" for d in range(1, 32)] + ["Months", "Years"]
+        lt_rows = []
+        for i in (1, 2, 3):
+            row = [""] * 38
+            row[0] = f"ns{i:02d}@fpt.com"
+            row[1] = f"NV{i:03d}"
+            row[2] = f"Nhan Su {i:02d}"
+            row[3] = "PNC01"
+            row[4] = "Block-P1"
+            for d in range(1, 31):
+                row[4 + d] = "O" if d == 5 else "CA1"
+            row[36] = "11"
+            row[37] = "2026"
+            lt_rows.append(row)
+
+        def fake_sheet(sheet_id, gid, force=False, ttl=120):
+            if str(gid) == "32204814":
+                return headers_hr, hr_rows, 1700000000.0
+            return lt_headers, lt_rows, 1700000000.0
+
+        with patch.object(svc, "fetch_google_sheet_table", side_effect=fake_sheet):
+            # Trường hợp 1: Đúng ngày đầu tháng 01/11/2026 -> 17 NS chưa ĐK mặc định CA1 từ 1..30/11/2026
+            out = svc.build_lich_truc_export_data(
+                year=2026,
+                month=11,
+                doi_truong="Nguyễn Hồng Phong",
+                branch="SG01",
+                today=_date(2026, 11, 1),
+            )
+            self.assertTrue(out["isOnOrAfterMonthStart"])
+            self.assertTrue(out["defaultCa1Applied"])
+            self.assertEqual(out["daysInMonth"], 30)
+            self.assertEqual(out["totalActive"], 20)
+            self.assertEqual(out["registeredCount"], 3)
+            self.assertEqual(out["unregisteredCount"], 17)
+            self.assertEqual(out["defaultCa1Count"], 17)
+            self.assertEqual(out["totalExportRows"], 20)
+
+            reg_rows = [r for r in out["rows"] if r["registered"]]
+            def_rows = [r for r in out["rows"] if not r["registered"]]
+            self.assertEqual(len(reg_rows), 3)
+            self.assertEqual(len(def_rows), 17)
+            # NS đã đăng ký giữ nguyên Ca O ngày 5
+            self.assertEqual(reg_rows[0]["days"][4], "O")
+            # 17 NS chưa đăng ký được điền CA1 từ ngày 1..30, ngày 31 để trống
+            for r in def_rows:
+                self.assertEqual(r["days"][:30], ["CA1"] * 30)
+                self.assertEqual(r["days"][30], "")
+                self.assertTrue(r["defaultCa1"])
+            # NS Inactive (NV021) và ĐT khác (NV022) không xuất hiện
+            codes = {r["code"] for r in out["rows"]}
+            self.assertNotIn("NV021", codes)
+            self.assertNotIn("NV022", codes)
+
+            # Trường hợp 2: Trước ngày đầu tháng (28/10/2026) -> tự động tắt mặc định CA1
+            out_before = svc.build_lich_truc_export_data(
+                year=2026,
+                month=11,
+                doi_truong="Nguyễn Hồng Phong",
+                branch="SG01",
+                today=_date(2026, 10, 28),
+            )
+            self.assertFalse(out_before["isOnOrAfterMonthStart"])
+            self.assertFalse(out_before["defaultCa1Applied"])
+            self.assertEqual(out_before["defaultCa1Count"], 0)
+            def_before = [r for r in out_before["rows"] if not r["registered"]]
+            self.assertEqual(def_before[0]["days"], [""] * 31)
+
+            # Trường hợp 3: Kiểm tra API preview + export Excel (.xlsx)
+            with (
+                patch.object(app_module, "_verify_current_session", return_value=({"email": "u@test", "role": "User"}, None)),
+                patch("modules.dashboard_api._verify_current_session", return_value=({"email": "u@test", "role": "User"}, None)),
+            ):
+                r_prev = self.client.get(
+                    "/api/dashboard/lich-truc/export-preview?year=2026&month=11&doi_truong=Nguy%E1%BB%85n+H%E1%BB%93ng+Phong&apply_default_ca1=1"
+                )
+                self.assertEqual(r_prev.status_code, 200)
+                pbody = r_prev.get_json()
+                self.assertTrue(pbody["ok"])
+                self.assertEqual(pbody["totalActive"], 20)
+                self.assertEqual(pbody["registeredCount"], 3)
+                self.assertEqual(pbody["defaultCa1Count"], 17)
+                self.assertEqual(len(pbody["unregisteredStaff"]), 17)
+
+                r_xlsx = self.client.get(
+                    "/api/dashboard/lich-truc/export?year=2026&month=11&doi_truong=Nguy%E1%BB%85n+H%E1%BB%93ng+Phong&apply_default_ca1=1"
+                )
+                self.assertEqual(r_xlsx.status_code, 200)
+                self.assertIn("spreadsheetml.sheet", r_xlsx.content_type)
+                wb = openpyxl.load_workbook(io.BytesIO(r_xlsx.data), data_only=True)
+                self.assertEqual(wb.sheetnames, ["Lich_Truc", "Tong_Hop"])
+                ws = wb["Lich_Truc"]
+                # 3 dòng header + 20 dòng NS = 23 dòng
+                self.assertEqual(ws.max_row, 23)
+                self.assertEqual(ws.cell(row=3, column=1).value, "Mail")
+                self.assertEqual(ws.cell(row=3, column=6).value, "Day1")
+                self.assertEqual(ws.cell(row=3, column=37).value, "Months")
+                self.assertEqual(ws.cell(row=3, column=38).value, "Years")
+                # Dòng thứ 4+3 = dòng 7 là NS mặc định CA1 đầu tiên -> Day1..Day30 = CA1, Day31 = None/""
+                self.assertEqual(ws.cell(row=7, column=6).value, "CA1")
+                self.assertEqual(ws.cell(row=7, column=35).value, "CA1")
+                self.assertIn(ws.cell(row=7, column=36).value, (None, ""))
+
+                # Trường hợp 4: Up lên Google Sheet (chưa cấu hình -> 400; có webhook -> 200 & gửi đúng 17 dòng 38 cột)
+                with patch.dict(os.environ, {"LICH_TRUC_WEBHOOK_URL": "", "GOOGLE_SERVICE_ACCOUNT_FILE": "", "GOOGLE_SERVICE_ACCOUNT_JSON": ""}, clear=False):
+                    r_no_cfg = self.client.post(
+                        "/api/dashboard/lich-truc/sync-sheet",
+                        json={"year": 2026, "month": 11, "doiTruong": "Nguyễn Hồng Phong"},
+                        headers={"Origin": "http://localhost"},
+                    )
+                    self.assertEqual(r_no_cfg.status_code, 400)
+                    self.assertIn("SHEET_WRITE_NOT_CONFIGURED", r_no_cfg.get_json()["error"])
+
+                captured = {}
+
+                class _FakeResp:
+                    status_code = 200
+                    text = '{"ok": true, "appended": 17, "skipped": 0}'
+
+                    def json(self):
+                        return {"ok": True, "appended": 17, "skipped": 0}
+
+                def fake_post(url, json=None, timeout=30):
+                    captured["url"] = url
+                    captured["payload"] = json
+                    return _FakeResp()
+
+                with (
+                    patch.dict(os.environ, {"LICH_TRUC_WEBHOOK_URL": "https://script.google.com/macros/s/test/exec"}, clear=False),
+                    patch.object(svc.requests, "post", side_effect=fake_post),
+                ):
+                    r_sync = self.client.post(
+                        "/api/dashboard/lich-truc/sync-sheet",
+                        json={"year": 2026, "month": 11, "doiTruong": "Nguyễn Hồng Phong"},
+                        headers={"Origin": "http://localhost"},
+                    )
+                    self.assertEqual(r_sync.status_code, 200)
+                    sbody = r_sync.get_json()
+                    self.assertTrue(sbody["ok"])
+                    self.assertEqual(sbody["uploadedCount"], 17)
+                    self.assertEqual(len(captured["payload"]["rows"]), 17)
+                    # Mỗi dòng đúng chuẩn 38 cột (5 info + 31 ngày + tháng + năm)
+                    first_row = captured["payload"]["rows"][0]
+                    self.assertEqual(len(first_row), 38)
+                    self.assertEqual(first_row[5:35], ["CA1"] * 30)
+                    self.assertEqual(first_row[35], "")
+                    self.assertEqual(first_row[36], "11")
+                    self.assertEqual(first_row[37], "2026")
+
 
 if __name__ == "__main__":
     unittest.main()

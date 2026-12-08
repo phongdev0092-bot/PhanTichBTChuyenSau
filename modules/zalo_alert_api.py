@@ -22,7 +22,12 @@ from flask import Blueprint, jsonify, request
 import config
 from modules.auth_app import _check_origin_csrf, _is_public_edition, _verify_current_session
 from modules.auth_state import AuthStateUnavailableError
-from modules import bc_kpis_tong_quan_zalo, bc_ton_realtime_zalo, ton_bao_tri_alert
+from modules import (
+    bc_kpis_tong_quan_zalo,
+    bc_tien_do_realtime_zalo,
+    bc_ton_realtime_zalo,
+    ton_bao_tri_alert,
+)
 
 log = logging.getLogger("zalo_alert_api")
 
@@ -438,6 +443,7 @@ def _call_sidecar_json(
 ton_bao_tri_alert.register_sidecar_caller(_call_sidecar_json)
 bc_ton_realtime_zalo.register_sidecar_caller(_call_sidecar_json)
 bc_kpis_tong_quan_zalo.register_sidecar_caller(_call_sidecar_json)
+bc_tien_do_realtime_zalo.register_sidecar_caller(_call_sidecar_json)
 
 
 def _proxy_sidecar(method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 10.0, no_store: bool = False):
@@ -715,6 +721,35 @@ def api_zalo_ton_th4_send():
     return jsonify(payload), status_code
 
 
+@zalo_alert_bp.route("/ton/th5/send", methods=["POST"])
+def api_zalo_ton_th5_send():
+    body = request.get_json(silent=True) or {}
+    dry_run = bool(body.get("dry_run", False))
+    if not dry_run:
+        if not is_live_send_enabled():
+            return jsonify({
+                "ok": False,
+                "code": "LIVE_SEND_DISABLED",
+                "error": "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+            }), 403
+        if body.get("confirm_send") is not True:
+            return jsonify({
+                "ok": False,
+                "code": "CONFIRM_REQUIRED",
+                "error": "Bắt buộc xác nhận gửi cảnh báo nhắc sớm TH 5 thật (confirm_send=true).",
+            }), 400
+    cfg_override = body.get("config") if isinstance(body.get("config"), dict) else None
+    pull_data = body.get("pull_data")
+    skip_auto_pull = (pull_data is False)
+    status_code, payload = ton_bao_tri_alert.run_th5_alert_cycle(
+        trigger="th5_manual",
+        dry_run=dry_run,
+        cfg_override=cfg_override,
+        skip_auto_pull=skip_auto_pull,
+    )
+    return jsonify(payload), status_code
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  BC TỒN REALTIME (ẢNH DASHBOARD LỊCH TRỰC -> NHÓM ZALO + @ALL)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -808,6 +843,8 @@ def api_zalo_bc_realtime_send():
     return jsonify(payload), status_code
 
 
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  BC KPIS TỔNG QUAN (ẢNH DASHBOARD KPIS TỔNG QUAN -> NHÓM ZALO + LỊCH ĐỊNH KỲ)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -892,3 +929,87 @@ def api_zalo_bc_kpis_send():
     if saved_cfg is not None and isinstance(payload, dict):
         payload["config"] = saved_cfg
     return jsonify(payload), status_code
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  BC TIẾN ĐỘ REALTIME (GỬI ZALO ĐỊNH KỲ 13:30 & 17:30 + TAG CA1 TOP 3 DƯỚI + LOG 2 NGÀY)
+# ─────────────────────────────────────────────────────────────────────────────
+@zalo_alert_bp.route("/bc-tien-do/config", methods=["GET", "PUT"])
+def api_zalo_bc_tien_do_config():
+    if request.method == "PUT":
+        body = request.get_json(silent=True) or {}
+        try:
+            saved = bc_tien_do_realtime_zalo.save_config(body)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        status = bc_tien_do_realtime_zalo.get_runtime_status()
+        status["config"] = saved
+        status["liveSendAllowed"] = is_live_send_enabled()
+        return jsonify({"ok": True, **status})
+
+    status = bc_tien_do_realtime_zalo.get_runtime_status()
+    status["liveSendAllowed"] = is_live_send_enabled()
+    resp = jsonify({"ok": True, **status})
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    return resp
+
+
+@zalo_alert_bp.route("/bc-tien-do/preview", methods=["POST"])
+def api_zalo_bc_tien_do_preview():
+    body = request.get_json(silent=True) or {}
+    cfg_override = body.get("config") if isinstance(body.get("config"), dict) else None
+    date_str = (body.get("date") or "").strip() or None
+    force = bool(body.get("force", False))
+    try:
+        preview = bc_tien_do_realtime_zalo.generate_preview(
+            cfg_override=cfg_override,
+            date_str=date_str,
+            force=force,
+        )
+        return jsonify({"ok": True, "liveSendAllowed": is_live_send_enabled(), **preview})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        log.exception("Lỗi xem trước BC Tiến Độ RealTime: %s", exc)
+        return jsonify({"ok": False, "error": f"Không tạo được xem trước BC Tiến Độ RealTime: {exc}"}), 500
+
+
+@zalo_alert_bp.route("/bc-tien-do/send", methods=["POST"])
+def api_zalo_bc_tien_do_send():
+    if not is_live_send_enabled():
+        return jsonify({
+            "ok": False,
+            "code": "LIVE_SEND_DISABLED",
+            "error": "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+        }), 403
+    body = request.get_json(silent=True) or {}
+    if body.get("confirm_send") is not True:
+        return jsonify({
+            "ok": False,
+            "code": "CONFIRM_REQUIRED",
+            "error": "Bắt buộc xác nhận gửi ảnh thật (confirm_send=true).",
+        }), 400
+    cfg_override = body.get("config") if isinstance(body.get("config"), dict) else None
+    date_str = (body.get("date") or "").strip() or None
+    record_log = bool(body.get("record_finalize_log", False))
+    saved_cfg = None
+    if cfg_override is not None and body.get("save_config", True):
+        try:
+            saved_cfg = bc_tien_do_realtime_zalo.save_config(cfg_override)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+    status_code, payload = bc_tien_do_realtime_zalo.send_bc_tien_do_realtime(
+        trigger="bc_tien_do_manual",
+        cfg_override=saved_cfg or cfg_override,
+        date_str=date_str,
+        force=True,
+        record_finalize_log=record_log,
+    )
+    if saved_cfg is not None and isinstance(payload, dict):
+        payload["config"] = saved_cfg
+    return jsonify(payload), status_code
+
+
+@zalo_alert_bp.route("/bc-tien-do/logs", methods=["GET"])
+def api_zalo_bc_tien_do_logs():
+    return jsonify({"ok": True, "logs": bc_tien_do_realtime_zalo.load_finalize_logs()[:60]})

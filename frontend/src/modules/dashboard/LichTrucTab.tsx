@@ -7,12 +7,14 @@ import {
   CalendarClock,
   Clock,
   Download,
+  FileSpreadsheet,
   Loader2,
   Play,
   RefreshCw,
   Search,
   Settings,
   Square,
+  Upload,
   Users,
   Zap,
 } from 'lucide-react'
@@ -22,6 +24,7 @@ import { useBranch } from '@/contexts/BranchContext'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
+import { AutoCenterBadge } from '@/components/common/AutoCenterBadge'
 import {
   Dialog,
   DialogContent,
@@ -31,17 +34,21 @@ import {
 } from '@/components/ui/dialog'
 import {
   cancelLichTrucAutoUpdate,
+  downloadLichTrucExcel,
   exportRowsToCsv,
   fetchLichTrucAutoUpdateStatus,
   fetchLichTrucDashboard,
+  fetchLichTrucExportPreview,
   runLichTrucAutoUpdateNow,
   saveLichTrucThresholds,
+  syncLichTrucDefaultCa1ToSheet,
 } from './api'
 import type {
   LichTrucAutoUpdateConfig,
   LichTrucAutoUpdateHistoryItem,
   LichTrucAutoUpdateState,
   LichTrucDashboardData,
+  LichTrucExportPreviewResponse,
   LichTrucThresholds,
 } from './types'
 import {
@@ -117,6 +124,17 @@ const LichTrucTab: React.FC = () => {
   const [autoState, setAutoState] = useState<LichTrucAutoUpdateState | null>(null)
   const [autoHistory, setAutoHistory] = useState<LichTrucAutoUpdateHistoryItem[]>([])
   const [triggeringAuto, setTriggeringAuto] = useState<boolean>(false)
+
+  // ── State Xuất Lịch Trực Tháng (Mặc định CA1 cho NS Active chưa ĐK sau ngày đầu tháng) ──
+  const [exportModalOpen, setExportModalOpen] = useState<boolean>(false)
+  const [exportMonth, setExportMonth] = useState<string>(() => getTodayIsoLocal().slice(0, 7))
+  const [exportDoiTruong, setExportDoiTruong] = useState<string>('__ALL__')
+  const [exportDefaultCa1Mode, setExportDefaultCa1Mode] = useState<'auto' | '1' | '0'>('auto')
+  const [exportPreview, setExportPreview] = useState<LichTrucExportPreviewResponse | null>(null)
+  const [exportPreviewLoading, setExportPreviewLoading] = useState<boolean>(false)
+  const [exportPreviewError, setExportPreviewError] = useState<string>('')
+  const [exportDownloading, setExportDownloading] = useState<boolean>(false)
+  const [exportSyncingSheet, setExportSyncingSheet] = useState<boolean>(false)
 
   const ltDateRef = useRef<string>(ltDate)
   ltDateRef.current = ltDate
@@ -206,6 +224,98 @@ const LichTrucTab: React.FC = () => {
     setAutoModalTab(tab)
     setAutoModalOpen(true)
     void syncAutoUpdateStatus()
+  }
+
+  const parseYearMonth = (ym: string): { year: number; month: number } => {
+    const parts = (ym || '').split('-')
+    const now = new Date()
+    const y = Number(parts[0]) || now.getFullYear()
+    const m = Number(parts[1]) || now.getMonth() + 1
+    return { year: y, month: m }
+  }
+
+  const loadExportPreview = useCallback(
+    async (
+      ym: string,
+      lead: string,
+      ca1Mode: 'auto' | '1' | '0',
+      force = false
+    ) => {
+      const { year, month } = parseYearMonth(ym)
+      setExportPreviewLoading(true)
+      setExportPreviewError('')
+      try {
+        const res = await fetchLichTrucExportPreview({
+          year,
+          month,
+          doiTruong: lead,
+          branch: activeBranch,
+          applyDefaultCa1: ca1Mode,
+          force,
+        })
+        setExportPreview(res)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không tải được dữ liệu xuất lịch trực'
+        setExportPreviewError(msg)
+      } finally {
+        setExportPreviewLoading(false)
+      }
+    },
+    [activeBranch]
+  )
+
+  const openExportModal = () => {
+    const initialYm = (ltDate && ltDate.length >= 7 ? ltDate.slice(0, 7) : getTodayIsoLocal().slice(0, 7))
+    setExportMonth(initialYm)
+    setExportDoiTruong(doiTruong)
+    setExportDefaultCa1Mode('auto')
+    setExportModalOpen(true)
+    void loadExportPreview(initialYm, doiTruong, 'auto', false)
+  }
+
+  useEffect(() => {
+    if (!exportModalOpen) return
+    void loadExportPreview(exportMonth, exportDoiTruong, exportDefaultCa1Mode, false)
+  }, [exportModalOpen, exportMonth, exportDoiTruong, exportDefaultCa1Mode, loadExportPreview])
+
+  const handleDownloadLichTrucExcel = async () => {
+    const { year, month } = parseYearMonth(exportMonth)
+    setExportDownloading(true)
+    try {
+      const filename = await downloadLichTrucExcel({
+        year,
+        month,
+        doiTruong: exportDoiTruong,
+        branch: activeBranch,
+        applyDefaultCa1: exportDefaultCa1Mode,
+      })
+      toast.success(`Đã xuất file ${filename}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Xuất Excel Lịch Trực thất bại')
+    } finally {
+      setExportDownloading(false)
+    }
+  }
+
+  const handleSyncDefaultCa1ToSheet = async () => {
+    const { year, month } = parseYearMonth(exportMonth)
+    setExportSyncingSheet(true)
+    try {
+      const res = await syncLichTrucDefaultCa1ToSheet({
+        year,
+        month,
+        doiTruong: exportDoiTruong,
+        branch: activeBranch,
+        applyDefaultCa1: true,
+      })
+      toast.success(res.message || `Đã up ${res.uploadedCount} NS mặc định CA1 lên Google Sheet!`)
+      await loadExportPreview(exportMonth, exportDoiTruong, exportDefaultCa1Mode, true)
+      await loadData(ltDateRef.current, true)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Up lên Google Sheet thất bại')
+    } finally {
+      setExportSyncingSheet(false)
+    }
   }
 
   const handleRunAutoNow = async () => {
@@ -437,44 +547,23 @@ const LichTrucTab: React.FC = () => {
             </select>
           </div>
 
-          {/* 2 nút đồng bộ với Auto Đổ Data + Lịch định kỳ của KPIs Tổng Quan + Ngưỡng */}
+          {/* 2 nút đồng bộ với Auto Đổ Data + Lịch định kỳ của KPIs Tổng Quan + Xuất Lịch Trực + Ngưỡng */}
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <Button
               size="sm"
-              className={cn(
-                'h-9 gap-1.5 px-3 text-xs font-bold text-white',
-                autoState?.running
-                  ? 'bg-amber-600 hover:bg-amber-700'
-                  : 'bg-emerald-600 hover:bg-emerald-700'
-              )}
-              onClick={() => openAutoModal('auto')}
-            >
-              {autoState?.running ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Zap className="h-3.5 w-3.5" />
-              )}
-              {autoState?.running
-                ? `Đang đổ (${autoState.percent}%)`
-                : 'Update tự động'}
-            </Button>
-            <Button
-              size="sm"
               variant="outline"
-              className={cn(
-                'h-9 gap-1.5 px-3 text-xs font-bold',
-                isScheduleActive
-                  ? 'border-emerald-400 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                  : 'text-foreground'
-              )}
-              onClick={() => openAutoModal('schedule')}
+              className="h-9 gap-1.5 border-indigo-300 bg-indigo-50 px-3 text-xs font-bold text-indigo-700 hover:bg-indigo-100 hover:text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+              onClick={openExportModal}
             >
-              <CalendarClock className="h-3.5 w-3.5" />
-              Lịch định kỳ
-              {isScheduleActive && (
-                <span className="ml-0.5 inline-block h-2 w-2 rounded-full bg-emerald-500" />
-              )}
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Xuất lịch trực
             </Button>
+            <AutoCenterBadge
+              running={Boolean(autoState?.running)}
+              percent={autoState?.percent || 0}
+              active={isScheduleActive}
+              label={isScheduleActive ? `Auto Center · ${scheduleSummaryLabel}` : 'Auto Center'}
+            />
             <Button
               size="sm"
               variant="outline"
@@ -1022,6 +1111,268 @@ const LichTrucTab: React.FC = () => {
         onRefreshStatus={syncAutoUpdateStatus}
         onAfterManualUpload={() => loadData(ltDateRef.current, true)}
       />
+
+      {/* DIALOG XUẤT LỊCH TRỰC THÁNG (MẶC ĐỊNH CA1 CHO NS ACTIVE CHƯA ĐK SAU NGÀY ĐẦU THÁNG) */}
+      <Dialog open={exportModalOpen} onOpenChange={setExportModalOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 font-extrabold">
+              <FileSpreadsheet className="h-4 w-4 text-indigo-600" />
+              Xuất Lịch Trực Tháng (Excel)
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3 py-1">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-foreground">
+                  Tháng / Năm xuất lịch trực
+                </label>
+                <Input
+                  type="month"
+                  value={exportMonth}
+                  onChange={(e) => {
+                    setExportMonth(e.target.value)
+                    setExportDefaultCa1Mode('auto')
+                  }}
+                  className="h-9 rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-foreground">
+                  Đội Trưởng quản lý
+                </label>
+                <select
+                  value={exportDoiTruong}
+                  onChange={(e) => setExportDoiTruong(e.target.value)}
+                  className="flex h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  <option value="__ALL__">-- Tất cả Đội Trưởng --</option>
+                  {(exportPreview?.teamLeads?.length ? exportPreview.teamLeads : teamLeadOptions).map((tl) => (
+                    <option key={tl} value={tl}>
+                      {tl}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Quy tắc mặc định CA1 sau ngày đầu mỗi tháng */}
+            <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-3 text-xs dark:border-sky-900/70 dark:bg-sky-950/30">
+              <label className="flex cursor-pointer items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-sky-400 accent-indigo-600"
+                  checked={
+                    exportDefaultCa1Mode === 'auto'
+                      ? Boolean(exportPreview?.defaultCa1Applied ?? true)
+                      : exportDefaultCa1Mode === '1'
+                  }
+                  onChange={(e) => setExportDefaultCa1Mode(e.target.checked ? '1' : '0')}
+                />
+                <div className="space-y-0.5">
+                  <div className="font-bold text-foreground">
+                    Mặc định CA1 cả tháng cho nhân sự Active chưa đăng ký lịch trực
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {exportPreview
+                      ? exportPreview.isOnOrAfterMonthStart
+                        ? `Tự động bật từ ngày 01/${String(exportPreview.month).padStart(2, '0')}/${exportPreview.year} — NS Active chưa ĐK sẽ điền sẵn CA1 từ ${exportPreview.dateRangeLabel}.`
+                        : `Tháng ${String(exportPreview.month).padStart(2, '0')}/${exportPreview.year} chưa đến ngày đầu tháng nên mặc định tắt (có thể tích chọn để điền trước CA1).`
+                      : 'Tự động áp dụng từ ngày 1 đầu tháng: nhân sự Active thuộc Đội trưởng quản lý nhưng chưa ĐK lịch trực sẽ mặc định CA1 suốt tháng.'}
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            {exportPreviewError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                {exportPreviewError}
+              </div>
+            )}
+
+            {/* Xem trước số liệu */}
+            {exportPreviewLoading && !exportPreview ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Đang tổng hợp danh sách nhân sự Active & lịch trực...
+              </div>
+            ) : exportPreview ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-center">
+                    <div className="text-[11px] font-semibold text-muted-foreground">NS Active quản lý</div>
+                    <div className="mt-0.5 text-lg font-extrabold text-foreground">
+                      {exportPreview.totalActive}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5 text-center dark:border-emerald-900 dark:bg-emerald-950/30">
+                    <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      Đã ĐK lịch trực
+                    </div>
+                    <div className="mt-0.5 text-lg font-extrabold text-emerald-700 dark:text-emerald-300">
+                      {exportPreview.registeredCount}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-2.5 text-center dark:border-sky-900 dark:bg-sky-950/30">
+                    <div className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                      {exportPreview.defaultCa1Applied ? 'Mặc định CA1 (Chưa ĐK)' : 'Chưa ĐK (Để trống)'}
+                    </div>
+                    <div className="mt-0.5 text-lg font-extrabold text-sky-700 dark:text-sky-300">
+                      {exportPreview.unregisteredCount}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bảng tóm tắt theo Đội trưởng hoặc danh sách NS chưa ĐK */}
+                {exportDoiTruong === '__ALL__' && exportPreview.byTeamLead.length > 0 ? (
+                  <div className="max-h-52 overflow-auto rounded-lg border border-border">
+                    <table className="w-full border-collapse text-xs">
+                      <thead className="sticky top-0 bg-muted/90 text-[11px] font-bold text-foreground">
+                        <tr>
+                          <th className="px-2.5 py-2 text-left">Đội Trưởng</th>
+                          <th className="px-2 py-2 text-center">NS Active</th>
+                          <th className="px-2 py-2 text-center">Đã ĐK</th>
+                          <th className="px-2 py-2 text-center">
+                            {exportPreview.defaultCa1Applied ? 'Mặc định CA1' : 'Chưa ĐK'}
+                          </th>
+                          <th className="px-2 py-2 text-center">Tổng xuất</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {exportPreview.byTeamLead.map((st) => (
+                          <tr key={st.doiTruong} className="hover:bg-muted/30">
+                            <td className="px-2.5 py-1.5 font-semibold text-foreground">{st.doiTruong}</td>
+                            <td className="px-2 py-1.5 text-center">{st.totalActive}</td>
+                            <td className="px-2 py-1.5 text-center font-semibold text-emerald-700 dark:text-emerald-400">
+                              {st.registeredCount}
+                            </td>
+                            <td className="px-2 py-1.5 text-center font-semibold text-sky-700 dark:text-sky-400">
+                              {exportPreview.defaultCa1Applied ? st.defaultCa1Count : st.unregisteredCount}
+                            </td>
+                            <td className="px-2 py-1.5 text-center font-bold">{st.totalExportRows}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : exportPreview.unregisteredStaff.length > 0 ? (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-bold text-muted-foreground">
+                      Danh sách {exportPreview.unregisteredStaff.length} NS Active chưa ĐK (
+                      {exportPreview.defaultCa1Applied
+                        ? `sẽ điền mặc định CA1 từ ${exportPreview.dateRangeLabel}`
+                        : 'để trống ca'}
+                      ):
+                    </div>
+                    <div className="max-h-48 overflow-auto rounded-lg border border-border">
+                      <table className="w-full border-collapse text-xs">
+                        <thead className="sticky top-0 bg-muted/90 text-[11px] font-bold text-foreground">
+                          <tr>
+                            <th className="px-2.5 py-1.5 text-left">Mã NV</th>
+                            <th className="px-2.5 py-1.5 text-left">Họ Tên</th>
+                            <th className="px-2.5 py-1.5 text-left">Block</th>
+                            <th className="px-2.5 py-1.5 text-center">Áp dụng</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {exportPreview.unregisteredStaff.map((u, i) => (
+                            <tr key={`${u.code}-${u.mail}-${i}`} className="hover:bg-muted/30">
+                              <td className="px-2.5 py-1.5 font-mono text-[11px]">{u.code || '-'}</td>
+                              <td className="px-2.5 py-1.5 font-medium text-foreground">{u.name || u.mail}</td>
+                              <td className="px-2.5 py-1.5 text-muted-foreground">{u.block || '-'}</td>
+                              <td className="px-2.5 py-1.5 text-center">
+                                <Badge
+                                  variant="outline"
+                                  className={cn(
+                                    'text-[10px] font-bold',
+                                    exportPreview.defaultCa1Applied
+                                      ? 'border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300'
+                                      : 'text-muted-foreground'
+                                  )}
+                                >
+                                  {exportPreview.defaultCa1Applied ? 'CA1 cả tháng' : 'Chưa ĐK'}
+                                </Badge>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 px-3 py-2 text-xs text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
+                    Toàn bộ nhân sự Active trong phạm vi đã đăng ký lịch trực tháng{' '}
+                    {String(exportPreview.month).padStart(2, '0')}/{exportPreview.year}.
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <span>
+                    File Excel gồm 2 sheet: <strong>Lich_Truc</strong> (chuẩn 38 cột Google Sheet + Đội trưởng) &{' '}
+                    <strong>Tong_Hop</strong>.
+                  </span>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:underline dark:text-sky-400"
+                    onClick={() => void loadExportPreview(exportMonth, exportDoiTruong, exportDefaultCa1Mode, true)}
+                    disabled={exportPreviewLoading}
+                  >
+                    <RefreshCw className={cn('h-3 w-3', exportPreviewLoading && 'animate-spin')} />
+                    Làm mới số liệu
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          <DialogFooter className="flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setExportModalOpen(false)}>
+              Đóng
+            </Button>
+            <Button
+              variant="outline"
+              className="gap-1.5 border-emerald-300 bg-emerald-50 font-bold text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+              onClick={() => void handleSyncDefaultCa1ToSheet()}
+              disabled={
+                exportSyncingSheet ||
+                exportPreviewLoading ||
+                !exportPreview ||
+                !exportPreview.defaultCa1Applied ||
+                (exportPreview.defaultCa1Count ?? 0) === 0
+              }
+              title={
+                exportPreview?.sheetWriteStatus?.configured
+                  ? `Ghi trực tiếp qua ${exportPreview.sheetWriteStatus.label}`
+                  : 'Cần cấu hình LICH_TRUC_WEBHOOK_URL trong .env hoặc service_account.json'
+              }
+            >
+              {exportSyncingSheet ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Upload className="h-3.5 w-3.5" />
+              )}
+              {exportSyncingSheet
+                ? 'Đang up Sheet...'
+                : `Up lên Google Sheet (${exportPreview?.defaultCa1Count ?? 0} NS CA1)`}
+            </Button>
+            <Button
+              className="gap-1.5 bg-indigo-600 font-bold text-white hover:bg-indigo-700"
+              onClick={() => void handleDownloadLichTrucExcel()}
+              disabled={exportDownloading || exportPreviewLoading || !exportPreview}
+            >
+              {exportDownloading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              {exportDownloading
+                ? 'Đang xuất Excel...'
+                : `Tải Excel (${exportPreview?.totalExportRows ?? 0} NS)`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* DIALOG CẤU HÌNH NGƯỠNG MÀU */}
       <Dialog open={thresholdModalOpen} onOpenChange={setThresholdModalOpen}>

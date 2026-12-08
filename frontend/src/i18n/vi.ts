@@ -998,6 +998,7 @@ export const vi = {
     navQaQs: 'QA/QS',
     navMail: 'Mail',
     navDashboard: 'Dashboard',
+    navAuto: 'Auto Center',
     inDevelopment: 'Đang phát triển',
     loadingModule: 'Đang tải phân hệ...',
     toggleSidebar: 'Thu gọn / mở rộng thanh điều hướng',

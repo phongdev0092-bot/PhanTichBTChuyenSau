@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Activity,
   AlertTriangle,
   BarChart3,
   CalendarClock,
@@ -42,6 +43,7 @@ import { useLanguage } from '@/contexts/LanguageContext'
 import { cn } from '@/lib/utils'
 import { zaloAlertApi } from './api'
 import { ZaloBcKpisTab } from './ZaloBcKpisTab'
+import { ZaloBcTienDoTab } from './ZaloBcTienDoTab'
 import { ZaloBcRealtimeTab } from './ZaloBcRealtimeTab'
 import { ZaloMessagePreview } from './ZaloMessagePreview'
 import { ZaloQuickSendTab } from './ZaloQuickSendTab'
@@ -60,7 +62,7 @@ import type {
   ZaloStatusResponse,
 } from './types'
 
-type SubTabId = 'control' | 'ton_bao_tri' | 'bc_realtime' | 'bc_kpis' | 'rules' | 'quick_send' | 'setup' | 'logs'
+type SubTabId = 'control' | 'ton_bao_tri' | 'bc_realtime' | 'bc_kpis' | 'bc_tien_do' | 'rules' | 'quick_send' | 'setup' | 'logs'
 
 const PanelCard: React.FC<{ className?: string; children: React.ReactNode }> = ({ className, children }) => (
   <section className={cn('rounded-xl border border-border bg-card p-3.5 shadow-xs', className)}>{children}</section>
@@ -522,6 +524,7 @@ export const ZaloAlertTool: React.FC = () => {
     { id: 'ton_bao_tri', label: isEn ? 'Backlog (MYBAE)' : 'Tồn Bảo Trì (MYBAE)', icon: Database },
     { id: 'bc_realtime', label: isEn ? 'Realtime Backlog Img' : 'BC Tồn RealTime', icon: ImageIcon },
     { id: 'bc_kpis', label: isEn ? 'KPIs Overview Img' : 'BC KPIs Tổng Quan', icon: BarChart3 },
+    { id: 'bc_tien_do', label: isEn ? 'Realtime Progress' : 'BC Tiến Độ RealTime', icon: Activity },
     { id: 'rules', label: isEn ? 'Rules & New Flows' : 'Quy tắc & Luồng mới', icon: Settings2 },
     { id: 'quick_send', label: isEn ? 'Quick Send' : 'Gửi tin nhanh', icon: MessageSquarePlus },
     { id: 'setup', label: isEn ? 'Zalo QR & KTV Map' : 'Kết nối Zalo & Ánh xạ KTV', icon: QrCode },
@@ -956,6 +959,20 @@ export const ZaloAlertTool: React.FC = () => {
       {/* TAB BC KPIS TỔNG QUAN (ẢNH DASHBOARD KPIS TỔNG QUAN -> ZALO) */}
       {activeTab === 'bc_kpis' && (
         <ZaloBcKpisTab
+          liveEnabled={liveEnabled}
+          sidecarDown={sidecarDown}
+          groups={groups}
+          onLoadGroups={() => void handleFetchGroups()}
+          onSent={() => {
+            void loadStatus(true)
+            void loadLogs()
+          }}
+        />
+      )}
+
+      {/* TAB BC TIẾN ĐỘ REALTIME (13:30 & 17:30 + TAG CA1 TOP 3 DƯỚI + LOG 2 NGÀY) */}
+      {activeTab === 'bc_tien_do' && (
+        <ZaloBcTienDoTab
           liveEnabled={liveEnabled}
           sidecarDown={sidecarDown}
           groups={groups}

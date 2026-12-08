@@ -66,6 +66,7 @@ from modules.app_meta_api import app_meta_bp
 from modules.mobile_app_api import mobile_app_bp
 from modules.zalo_alert_api import maybe_autostart_sidecar, zalo_alert_bp
 from modules.dashboard_api import dashboard_bp
+from modules.auto_center_api import auto_center_bp
 from modules.ton_bao_tri_alert import (
     maybe_autostart_ton_scheduler,
     trigger_th4_after_update,
@@ -76,6 +77,7 @@ app.register_blueprint(mobile_app_bp)
 app.register_blueprint(app_meta_bp)
 app.register_blueprint(zalo_alert_bp)
 app.register_blueprint(dashboard_bp)
+app.register_blueprint(auto_center_bp)
 
 _PUBLIC_UNAUTH_API_PATHS = frozenset({
     "/api/auth/check_email",
@@ -1325,6 +1327,8 @@ _dashboard_ops_service.register_inside_importers(
 # Đăng ký loader cấu hình FPT Inside cho Dashboard KPIs Tổng Quan Auto-Import
 from modules import dashboard_kpis_importer as _dashboard_kpis_importer
 _dashboard_kpis_importer.register_user_cfg_loader(load_user_config)
+from modules import realtime_progress_service as _realtime_progress_service
+_realtime_progress_service.register_user_cfg_loader(load_user_config)
 
 
 # ─────────────────────────────────────────────
@@ -3900,6 +3904,12 @@ if __name__ == "__main__":
     maybe_autostart_kpi_scheduler()
     from modules.bc_kpis_tong_quan_zalo import maybe_autostart_scheduler as maybe_autostart_bc_kpis_scheduler
     maybe_autostart_bc_kpis_scheduler()
+    from modules.bc_ton_realtime_zalo import maybe_autostart_scheduler as maybe_autostart_bc_ton_scheduler
+    maybe_autostart_bc_ton_scheduler()
+    from modules.realtime_progress_service import maybe_autostart_rt_scheduler
+    maybe_autostart_rt_scheduler()
+    from modules.bc_tien_do_realtime_zalo import maybe_autostart_scheduler as maybe_autostart_bc_tien_do_scheduler
+    maybe_autostart_bc_tien_do_scheduler()
     display_host = "localhost" if APP_HOST in ("127.0.0.1", "0.0.0.0") else APP_HOST
     log.info(f"🚀 MYBAE AUTO Dashboard khởi động tại http://{display_host}:{FLASK_PORT} (bind {APP_HOST})")
     def open_browser():

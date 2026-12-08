@@ -216,6 +216,17 @@ export const zaloAlertApi = {
       body: JSON.stringify(opts),
     }),
 
+  sendTonTh5Alerts: (opts: {
+    confirm_send?: boolean
+    dry_run?: boolean
+    pull_data?: boolean
+    config?: Partial<TonAlertConfig>
+  }) =>
+    requestJson<TonTh4SendResponse>(`${BASE}/ton/th5/send`, {
+      method: 'POST',
+      body: JSON.stringify(opts),
+    }),
+
   // BC Tồn RealTime (Ảnh Dashboard Lịch Trực -> Zalo + @All)
   getBcRealtimeConfig: () =>
     requestJson<BcRealtimeStatusResponse>(`${BASE}/bc-realtime/config`, {

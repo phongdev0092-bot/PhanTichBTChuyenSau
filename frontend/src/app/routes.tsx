@@ -9,6 +9,7 @@ const FlowActionModule = lazy(() => import('@/modules/flow-action'))
 const QaQsModule = lazy(() => import('@/modules/qa-qs'))
 const MailModule = lazy(() => import('@/modules/mail'))
 const DashboardModule = lazy(() => import('@/modules/dashboard'))
+const AutoCenterModule = lazy(() => import('@/modules/auto'))
 
 function ModuleFallback() {
   return (
@@ -96,6 +97,14 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
             element={
               <Suspense fallback={<ModuleFallback />}>
                 <DashboardModule />
+              </Suspense>
+            }
+          />
+          <Route
+            path="auto"
+            element={
+              <Suspense fallback={<ModuleFallback />}>
+                <AutoCenterModule />
               </Suspense>
             }
           />

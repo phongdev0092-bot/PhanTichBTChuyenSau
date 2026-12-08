@@ -238,6 +238,11 @@ export interface TonAlertConfig {
   th4_daily_enabled: boolean
   th4_daily_times: string[]
   th4_daily_time: string
+  th5_enabled: boolean
+  th5_bt_hours: number
+  th5_tk_hours: number
+  th5_daily_times: string[]
+  th5_auto_pull_before_send: boolean
   sla_minutes: number
   sla_warn_remaining_minutes: number
   overdue_repeat_minutes: number

@@ -1,4 +1,5 @@
 import http from "node:http";
+import net from "node:net";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -115,14 +116,40 @@ function isPidAlive(pid) {
     }
 }
 
-function acquireLock(boundPort) {
+function isPortListening(port, host = HOST, timeoutMs = 400) {
+    const p = Number(port);
+    if (!Number.isInteger(p) || p <= 0 || p > 65535) return Promise.resolve(false);
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (val) => {
+            if (settled) return;
+            settled = true;
+            socket.destroy();
+            resolve(val);
+        };
+        const socket = net.createConnection({ host, port: p });
+        socket.setTimeout(timeoutMs);
+        socket.once("connect", () => finish(true));
+        socket.once("timeout", () => finish(false));
+        socket.once("error", () => finish(false));
+    });
+}
+
+async function acquireLock(boundPort) {
     ensureRuntimeDir();
     const lockPath = config.storage.lockPath;
     if (fs.existsSync(lockPath)) {
         try {
             const existing = JSON.parse(fs.readFileSync(lockPath, "utf8"));
             if (existing?.pid && existing.pid !== process.pid && isPidAlive(existing.pid)) {
-                throw new Error(`Sidecar instance already running (pid=${existing.pid})`);
+                const existingPort = Number(existing.port || 0);
+                const portActive = existingPort > 0 ? await isPortListening(existingPort) : true;
+                if (portActive) {
+                    throw new Error(`Sidecar instance already running (pid=${existing.pid}, port=${existingPort})`);
+                }
+                console.warn(
+                    `[sidecar] Stale lock detected (pid=${existing.pid}, port=${existingPort} not listening — likely OS PID reuse). Reclaiming lock.`
+                );
             }
         } catch (err) {
             if (err.message.includes("already running")) throw err;
@@ -401,7 +428,7 @@ async function executeScan({
     }
 }
 
-function setScheduleEnabled(enabled) {
+function setScheduleEnabled(enabled, { persist = true } = {}) {
     if (cronTask) {
         cronTask.stop();
         cronTask = null;
@@ -420,7 +447,9 @@ function setScheduleEnabled(enabled) {
     } else {
         nextScanAt = null;
     }
-    saveRuntimeOverrides({ lastScheduleEnabled: scheduleEnabled });
+    if (persist) {
+        saveRuntimeOverrides({ lastScheduleEnabled: scheduleEnabled });
+    }
     return { scheduleEnabled, nextScanAt };
 }
 
@@ -1935,7 +1964,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (method === "POST" && pathname === "/internal/shutdown") {
-            setScheduleEnabled(false);
+            setScheduleEnabled(false, { persist: false });
             releaseLock();
             sendJson(res, 200, { ok: true });
             setTimeout(() => {
@@ -1953,24 +1982,25 @@ const server = http.createServer(async (req, res) => {
     }
 });
 
-server.listen(PORT, HOST, () => {
+server.listen(PORT, HOST, async () => {
     const addr = server.address();
     const boundPort = typeof addr === "object" && addr ? addr.port : PORT;
     try {
-        acquireLock(boundPort);
+        await acquireLock(boundPort);
     } catch (err) {
         console.error("[sidecar] Lock error:", err.message);
         process.exit(1);
     }
-    if (AUTOSTART_SCHEDULE) {
-        setScheduleEnabled(true);
+    const savedOverrides = loadRuntimeOverrides();
+    if (AUTOSTART_SCHEDULE || savedOverrides.lastScheduleEnabled === true) {
+        setScheduleEnabled(true, { persist: false });
     }
     console.log(`SIDECAR_READY port=${boundPort}`);
 });
 
 for (const sig of ["SIGINT", "SIGTERM"]) {
     process.on(sig, () => {
-        setScheduleEnabled(false);
+        setScheduleEnabled(false, { persist: false });
         releaseLock();
         server.close(() => process.exit(0));
     });

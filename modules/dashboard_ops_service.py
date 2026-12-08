@@ -10,6 +10,7 @@ Không ghi/đụng vào DB PostgreSQL của Tool KPI và không lưu PII/thông 
 
 from __future__ import annotations
 
+import calendar
 import csv
 import io
 import json
@@ -785,6 +786,655 @@ def get_lich_truc_dashboard(
             "ltFetchedAt": datetime.fromtimestamp(lt_ts, tz=VN_TZ).strftime("%d/%m/%Y %H:%M:%S"),
             **hr_meta,
         },
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  XUẤT LỊCH TRỰC THÁNG (MẶC ĐỊNH CA1 CHO NS ACTIVE CHƯA ĐK SAU NGÀY ĐẦU THÁNG)
+# ─────────────────────────────────────────────────────────────────────────────
+def _norm_lead_nfc(val: Any) -> str:
+    return unicodedata.normalize("NFC", _clean_text(val))
+
+
+def _slugify_ascii(text: str) -> str:
+    s = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode("ascii")
+    s = re.sub(r"[^A-Za-z0-9]+", "_", s).strip("_")
+    return s or "Tat_Ca"
+
+
+def build_lich_truc_export_data(
+    year: int | None = None,
+    month: int | None = None,
+    doi_truong: str = "__ALL__",
+    branch: str = "SG01",
+    force: bool = False,
+    apply_default_ca1: bool | None = None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """
+    Tổng hợp dữ liệu xuất lịch trực cho một tháng/năm cụ thể.
+
+    Quy tắc nghiệp vụ:
+    - Nhân sự đã đăng ký trên Google Sheet Lịch Trực trong (year, month): giữ nguyên
+      toàn bộ ca trực đã đăng ký từng ngày (Day1..Day{days_in_month}).
+    - Nhân sự Active thuộc Đội trưởng quản lý nhưng CHƯA đăng ký lịch trực trong tháng:
+      từ ngày đầu tháng trở đi (`today >= date(year, month, 1)`), mặc định điền `CA1`
+      từ ngày 1 đến hết ngày cuối tháng (`1..days_in_month`).
+    """
+    today_vn = today or datetime.now(VN_TZ).date()
+    y = int(year) if year else today_vn.year
+    m = int(month) if month else today_vn.month
+    if m < 1 or m > 12:
+        raise ValueError(f"Tháng không hợp lệ: {m}")
+    if y < 2020 or y > 2100:
+        raise ValueError(f"Năm không hợp lệ: {y}")
+
+    days_in_month = calendar.monthrange(y, m)[1]
+    month_start = date(y, m, 1)
+    is_on_or_after_month_start = today_vn >= month_start
+    effective_default_ca1 = (
+        is_on_or_after_month_start if apply_default_ca1 is None else bool(apply_default_ca1)
+    )
+
+    target_branch = (branch or "SG01").strip() or "SG01"
+    raw_lead_filter = _norm_lead_nfc(doi_truong)
+    lead_filter_key = "" if raw_lead_filter in ("", "__ALL__") else raw_lead_filter.casefold()
+
+    ns_by_block, hr_map, base_leads, hr_meta = _load_hr_directory(branch=target_branch, force=force)
+    lt_sheet_id = getattr(config, "LICH_TRUC_SHEET_ID", "1qd8O1bqbtHmbPUO_HhZv07YS9c27bo1QMWh4yvmQr2U")
+    lt_gid = getattr(config, "LICH_TRUC_SHEET_GID", "0")
+    _, lt_rows, lt_ts = fetch_google_sheet_table(lt_sheet_id, lt_gid, force=force, ttl=120)
+
+    registered_rows: list[dict[str, Any]] = []
+    registered_emp_obj_ids: set[int] = set()
+    registered_keys: set[str] = set()
+
+    for vals in lt_rows:
+        if len(vals) < 38:
+            continue
+        row_month = _parse_int_field(vals[36])
+        row_year = _parse_int_field(vals[37])
+        if row_month != m or row_year != y:
+            continue
+
+        mail = _clean_text(vals[0])
+        code = _clean_text(vals[1])
+        name = _clean_text(vals[2])
+        partner = _clean_text(vals[3])
+        raw_b = _clean_text(vals[4])
+
+        info = _lookup_hr(hr_map, mail) or _lookup_hr(hr_map, code)
+        clean_b = _clean_block_name(info.get("block") or raw_b, mail or code, hr_map)
+        lead = _norm_lead_nfc(
+            info.get("truong") or ns_by_block.get(clean_b, {}).get("truong") or "(chưa rõ)"
+        )
+
+        # Ghi nhận đã đăng ký trước khi lọc theo Đội trưởng để tránh nhận nhầm
+        if info:
+            registered_emp_obj_ids.add(id(info))
+            for k in (info.get("acc"), info.get("ma_nv"), info.get("email")):
+                if k:
+                    registered_keys.add(str(k).strip().upper())
+            if info.get("email") and "@" in str(info["email"]):
+                registered_keys.add(str(info["email"]).split("@", 1)[0].strip().upper())
+        for k in (mail, code):
+            if k:
+                registered_keys.add(k.upper())
+        if mail and "@" in mail:
+            registered_keys.add(mail.split("@", 1)[0].strip().upper())
+
+        if lead_filter_key and lead.casefold() != lead_filter_key:
+            continue
+
+        day_shifts: list[str] = []
+        for d in range(1, 32):
+            if d <= days_in_month and (4 + d) < len(vals):
+                day_shifts.append(_clean_text(vals[4 + d]).upper())
+            else:
+                day_shifts.append("")
+
+        registered_rows.append({
+            "mail": mail or info.get("email", "") or info.get("acc", ""),
+            "code": code or info.get("ma_nv", ""),
+            "name": name or info.get("name", ""),
+            "partner": partner or info.get("partner", ""),
+            "block": clean_b,
+            "doiTruong": lead,
+            "days": day_shifts,
+            "month": m,
+            "year": y,
+            "registered": True,
+            "defaultCa1": False,
+            "isActive": bool(info.get("is_active", True)),
+            "regStatus": "Đã đăng ký",
+        })
+
+    # Gom nhân sự Active duy nhất từ HR sheet
+    seen_hr_ids: set[int] = set()
+    unregistered_rows: list[dict[str, Any]] = []
+    active_by_lead: dict[str, int] = {}
+
+    for info in hr_map.values():
+        obj_id = id(info)
+        if obj_id in seen_hr_ids:
+            continue
+        seen_hr_ids.add(obj_id)
+
+        if not info.get("is_active", False):
+            continue
+
+        block_clean = info.get("block") or ""
+        lead = _norm_lead_nfc(
+            info.get("truong") or ns_by_block.get(block_clean, {}).get("truong") or "(chưa rõ)"
+        )
+        if lead_filter_key and lead.casefold() != lead_filter_key:
+            continue
+
+        active_by_lead[lead] = active_by_lead.get(lead, 0) + 1
+
+        emp_keys = set()
+        for k in (info.get("acc"), info.get("ma_nv"), info.get("email")):
+            if k:
+                emp_keys.add(str(k).strip().upper())
+        if info.get("email") and "@" in str(info["email"]):
+            emp_keys.add(str(info["email"]).split("@", 1)[0].strip().upper())
+
+        if obj_id in registered_emp_obj_ids or bool(emp_keys & registered_keys):
+            continue
+
+        day_shifts = [
+            ("CA1" if (effective_default_ca1 and d <= days_in_month) else "")
+            for d in range(1, 32)
+        ]
+        unregistered_rows.append({
+            "mail": info.get("email") or info.get("acc") or "",
+            "code": info.get("ma_nv") or "",
+            "name": info.get("name") or "",
+            "partner": info.get("partner") or "",
+            "block": block_clean,
+            "doiTruong": lead,
+            "days": day_shifts,
+            "month": m,
+            "year": y,
+            "registered": False,
+            "defaultCa1": effective_default_ca1,
+            "isActive": True,
+            "regStatus": "Mặc định CA1 (Chưa ĐK)" if effective_default_ca1 else "Chưa đăng ký",
+        })
+
+    registered_rows.sort(key=lambda r: (r["doiTruong"], r["block"], r["name"], r["code"]))
+    unregistered_rows.sort(key=lambda r: (r["doiTruong"], r["block"], r["name"], r["code"]))
+    all_rows = registered_rows + unregistered_rows
+
+    # Tổng hợp theo Đội trưởng
+    lead_stats_map: dict[str, dict[str, Any]] = {}
+    all_leads = sorted(
+        set(active_by_lead.keys())
+        | {r["doiTruong"] for r in registered_rows}
+        | {r["doiTruong"] for r in unregistered_rows}
+    )
+    for lead in all_leads:
+        reg_cnt = sum(1 for r in registered_rows if r["doiTruong"] == lead)
+        unreg_cnt = sum(1 for r in unregistered_rows if r["doiTruong"] == lead)
+        act_cnt = active_by_lead.get(lead, 0)
+        reg_rate = round((reg_cnt / act_cnt) * 100.0, 1) if act_cnt > 0 else 0.0
+        lead_stats_map[lead] = {
+            "doiTruong": lead,
+            "totalActive": act_cnt,
+            "registeredCount": reg_cnt,
+            "unregisteredCount": unreg_cnt,
+            "defaultCa1Count": unreg_cnt if effective_default_ca1 else 0,
+            "totalExportRows": reg_cnt + unreg_cnt,
+            "registeredRate": reg_rate,
+        }
+
+    by_team_lead = sorted(
+        lead_stats_map.values(),
+        key=lambda x: (-x["totalActive"], x["doiTruong"]),
+    )
+
+    return {
+        "generatedAt": datetime.now(VN_TZ).strftime("%d/%m/%Y %H:%M"),
+        "branch": target_branch,
+        "year": y,
+        "month": m,
+        "daysInMonth": days_in_month,
+        "dateRangeLabel": f"01/{m:02d}/{y} → {days_in_month:02d}/{m:02d}/{y}",
+        "doiTruong": raw_lead_filter if lead_filter_key else "__ALL__",
+        "doiTruongLabel": raw_lead_filter if lead_filter_key else "Tất cả Đội Trưởng",
+        "isOnOrAfterMonthStart": is_on_or_after_month_start,
+        "defaultCa1Applied": effective_default_ca1,
+        "totalActive": sum(active_by_lead.values()),
+        "registeredCount": len(registered_rows),
+        "unregisteredCount": len(unregistered_rows),
+        "defaultCa1Count": len(unregistered_rows) if effective_default_ca1 else 0,
+        "totalExportRows": len(all_rows),
+        "byTeamLead": by_team_lead,
+        "rows": all_rows,
+        "teamLeads": _merge_team_leads(base_leads, all_leads),
+        "sources": {
+            "ltFetchedAt": datetime.fromtimestamp(lt_ts, tz=VN_TZ).strftime("%d/%m/%Y %H:%M:%S"),
+            **hr_meta,
+        },
+    }
+
+
+def build_lich_truc_excel_bytes(
+    year: int | None = None,
+    month: int | None = None,
+    doi_truong: str = "__ALL__",
+    branch: str = "SG01",
+    force: bool = False,
+    apply_default_ca1: bool | None = None,
+    today: date | None = None,
+) -> tuple[bytes, str, dict[str, Any]]:
+    """Tạo file Excel (.xlsx) xuất lịch trực tháng (2 sheet: Lich_Truc + Tong_Hop)."""
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    data = build_lich_truc_export_data(
+        year=year,
+        month=month,
+        doi_truong=doi_truong,
+        branch=branch,
+        force=force,
+        apply_default_ca1=apply_default_ca1,
+        today=today,
+    )
+
+    y = data["year"]
+    m = data["month"]
+    days_in_month = data["daysInMonth"]
+    rows = data["rows"]
+    by_team_lead = data["byTeamLead"]
+
+    wb = openpyxl.Workbook()
+
+    fill_navy = PatternFill("solid", fgColor="123451")
+    fill_sub = PatternFill("solid", fgColor="E6F2FA")
+    fill_hdr = PatternFill("solid", fgColor="164B70")
+    fill_zebra = PatternFill("solid", fgColor="F8FAFC")
+    fill_ca1_reg = PatternFill("solid", fgColor="DCFCE7")
+    fill_ca1_def = PatternFill("solid", fgColor="E0F2FE")
+    fill_off = PatternFill("solid", fgColor="FFE4E6")
+    fill_unused = PatternFill("solid", fgColor="F1F5F9")
+    fill_badge_def = PatternFill("solid", fgColor="FEF3C7")
+
+    f_title = Font(name="Segoe UI", size=13, bold=True, color="FFFFFF")
+    f_sub = Font(name="Segoe UI", size=10, italic=True, color="1E3A5F")
+    f_hdr = Font(name="Segoe UI", size=10, bold=True, color="FFFFFF")
+    f_cell = Font(name="Segoe UI", size=10, color="1E293B")
+    f_bold = Font(name="Segoe UI", size=10, bold=True, color="0F172A")
+    f_ca1_reg = Font(name="Segoe UI", size=9, bold=True, color="166534")
+    f_ca1_def = Font(name="Segoe UI", size=9, bold=True, color="0369A1")
+    f_off = Font(name="Segoe UI", size=9, bold=True, color="BE123C")
+    f_badge_def = Font(name="Segoe UI", size=9, bold=True, color="92400E")
+
+    thin = Side(style="thin", color="CBD5E1")
+    border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    # ── SHEET 1: Lich_Truc (38 cột đầu khớp 1:1 Google Sheet Lịch Trực + 2 cột mở rộng) ──
+    ws = wb.active
+    ws.title = "Lich_Truc"
+    ws.views.sheetView[0].showGridLines = True
+
+    headers = (
+        ["Mail", "CodeStaff", "Name", "Partner", "Block"]
+        + [f"Day{d}" for d in range(1, 32)]
+        + ["Months", "Years", "Đội Trưởng", "Trạng thái ĐK"]
+    )
+    total_cols = len(headers)
+    last_col_letter = get_column_letter(total_cols)
+
+    ws.merge_cells(f"A1:{last_col_letter}1")
+    ws["A1"] = (
+        f"BẢNG LỊCH TRỰC THÁNG {m:02d}/{y} ({data['dateRangeLabel']}) — "
+        f"ĐỘI TRƯỞNG: {data['doiTruongLabel'].upper()}"
+    )
+    ws["A1"].font = f_title
+    ws["A1"].fill = fill_navy
+    ws["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws.row_dimensions[1].height = 30
+
+    ws.merge_cells(f"A2:{last_col_letter}2")
+    ca1_note = (
+        f"Mặc định CA1 cả tháng (01-{days_in_month:02d}/{m:02d}/{y}): {data['defaultCa1Count']} NS Active chưa ĐK"
+        if data["defaultCa1Applied"]
+        else f"Chưa áp dụng mặc định CA1 (Chưa ĐK: {data['unregisteredCount']} NS)"
+    )
+    ws["A2"] = (
+        f"Ngày xuất: {data['generatedAt']} · Chi nhánh: {data['branch']} · "
+        f"NS Active: {data['totalActive']} · Đã ĐK: {data['registeredCount']} · {ca1_note}"
+    )
+    ws["A2"].font = f_sub
+    ws["A2"].fill = fill_sub
+    ws["A2"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws.row_dimensions[2].height = 22
+
+    for col_idx, h in enumerate(headers, start=1):
+        cell = ws.cell(row=3, column=col_idx, value=h)
+        cell.font = f_hdr
+        cell.fill = fill_hdr
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = border_all
+    ws.row_dimensions[3].height = 24
+
+    for r_offset, item in enumerate(rows, start=4):
+        is_zebra = (r_offset % 2 == 1)
+        row_vals = (
+            [item["mail"], item["code"], item["name"], item["partner"], item["block"]]
+            + item["days"]
+            + [item["month"], item["year"], item["doiTruong"], item["regStatus"]]
+        )
+        for col_idx, val in enumerate(row_vals, start=1):
+            c = ws.cell(row=r_offset, column=col_idx, value=val)
+            c.border = border_all
+            c.font = f_cell
+
+            if 6 <= col_idx <= 36:
+                day_num = col_idx - 5
+                c.alignment = Alignment(horizontal="center", vertical="center")
+                if day_num > days_in_month:
+                    c.fill = fill_unused
+                else:
+                    s_up = str(val or "").strip().upper()
+                    if s_up in ("CA1", "1"):
+                        if item["defaultCa1"]:
+                            c.fill = fill_ca1_def
+                            c.font = f_ca1_def
+                        else:
+                            c.fill = fill_ca1_reg
+                            c.font = f_ca1_reg
+                    elif s_up == "O":
+                        c.fill = fill_off
+                        c.font = f_off
+                    elif is_zebra:
+                        c.fill = fill_zebra
+            elif col_idx in (37, 38):
+                c.alignment = Alignment(horizontal="center", vertical="center")
+                if is_zebra:
+                    c.fill = fill_zebra
+            elif col_idx == 40:
+                c.alignment = Alignment(horizontal="center", vertical="center")
+                if item["defaultCa1"]:
+                    c.fill = fill_badge_def
+                    c.font = f_badge_def
+                elif item["registered"]:
+                    c.fill = fill_ca1_reg
+                    c.font = f_ca1_reg
+                elif is_zebra:
+                    c.fill = fill_zebra
+            else:
+                c.alignment = Alignment(
+                    horizontal="center" if col_idx == 2 else "left",
+                    vertical="center",
+                )
+                if is_zebra:
+                    c.fill = fill_zebra
+        ws.row_dimensions[r_offset].height = 20
+
+    ws.freeze_panes = "F4"
+    ws.auto_filter.ref = f"A3:{last_col_letter}{max(3, len(rows) + 3)}"
+
+    col_widths = {1: 26, 2: 12, 3: 24, 4: 10, 5: 24, 37: 9, 38: 9, 39: 22, 40: 24}
+    for col_idx in range(1, total_cols + 1):
+        width = col_widths.get(col_idx, 7)
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+    # ── SHEET 2: Tong_Hop theo Đội Trưởng ──
+    ws2 = wb.create_sheet("Tong_Hop")
+    ws2.views.sheetView[0].showGridLines = True
+
+    ws2.merge_cells("A1:G1")
+    ws2["A1"] = f"TỔNG HỢP LỊCH TRỰC THÁNG {m:02d}/{y} THEO ĐỘI TRƯỞNG"
+    ws2["A1"].font = f_title
+    ws2["A1"].fill = fill_navy
+    ws2["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws2.row_dimensions[1].height = 30
+
+    ws2.merge_cells("A2:G2")
+    ws2["A2"] = f"Kỳ áp dụng: {data['dateRangeLabel']} · Trạng thái mặc định CA1: {'ĐANG BẬT' if data['defaultCa1Applied'] else 'TẮT'}"
+    ws2["A2"].font = f_sub
+    ws2["A2"].fill = fill_sub
+    ws2["A2"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws2.row_dimensions[2].height = 22
+
+    sum_headers = [
+        "STT",
+        "Đội Trưởng",
+        "Tổng NS Active",
+        "Đã ĐK Lịch Trực",
+        "Chưa ĐK (Mặc định CA1)",
+        "Tổng dòng xuất",
+        "Tỷ lệ ĐK (%)",
+    ]
+    for col_idx, h in enumerate(sum_headers, start=1):
+        c = ws2.cell(row=4, column=col_idx, value=h)
+        c.font = f_hdr
+        c.fill = fill_hdr
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        c.border = border_all
+    ws2.row_dimensions[4].height = 24
+
+    for idx, st in enumerate(by_team_lead, start=1):
+        r_idx = 4 + idx
+        vals = [
+            idx,
+            st["doiTruong"],
+            st["totalActive"],
+            st["registeredCount"],
+            st["defaultCa1Count"] if data["defaultCa1Applied"] else st["unregisteredCount"],
+            st["totalExportRows"],
+            f"{st['registeredRate']}%",
+        ]
+        for col_idx, val in enumerate(vals, start=1):
+            c = ws2.cell(row=r_idx, column=col_idx, value=val)
+            c.border = border_all
+            c.font = f_bold if col_idx == 2 else f_cell
+            c.alignment = Alignment(horizontal="left" if col_idx == 2 else "center", vertical="center")
+            if idx % 2 == 0:
+                c.fill = fill_zebra
+        ws2.row_dimensions[r_idx].height = 21
+
+    # Dòng tổng cộng
+    tot_r = 5 + len(by_team_lead)
+    tot_rate = round((data["registeredCount"] / data["totalActive"]) * 100.0, 1) if data["totalActive"] > 0 else 0.0
+    tot_vals = [
+        "",
+        "TỔNG CỘNG",
+        data["totalActive"],
+        data["registeredCount"],
+        data["defaultCa1Count"] if data["defaultCa1Applied"] else data["unregisteredCount"],
+        data["totalExportRows"],
+        f"{tot_rate}%",
+    ]
+    for col_idx, val in enumerate(tot_vals, start=1):
+        c = ws2.cell(row=tot_r, column=col_idx, value=val)
+        c.border = border_all
+        c.font = f_bold
+        c.fill = fill_sub
+        c.alignment = Alignment(horizontal="left" if col_idx == 2 else "center", vertical="center")
+    ws2.row_dimensions[tot_r].height = 23
+
+    for col_idx, w in {1: 7, 2: 26, 3: 16, 4: 18, 5: 24, 6: 16, 7: 14}.items():
+        ws2.column_dimensions[get_column_letter(col_idx)].width = w
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    lead_slug = _slugify_ascii(data["doiTruongLabel"])
+    filename = f"Lich_Truc_{y}_{m:02d}_{lead_slug}.xlsx"
+    return buf.getvalue(), filename, data
+
+
+def get_lich_truc_sheet_write_status() -> dict[str, Any]:
+    """Kiểm tra phương thức ghi lên Google Sheet Lịch Trực đang khả dụng."""
+    webhook_url = (os.getenv("LICH_TRUC_WEBHOOK_URL") or getattr(config, "LICH_TRUC_WEBHOOK_URL", "") or "").strip()
+    if webhook_url:
+        return {"configured": True, "mode": "webhook", "label": "Apps Script Webhook"}
+
+    sa_json = (os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON") or "").strip()
+    sa_file = (os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE") or os.getenv("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
+    if sa_json:
+        return {"configured": True, "mode": "service_account", "label": "Google Service Account (JSON)"}
+    if sa_file:
+        full_path = sa_file if os.path.isabs(sa_file) else os.path.join(config.get_app_dir(), sa_file)
+        if os.path.isfile(full_path):
+            return {"configured": True, "mode": "service_account", "label": "Google Service Account"}
+
+    return {"configured": False, "mode": "none", "label": "Chưa cấu hình quyền ghi Sheet"}
+
+
+def _append_lich_truc_rows_via_webhook(
+    sheet_id: str,
+    gid: str,
+    year: int,
+    month: int,
+    rows_38: list[list[str]],
+) -> dict[str, Any]:
+    webhook_url = (os.getenv("LICH_TRUC_WEBHOOK_URL") or getattr(config, "LICH_TRUC_WEBHOOK_URL", "") or "").strip()
+    webhook_secret = (os.getenv("LICH_TRUC_WEBHOOK_SECRET") or getattr(config, "LICH_TRUC_WEBHOOK_SECRET", "") or "").strip()
+    payload = {
+        "action": "append_lich_truc",
+        "secret": webhook_secret,
+        "sheet_id": sheet_id,
+        "gid": str(gid),
+        "year": year,
+        "month": month,
+        "rows": rows_38,
+    }
+    resp = requests.post(webhook_url, json=payload, timeout=30)
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Webhook Google Sheet trả HTTP {resp.status_code}: {resp.text[:200]}")
+    try:
+        body = resp.json()
+    except Exception:
+        body = {"ok": True, "raw": resp.text[:200]}
+    if isinstance(body, dict) and body.get("ok") is False:
+        raise RuntimeError(str(body.get("error") or "Webhook Google Sheet từ chối ghi dữ liệu"))
+    appended = int(body.get("appended", len(rows_38))) if isinstance(body, dict) else len(rows_38)
+    skipped = int(body.get("skipped", 0)) if isinstance(body, dict) else 0
+    return {"mode": "webhook", "appended": appended, "skipped": skipped}
+
+
+def _append_lich_truc_rows_via_gspread(
+    sheet_id: str,
+    gid: str,
+    rows_38: list[list[str]],
+) -> dict[str, Any]:
+    import gspread
+    from google.oauth2.service_account import Credentials
+
+    sa_json = (os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON") or "").strip()
+    sa_file = (os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE") or os.getenv("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
+    scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+    if sa_json:
+        creds = Credentials.from_service_account_info(json.loads(sa_json), scopes=scopes)
+    else:
+        full_path = sa_file if os.path.isabs(sa_file) else os.path.join(config.get_app_dir(), sa_file)
+        if not os.path.isfile(full_path):
+            raise RuntimeError(f"Không tìm thấy file Service Account: {full_path}")
+        creds = Credentials.from_service_account_file(full_path, scopes=scopes)
+
+    client = gspread.authorize(creds)
+    spreadsheet = client.open_by_key(sheet_id)
+    gid_int = int(str(gid or "0").strip() or "0")
+    target_ws = None
+    for ws in spreadsheet.worksheets():
+        if ws.id == gid_int:
+            target_ws = ws
+            break
+    if target_ws is None:
+        raise RuntimeError(f"Không tìm thấy worksheet gid={gid} trên Google Sheet {sheet_id}")
+
+    target_ws.append_rows(rows_38, value_input_option="USER_ENTERED")
+    return {"mode": "service_account", "appended": len(rows_38), "skipped": 0}
+
+
+def sync_default_ca1_to_lich_truc_sheet(
+    year: int | None = None,
+    month: int | None = None,
+    doi_truong: str = "__ALL__",
+    branch: str = "SG01",
+    apply_default_ca1: bool | None = None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """
+    Đẩy trực tiếp danh sách NS Active chưa đăng ký (đã gán mặc định CA1 từ ngày 1 đến hết tháng)
+    lên Google Sheet Lịch Trực (khớp chuẩn 38 cột, chống trùng lặp theo Mail/Mã NV + Tháng/Năm).
+    """
+    write_status = get_lich_truc_sheet_write_status()
+    if not write_status["configured"]:
+        raise RuntimeError(
+            "SHEET_WRITE_NOT_CONFIGURED: Chưa cấu hình quyền ghi Google Sheet Lịch Trực. "
+            "Vui lòng dán URL Apps Script vào LICH_TRUC_WEBHOOK_URL trong file .env "
+            "(xem mẫu docs/AppsScript_LichTruc_Sync.gs) hoặc đặt file service_account.json "
+            "và cấp quyền Editor trên Google Sheet Lịch Trực."
+        )
+
+    # Luôn đọc mới nhất từ Google Sheet (force=True) để chống ghi trùng
+    data = build_lich_truc_export_data(
+        year=year,
+        month=month,
+        doi_truong=doi_truong,
+        branch=branch,
+        force=True,
+        apply_default_ca1=True if apply_default_ca1 is None else bool(apply_default_ca1),
+        today=today,
+    )
+
+    to_upload = [r for r in data["rows"] if (not r["registered"]) and r["defaultCa1"]]
+    if not to_upload:
+        return {
+            "ok": True,
+            "uploadedCount": 0,
+            "skippedCount": 0,
+            "mode": write_status["mode"],
+            "year": data["year"],
+            "month": data["month"],
+            "doiTruongLabel": data["doiTruongLabel"],
+            "message": f"Toàn bộ NS Active ({data['doiTruongLabel']}) đã đăng ký lịch trực tháng {data['month']:02d}/{data['year']}, không cần ghi thêm.",
+        }
+
+    rows_38: list[list[str]] = []
+    for item in to_upload:
+        rows_38.append(
+            [item["mail"], item["code"], item["name"], item["partner"], item["block"]]
+            + item["days"]
+            + [str(item["month"]), str(item["year"])]
+        )
+
+    sheet_id = getattr(config, "LICH_TRUC_SHEET_ID", "1qd8O1bqbtHmbPUO_HhZv07YS9c27bo1QMWh4yvmQr2U")
+    gid = getattr(config, "LICH_TRUC_SHEET_GID", "0")
+
+    if write_status["mode"] == "webhook":
+        res = _append_lich_truc_rows_via_webhook(sheet_id, gid, data["year"], data["month"], rows_38)
+    else:
+        res = _append_lich_truc_rows_via_gspread(sheet_id, gid, rows_38)
+
+    # Xóa cache Lịch Trực để Dashboard tải ngay số liệu mới nhất sau khi ghi
+    cache_key = (str(sheet_id).strip(), str(gid).strip())
+    with _sheet_cache_lock:
+        _sheet_cache.pop(cache_key, None)
+
+    appended = int(res.get("appended", len(rows_38)))
+    skipped = int(res.get("skipped", 0))
+    return {
+        "ok": True,
+        "uploadedCount": appended,
+        "skippedCount": skipped,
+        "mode": res.get("mode", write_status["mode"]),
+        "year": data["year"],
+        "month": data["month"],
+        "daysInMonth": data["daysInMonth"],
+        "dateRangeLabel": data["dateRangeLabel"],
+        "doiTruongLabel": data["doiTruongLabel"],
+        "message": (
+            f"Đã ghi {appended} NS mặc định CA1 ({data['dateRangeLabel']}) lên Google Sheet Lịch Trực"
+            + (f" (bỏ qua {skipped} dòng đã tồn tại)." if skipped > 0 else ".")
+        ),
     }
 
 

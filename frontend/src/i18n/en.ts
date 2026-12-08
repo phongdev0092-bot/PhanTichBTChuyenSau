@@ -998,6 +998,7 @@ export const en = {
     navQaQs: 'QA/QS',
     navMail: 'Mail',
     navDashboard: 'Dashboard',
+    navAuto: 'Auto Center',
     inDevelopment: 'In Development',
     loadingModule: 'Loading module...',
     toggleSidebar: 'Toggle sidebar',

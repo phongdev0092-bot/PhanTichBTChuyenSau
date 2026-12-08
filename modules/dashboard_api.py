@@ -17,6 +17,7 @@ from flask import Blueprint, Response, g, jsonify, make_response, request
 from modules import dashboard_kpis_importer as kpi_imp
 from modules import dashboard_kpis_service as kpi_svc
 from modules import dashboard_ops_service as svc
+from modules import realtime_progress_service as rt_svc
 from modules.auth_app import _check_origin_csrf, _verify_current_session
 from modules.auth_state import AuthStateUnavailableError
 
@@ -72,6 +73,135 @@ def api_lich_truc_dashboard():
     except Exception as exc:
         log.exception("Lỗi tải Dashboard Lịch Trực: %s", exc)
         return jsonify({"ok": False, "error": f"Không tải được dữ liệu Lịch Trực: {exc}"}), 502
+
+
+def _parse_optional_bool_arg(raw: str | None) -> bool | None:
+    s = (raw or "").strip().lower()
+    if not s or s == "auto":
+        return None
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+@dashboard_bp.route("/lich-truc/export-preview", methods=["GET"])
+def api_lich_truc_export_preview():
+    year_raw = (request.args.get("year") or "").strip()
+    month_raw = (request.args.get("month") or "").strip()
+    doi_truong = (request.args.get("doi_truong") or "__ALL__").strip() or "__ALL__"
+    branch = (request.args.get("branch") or "SG01").strip() or "SG01"
+    force = (request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
+    apply_default_ca1 = _parse_optional_bool_arg(request.args.get("apply_default_ca1"))
+    try:
+        year = int(year_raw) if year_raw else None
+        month = int(month_raw) if month_raw else None
+    except ValueError:
+        return jsonify({"ok": False, "error": "Tham số năm/tháng không hợp lệ"}), 400
+
+    try:
+        payload = svc.build_lich_truc_export_data(
+            year=year,
+            month=month,
+            doi_truong=doi_truong,
+            branch=branch,
+            force=force,
+            apply_default_ca1=apply_default_ca1,
+        )
+        # Trả về bản rút gọn cho preview UI (không gửi mảng 31 ngày quá dài nếu nhiều NS)
+        unregistered_preview = [
+            {
+                "code": r["code"],
+                "name": r["name"],
+                "mail": r["mail"],
+                "block": r["block"],
+                "doiTruong": r["doiTruong"],
+                "regStatus": r["regStatus"],
+            }
+            for r in payload["rows"]
+            if not r["registered"]
+        ]
+        summary = {k: v for k, v in payload.items() if k != "rows"}
+        summary["unregisteredStaff"] = unregistered_preview
+        summary["sheetWriteStatus"] = svc.get_lich_truc_sheet_write_status()
+        return jsonify({"ok": True, **summary})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        log.exception("Lỗi xem trước xuất Lịch Trực: %s", exc)
+        return jsonify({"ok": False, "error": f"Không tải được dữ liệu xuất Lịch Trực: {exc}"}), 502
+
+
+@dashboard_bp.route("/lich-truc/export", methods=["GET"])
+def api_lich_truc_export():
+    year_raw = (request.args.get("year") or "").strip()
+    month_raw = (request.args.get("month") or "").strip()
+    doi_truong = (request.args.get("doi_truong") or "__ALL__").strip() or "__ALL__"
+    branch = (request.args.get("branch") or "SG01").strip() or "SG01"
+    force = (request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
+    apply_default_ca1 = _parse_optional_bool_arg(request.args.get("apply_default_ca1"))
+    try:
+        year = int(year_raw) if year_raw else None
+        month = int(month_raw) if month_raw else None
+    except ValueError:
+        return jsonify({"ok": False, "error": "Tham số năm/tháng không hợp lệ"}), 400
+
+    try:
+        raw_bytes, filename, _ = svc.build_lich_truc_excel_bytes(
+            year=year,
+            month=month,
+            doi_truong=doi_truong,
+            branch=branch,
+            force=force,
+            apply_default_ca1=apply_default_ca1,
+        )
+        return Response(
+            raw_bytes,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        log.exception("Lỗi xuất Excel Lịch Trực: %s", exc)
+        return jsonify({"ok": False, "error": f"Xuất Excel Lịch Trực thất bại: {exc}"}), 502
+
+
+@dashboard_bp.route("/lich-truc/sync-sheet", methods=["POST"])
+def api_lich_truc_sync_sheet():
+    body = request.get_json(silent=True) or {}
+    year_raw = body.get("year")
+    month_raw = body.get("month")
+    doi_truong = str(body.get("doiTruong") or body.get("doi_truong") or "__ALL__").strip() or "__ALL__"
+    branch = str(body.get("branch") or "SG01").strip() or "SG01"
+    apply_raw = body.get("applyDefaultCa1")
+    apply_default_ca1 = True if apply_raw is None else bool(apply_raw)
+
+    try:
+        year = int(year_raw) if year_raw not in (None, "") else None
+        month = int(month_raw) if month_raw not in (None, "") else None
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Tham số năm/tháng không hợp lệ"}), 400
+
+    try:
+        res = svc.sync_default_ca1_to_lich_truc_sheet(
+            year=year,
+            month=month,
+            doi_truong=doi_truong,
+            branch=branch,
+            apply_default_ca1=apply_default_ca1,
+        )
+        return jsonify(res)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except RuntimeError as exc:
+        msg = str(exc)
+        status = 400 if msg.startswith("SHEET_WRITE_NOT_CONFIGURED") else 502
+        return jsonify({"ok": False, "error": msg}), status
+    except Exception as exc:
+        log.exception("Lỗi ghi lịch trực mặc định CA1 lên Google Sheet: %s", exc)
+        return jsonify({"ok": False, "error": f"Ghi Google Sheet thất bại: {exc}"}), 502
 
 
 @dashboard_bp.route("/lich-truc/thresholds", methods=["GET", "POST"])
@@ -415,3 +545,83 @@ def api_kpis_auto_import_upload():
         })
         return jsonify({**res, "can_import": True, "user_chuc_danh": chuc_danh})
     return jsonify(res), 400
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  BÁO CÁO TIẾN ĐỘ REALTIME (ht_tk_theo_ngay & ht_bt_theo_ngay TRÊN SUPABASE)
+# ─────────────────────────────────────────────────────────────────────────────
+@dashboard_bp.route("/realtime-progress", methods=["GET"])
+def api_realtime_progress_report():
+    date_str = (request.args.get("date") or "").strip() or None
+    doi_truong = (request.args.get("doi_truong") or "__ALL__").strip() or "__ALL__"
+    search = (request.args.get("search") or "").strip()
+    branch = (request.args.get("branch") or "SG01").strip() or "SG01"
+    force_hr = (request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
+    try:
+        payload = rt_svc.get_realtime_progress_report(
+            date_str=date_str,
+            doi_truong=doi_truong,
+            search=search,
+            branch=branch,
+            force_hr=force_hr,
+        )
+        return jsonify({"ok": True, **payload})
+    except Exception as exc:
+        log.exception("Lỗi tải Báo Cáo Tiến Độ RealTime: %s", exc)
+        return jsonify({"ok": False, "error": f"Không tải được Báo Cáo Tiến Độ RealTime: {exc}"}), 502
+
+
+@dashboard_bp.route("/realtime-progress/sync/status", methods=["GET"])
+def api_realtime_progress_sync_status():
+    resp = make_response(jsonify({"ok": True, **rt_svc.get_rt_auto_status()}))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@dashboard_bp.route("/realtime-progress/sync/config", methods=["POST"])
+def api_realtime_progress_sync_config():
+    body = request.get_json(silent=True) or {}
+    rt_svc.save_rt_auto_config(body)
+    resp = make_response(jsonify({"ok": True, **rt_svc.get_rt_auto_status()}))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@dashboard_bp.route("/realtime-progress/sync/run", methods=["POST"])
+def api_realtime_progress_sync_run():
+    body = request.get_json(silent=True) or {}
+    ok, msg, state = rt_svc.start_sync_now(
+        date_str=body.get("date"),
+        partner=str(body.get("partner") or "Phương Nam-01"),
+        include_tk=bool(body.get("includeTk", True)),
+        include_bt=bool(body.get("includeBt", True)),
+    )
+    return jsonify({"ok": ok, "message": msg, "state": state}), (200 if ok else 409)
+
+
+@dashboard_bp.route("/realtime-progress/sync/cancel", methods=["POST"])
+def api_realtime_progress_sync_cancel():
+    ok, msg = rt_svc.cancel_sync()
+    return jsonify({"ok": ok, "message": msg, "state": rt_svc.get_sync_status()})
+
+
+@dashboard_bp.route("/realtime-progress/upload", methods=["POST"])
+def api_realtime_progress_upload():
+    target = (request.form.get("target") or "").strip().lower()
+    date_str = (request.form.get("date") or "").strip() or None
+    if target not in ("tk", "bt"):
+        return jsonify({"ok": False, "error": "target phải là 'tk' hoặc 'bt'"}), 400
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"ok": False, "error": "Chưa chọn file Excel/CSV để tải lên"}), 400
+    try:
+        q_date = rt_svc._parse_query_date(date_str)
+        res = rt_svc.import_realtime_bytes(target, f.read(), f.filename, target_date=q_date)
+        return jsonify({
+            "ok": True,
+            "message": f"Đã nạp {res['count']} dòng vào bảng {res['table']} (ngày {q_date:%d/%m/%Y}).",
+            **res,
+        })
+    except Exception as exc:
+        log.exception("Lỗi upload file Tiến Độ RealTime: %s", exc)
+        return jsonify({"ok": False, "error": f"Nạp file thất bại: {exc}"}), 500

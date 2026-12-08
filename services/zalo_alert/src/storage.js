@@ -5,6 +5,11 @@ import { config } from "./config.js";
 
 const REDIS_SESSION_KEY = "zalo:session";
 const REDIS_SENT_IDS_KEY = "zalo:sent_ids";
+const REDIS_INSIDE_V5_DEDUP_KEY = "zalo:inside_v5_dedup";
+
+function getInsideV5DedupPath() {
+    return path.join(path.dirname(config.storage.sentIdsPath), "inside-v5-dedup.json");
+}
 
 function getRedisClient() {
     if (config.redis.url && config.redis.token) {
@@ -51,6 +56,33 @@ export async function saveSentId(messageId) {
         JSON.stringify(trimmed, null, 2),
         "utf8"
     );
+}
+
+export async function loadInsideV5DedupState() {
+    const redis = getRedisClient();
+    if (redis) {
+        const data = await redis.get(REDIS_INSIDE_V5_DEDUP_KEY);
+        return data && typeof data === "object" ? data : {};
+    }
+    try {
+        const raw = await fs.readFile(getInsideV5DedupPath(), "utf8");
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+export async function saveInsideV5DedupState(state) {
+    const safeState = state && typeof state === "object" ? state : {};
+    const redis = getRedisClient();
+    if (redis) {
+        await redis.set(REDIS_INSIDE_V5_DEDUP_KEY, safeState);
+        return;
+    }
+    const targetPath = getInsideV5DedupPath();
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
+    await fs.writeFile(targetPath, JSON.stringify(safeState, null, 2), "utf8");
 }
 
 export async function loadZaloSession() {

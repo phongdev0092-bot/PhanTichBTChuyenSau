@@ -120,6 +120,133 @@ export interface LichTrucSources {
   hrFetchedAt?: string
 }
 
+export interface LichTrucExportTeamLeadStat {
+  doiTruong: string
+  totalActive: number
+  registeredCount: number
+  unregisteredCount: number
+  defaultCa1Count: number
+  totalExportRows: number
+  registeredRate: number
+}
+
+export interface LichTrucExportUnregisteredStaff {
+  code: string
+  name: string
+  mail: string
+  block: string
+  doiTruong: string
+  regStatus: string
+}
+
+export interface LichTrucSheetWriteStatus {
+  configured: boolean
+  mode: 'webhook' | 'service_account' | 'none'
+  label: string
+}
+
+export interface LichTrucExportPreviewResponse {
+  ok?: boolean
+  generatedAt: string
+  branch: string
+  year: number
+  month: number
+  daysInMonth: number
+  dateRangeLabel: string
+  doiTruong: string
+  doiTruongLabel: string
+  isOnOrAfterMonthStart: boolean
+  defaultCa1Applied: boolean
+  totalActive: number
+  registeredCount: number
+  unregisteredCount: number
+  defaultCa1Count: number
+  totalExportRows: number
+  byTeamLead: LichTrucExportTeamLeadStat[]
+  unregisteredStaff: LichTrucExportUnregisteredStaff[]
+  teamLeads: string[]
+  sheetWriteStatus?: LichTrucSheetWriteStatus
+}
+
+export interface LichTrucSyncSheetResponse {
+  ok: boolean
+  uploadedCount: number
+  skippedCount: number
+  mode: string
+  year: number
+  month: number
+  doiTruongLabel?: string
+  message: string
+  error?: string
+}
+
+export interface RealtimeProgressRow {
+  hoTen: string
+  insideAccount: string
+  maNv: string
+  doiTruong: string
+  block: string
+  isActive: boolean
+  slTk: number
+  slBt: number
+  tongHoanTat: number
+}
+
+export interface RealtimeProgressSummary {
+  totalStaff: number
+  staffWithWork: number
+  totalTk: number
+  totalBt: number
+  totalCompleted: number
+  dbTotalTk: number
+  dbTotalBt: number
+  tkLatestTime: string
+  btLatestTime: string
+}
+
+export interface RealtimeProgressReportResponse {
+  ok?: boolean
+  generatedAt: string
+  queryDate: string
+  queryDateLabel: string
+  doiTruong: string
+  teamLeads: string[]
+  summary: RealtimeProgressSummary
+  rows: RealtimeProgressRow[]
+}
+
+export interface RealtimeProgressAutoConfig {
+  partner: string
+  includeTk: boolean
+  includeBt: boolean
+  dailyEnabled: boolean
+  dailyTimes: string[]
+  intervalEnabled: boolean
+  intervalMinutes: number
+  finalizeYesterdayEnabled?: boolean
+  finalizeYesterdayTime?: string
+}
+
+export interface RealtimeProgressSyncState {
+  running: boolean
+  phase: string
+  percent: number
+  message: string
+  targetDate: string
+  partner: string
+  logs: { time: string; level: string; msg: string }[]
+  lastRunAt: string | null
+  lastCompletedAt: string | null
+  lastCompletedTs: number
+  nextRunAt?: string | null
+  nextRunReason?: string
+  lastStatus: string
+  lastSummary: string
+  lastError: string
+  tkCount: number | null
+  btCount: number | null
+}
+
 export interface LichTrucDashboardData {
   ok?: boolean
   generatedAt: string

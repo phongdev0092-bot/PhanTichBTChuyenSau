@@ -27,9 +27,10 @@ function isInsideV5Subject(subject = "") {
 }
 
 function isSocSrSubject(subject = "") {
-    const upper = subject.toUpperCase();
-    if (!upper.includes(config.socSr.prefix.toUpperCase())) return false;
-    const match = subject.match(/LẦN\s+(\d+)/i);
+    const norm = String(subject || "").normalize("NFC");
+    const upper = norm.toUpperCase();
+    if (!upper.includes(config.socSr.prefix.normalize("NFC").toUpperCase())) return false;
+    const match = norm.match(/LẦN\s+(\d+)/i);
     if (!match) return false;
     return Number(match[1]) >= config.socSr.minCount;
 }
@@ -39,9 +40,9 @@ function isTargetSubject(subject = "") {
 }
 
 function matchesSocSrAssignee(text = "", html = "") {
-    const combined = `${text}\n${html}`.toLowerCase();
+    const combined = `${text}\n${html}`.normalize("NFC").toLowerCase();
     return config.socSr.assigneeKeywords.some((kw) =>
-        combined.includes(kw.toLowerCase())
+        combined.includes(String(kw || "").normalize("NFC").toLowerCase())
     );
 }
 
@@ -68,20 +69,45 @@ export async function fetchPendingWarningEmails({ since = null, ignoreSentCache 
             return [];
         }
 
-        const recentUids = uids.slice(-150);
+        const sortedUids = [...uids].sort((a, b) => a - b);
+        const recentUids = sortedUids.slice(-200);
         const cutoffTime = maxAgeMinutes ? Date.now() - maxAgeMinutes * 60 * 1000 : 0;
 
+        // Pass 1: Chỉ lấy envelope + internalDate (rất nhẹ, ~0.3s) để lọc đúng tiêu đề & thời gian
+        const candidateUids = [];
+        const metaByUid = new Map();
         for await (const msg of client.fetch(
             recentUids,
-            { uid: true, envelope: true, source: true },
+            { uid: true, envelope: true, internalDate: true },
             { uid: true }
         )) {
             const subject = msg.envelope?.subject || "";
             if (!isTargetSubject(subject)) continue;
 
-            const mailDate = msg.envelope?.date ? new Date(msg.envelope.date).getTime() : Date.now();
-            if (cutoffTime && mailDate < cutoffTime) continue;
+            const envTs = msg.envelope?.date ? new Date(msg.envelope.date).getTime() : 0;
+            const intTs = msg.internalDate ? new Date(msg.internalDate).getTime() : 0;
+            const effectiveTs = Math.max(envTs || 0, intTs || 0) || Date.now();
+            if (cutoffTime && effectiveTs < cutoffTime) continue;
 
+            const envMsgId = msg.envelope?.messageId || "";
+            if (envMsgId && sentIds.has(envMsgId)) continue;
+
+            candidateUids.push(msg.uid);
+            metaByUid.set(msg.uid, { subject, envelopeDate: msg.envelope?.date || msg.internalDate || new Date() });
+        }
+
+        if (candidateUids.length === 0) {
+            return [];
+        }
+
+        // Pass 2: Chỉ tải nội dung raw (source) cho những mail thực sự khớp
+        for await (const msg of client.fetch(
+            candidateUids,
+            { uid: true, envelope: true, source: true },
+            { uid: true }
+        )) {
+            const meta = metaByUid.get(msg.uid) || {};
+            const subject = msg.envelope?.subject || meta.subject || "";
             const parsed = await simpleParser(msg.source);
             const html = typeof parsed.html === "string" ? parsed.html : "";
             const text = parsed.text || "";
@@ -101,7 +127,7 @@ export async function fetchPendingWarningEmails({ since = null, ignoreSentCache 
                 uid: msg.uid,
                 messageId,
                 subject: parsed.subject || subject,
-                date: parsed.date || msg.envelope?.date || new Date(),
+                date: parsed.date || msg.envelope?.date || meta.envelopeDate || new Date(),
                 html,
                 text,
             });

@@ -31,7 +31,7 @@ import type { TonTicketItem, TonTkBtDashboardData } from './types'
 
 type SubTab = 'summary' | 'details'
 type TypeFilter = 'ALL' | 'TK' | 'BT'
-type CondFilter = 'ALL' | 'TK_72H' | 'BT_24H'
+type CondFilter = 'ALL' | 'TK_72H' | 'BT_24H' | 'TK_24H' | 'BT_12H' | 'EARLY_12_24'
 type NoteFilter = 'ALL' | 'HAS_NOTE' | 'NO_NOTE'
 
 interface OverdueModalProps {
@@ -270,6 +270,14 @@ const TonTkBtTab: React.FC = () => {
       if (blockFilter !== '__ALL__' && item.block !== blockFilter) return false
       if (condFilter === 'TK_72H' && (item.type !== 'TK' || !item.isOver72h)) return false
       if (condFilter === 'BT_24H' && (item.type !== 'BT' || !item.isOver24h)) return false
+      if (condFilter === 'TK_24H' && (item.type !== 'TK' || Number(item.tonHrs || 0) < 24)) return false
+      if (condFilter === 'BT_12H' && (item.type !== 'BT' || Number(item.tonHrs || 0) < 12)) return false
+      if (
+        condFilter === 'EARLY_12_24' &&
+        !((item.type === 'BT' && Number(item.tonHrs || 0) >= 12) || (item.type === 'TK' && Number(item.tonHrs || 0) >= 24))
+      ) {
+        return false
+      }
       if (noteFilter === 'HAS_NOTE' && !item.hasNote) return false
       if (noteFilter === 'NO_NOTE' && item.hasNote) return false
       if (kw) {
@@ -622,8 +630,8 @@ const TonTkBtTab: React.FC = () => {
                   onChange={(e) => {
                     const val = e.target.value as TypeFilter
                     setTypeFilter(val)
-                    if (val === 'TK' && condFilter === 'BT_24H') setCondFilter('ALL')
-                    if (val === 'BT' && condFilter === 'TK_72H') setCondFilter('ALL')
+                    if (val === 'TK' && (condFilter === 'BT_24H' || condFilter === 'BT_12H')) setCondFilter('ALL')
+                    if (val === 'BT' && (condFilter === 'TK_72H' || condFilter === 'TK_24H')) setCondFilter('ALL')
                   }}
                   className="flex h-9 w-full rounded-lg border border-input bg-background px-2 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 >
@@ -642,12 +650,16 @@ const TonTkBtTab: React.FC = () => {
                   onChange={(e) => {
                     const val = e.target.value as CondFilter
                     setCondFilter(val)
-                    if (val === 'TK_72H') setTypeFilter('TK')
-                    else if (val === 'BT_24H') setTypeFilter('BT')
+                    if (val === 'TK_72H' || val === 'TK_24H') setTypeFilter('TK')
+                    else if (val === 'BT_24H' || val === 'BT_12H') setTypeFilter('BT')
+                    else if (val === 'EARLY_12_24') setTypeFilter('ALL')
                   }}
                   className="flex h-9 w-full rounded-lg border border-input bg-background px-2 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 >
                   <option value="ALL">Tất cả thời gian</option>
+                  <option value="EARLY_12_24">BT ≥12H &amp; TK ≥24H</option>
+                  {typeFilter !== 'TK' && <option value="BT_12H">Tồn Bảo Trì ≥12H</option>}
+                  {typeFilter !== 'BT' && <option value="TK_24H">Tồn Triển Khai ≥24H</option>}
                   {typeFilter !== 'BT' && <option value="TK_72H">Tồn Triển Khai &gt;72H</option>}
                   {typeFilter !== 'TK' && <option value="BT_24H">Tồn Bảo Trì &gt;24H</option>}
                 </select>

@@ -1112,6 +1112,7 @@ def run_auto_import(on_file, account=None, password=None, use_otp=True, totp_sec
             pass
 
 
+
 def run_auto_import_tk(on_file, account=None, password=None, use_otp=True, totp_secret=None):
     """
     Import tự động DATA Trước Triển Khai (bảng `ton_tk`) từ FPT Inside:
@@ -1260,6 +1261,7 @@ def run_auto_import_tk(on_file, account=None, password=None, use_otp=True, totp_
             inside_fpt.close_inside_driver()
         except Exception:
             pass
+
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2139,6 +2141,176 @@ def _kpi_export_current_report(
     return "ok", path
 
 
+def _kpi_is_driver_alive(d) -> bool:
+    """Kiểm tra phiên ChromeDriver còn sống hay đã sập (VD: WinError 10061 sau khi tải file lớn)."""
+    if d is None:
+        return False
+    try:
+        handles = d.window_handles
+        if not handles:
+            return False
+        d.switch_to.default_content()
+        return True
+    except Exception:
+        return False
+
+
+def _kpi_open_fresh_report_session(
+    *,
+    partner: str,
+    account,
+    password,
+    use_otp: bool,
+    totp_secret,
+    emit_prog,
+    emit_log,
+    is_recovery: bool = False,
+):
+    """Đóng phiên Chrome cũ/chết (nếu có), đăng nhập mới Inside V5 → Báo cáo và chọn Đối tác."""
+    if is_recovery:
+        try:
+            inside_fpt.close_inside_driver()
+        except Exception:
+            pass
+        time.sleep(2.5)
+
+    prefix = "[Khôi phục Chrome] " if is_recovery else ""
+    emit_prog("logging_in", 8, f"{prefix}Đang đăng nhập inside.fpt.net...")
+    ok, msg = inside_fpt.login_inside_fpt(
+        account=account, password=password, use_otp=use_otp, totp_secret=totp_secret
+    )
+    emit_log(f"{prefix}{msg}", "info" if ok else "error")
+    if not ok:
+        return False, None, msg
+    _check_cancel()
+
+    d = inside_fpt._inside_driver
+    emit_prog("logging_in", 16, f"{prefix}Đang mở Inside New V5 → Hỗ trợ kỹ thuật → Báo cáo...")
+    ok_nav, msg_nav = inside_fpt.navigate_to_bao_cao()
+    emit_log(f"{prefix}{msg_nav}", "info" if ok_nav else "error")
+    if not ok_nav:
+        _shot(d, "kpi_navigate_bao_cao_fail.png")
+        return False, d, msg_nav
+    _check_cancel()
+
+    emit_prog("logging_in", 22, f"{prefix}Đang chọn Đối tác: {partner}...")
+    ok_dt, dt_msg = _kpi_select_dropdown(
+        d, ["Đối tác", "Doi tac"], partner, prefer_below=True, max_top=220, timeout=20
+    )
+    if not ok_dt:
+        _shot(d, "kpi_select_partner_fail.png")
+        emit_log(f"⚠️ {prefix}{dt_msg} (tiếp tục kiểm tra bộ lọc)", "warning")
+    else:
+        emit_log(f"✅ {prefix}Đã chọn Đối tác: {dt_msg}")
+    time.sleep(1.2)
+    return True, d, ""
+
+
+def _kpi_run_single_target(
+    d,
+    *,
+    t: str,
+    partner: str,
+    d_from: date,
+    d_to: date,
+    base_pct: int,
+    emit_prog,
+    emit_log,
+) -> tuple[str, str | None]:
+    """Chạy xuất Excel cho 1 target KPI (`tk` | `bt` | `cll30n`). Trả về `(status, path_or_err)`."""
+    if t == "tk":
+        emit_prog("tk", base_pct, "Đang đổ Data Triển Khai (TK) từ Inside...")
+        emit_log("── [1/TK] Mở tab TRIỂN KHAI → Báo cáo đúng hẹn - đúng hạn (theo Block) ──")
+        if not _kpi_ensure_report_tab(d, "TRIỂN KHAI", partner, "tk", emit_log):
+            return "error", "Không chuyển được sang tab TRIỂN KHAI."
+
+        if not _kpi_set_dates(d, d_from, d_to):
+            emit_log(f"⚠️ Chưa xác nhận được Từ ngày/Đến ngày TK ({d_from:%d/%m/%Y} - {d_to:%d/%m/%Y})", "warning")
+        else:
+            emit_log(f"[TK] Đã đặt ngày: {d_from:%d/%m/%Y} → {d_to:%d/%m/%Y}")
+
+        _kpi_select_dropdown(d, ["Xem theo"], "Hoàn tất phiếu thi công", prefer_below=False)
+        ok_lbc, lbc_msg = _kpi_select_dropdown(
+            d, ["Loại báo cáo", "Loại BC"], "Báo cáo đúng hẹn - đúng hạn", prefer_below=False
+        )
+        emit_log(f"[TK] Loại báo cáo: {lbc_msg}", "info" if ok_lbc else "warning")
+        ok_bct, bct_msg = _kpi_select_dropdown(d, ["Báo cáo theo"], "Block", prefer_below=False)
+        emit_log(f"[TK] Báo cáo theo: {bct_msg}", "info" if ok_bct else "warning")
+
+        if not _kpi_click_view_report(d):
+            return "error", "Không tìm thấy nút Xem Báo Cáo trên tab TRIỂN KHAI."
+
+        return _kpi_export_current_report(
+            d,
+            target="tk",
+            summary_group="",
+            summary_leaf="Tổng",
+            log_fn=emit_log,
+        )
+
+    if t == "bt":
+        emit_prog("bt", base_pct, "Đang đổ Data Bảo Trì (BT) từ Inside...")
+        emit_log("── [2/BT] Mở tab BẢO TRÌ → Báo cáo đúng hẹn - đúng hạn (theo Block) ──")
+        if not _kpi_ensure_report_tab(d, "BẢO TRÌ", partner, "bt", emit_log):
+            return "error", "Không chuyển được sang tab BẢO TRÌ."
+
+        if not _kpi_set_dates(d, d_from, d_to):
+            emit_log(f"⚠️ Chưa xác nhận được Từ/Đến ngày BT ({d_from:%d/%m/%Y} - {d_to:%d/%m/%Y})", "warning")
+        else:
+            emit_log(f"[BT] Đã đặt ngày: {d_from:%d/%m/%Y} → {d_to:%d/%m/%Y}")
+
+        _kpi_select_dropdown(d, ["Xem Theo TG", "Xem theo TG"], "Xem Theo TG Hoàn tất", prefer_below=False)
+        ok_lbc, lbc_msg = _kpi_select_dropdown(
+            d, ["Loại BC", "Loại báo cáo"], "Báo cáo đúng hẹn - đúng hạn", prefer_below=False
+        )
+        emit_log(f"[BT] Loại BC: {lbc_msg}", "info" if ok_lbc else "warning")
+        ok_bct, bct_msg = _kpi_select_dropdown(d, ["Báo cáo theo"], "Block", prefer_below=False)
+        emit_log(f"[BT] Báo cáo theo: {bct_msg}", "info" if ok_bct else "warning")
+
+        if not _kpi_click_view_report(d):
+            return "error", "Không tìm thấy nút Xem Báo Cáo trên tab BẢO TRÌ."
+
+        return _kpi_export_current_report(
+            d,
+            target="bt",
+            summary_group="",
+            summary_leaf="Tổng SLg",
+            log_fn=emit_log,
+        )
+
+    if t == "cll30n":
+        emit_prog("cll30n", base_pct, "Đang đổ Data CLL30N (KHG >= 3 Checklist trong 30 ngày)...")
+        emit_log("── [3/CLL30N] Tab BẢO TRÌ → KHG >= 3 Checklist trong 30 ngày (theo Nhân viên) ──")
+        if not _kpi_ensure_report_tab(d, "BẢO TRÌ", partner, "cll30n", emit_log):
+            return "error", "Không chuyển được sang tab BẢO TRÌ cho CLL30N."
+
+        if not _kpi_set_dates(d, d_from, d_to):
+            emit_log(f"⚠️ Chưa xác nhận được Từ/Đến ngày CLL30N ({d_from:%d/%m/%Y} - {d_to:%d/%m/%Y})", "warning")
+        else:
+            emit_log(f"[CLL30N] Đã đặt ngày: {d_from:%d/%m/%Y} → {d_to:%d/%m/%Y}")
+
+        _kpi_select_dropdown(d, ["Xem Theo TG", "Xem theo TG"], "Xem Theo TG Hoàn tất", prefer_below=False)
+        ok_lbc, lbc_msg = _kpi_select_dropdown(
+            d, ["Loại BC", "Loại báo cáo"], "KHG >= 3 Checklist trong 30 ngày", prefer_below=False
+        )
+        emit_log(f"[CLL30N] Loại BC: {lbc_msg}", "info" if ok_lbc else "warning")
+        ok_bct, bct_msg = _kpi_select_dropdown(d, ["Báo cáo theo"], "Nhân viên", prefer_below=False)
+        emit_log(f"[CLL30N] Báo cáo theo: {bct_msg}", "info" if ok_bct else "warning")
+
+        if not _kpi_click_view_report(d):
+            return "error", "Không tìm thấy nút Xem Báo Cáo cho CLL30N."
+
+        return _kpi_export_current_report(
+            d,
+            target="cll30n",
+            summary_group="Theo nguyên nhân đầu vào",
+            summary_leaf="KH>=2CL",
+            log_fn=emit_log,
+        )
+
+    return "error", f"Target KPI không hợp lệ: {t}"
+
+
 def run_auto_import_kpi_reports(
     *,
     targets: list[str],
@@ -2154,11 +2326,148 @@ def run_auto_import_kpi_reports(
     totp_secret=None,
 ) -> dict:
     """
-    Kéo tự động các báo cáo KPI (`tk`, `bt`, `cll30n`) trong 1 phiên Chrome duy nhất từ
-    Inside New V5 → Hỗ trợ kỹ thuật → Báo cáo (Đối tác = `partner`, mặc định `Phương Nam-01`).
+    Kéo tự động các báo cáo KPI (`tk`, `bt`, `cll30n`) từ Inside New V5 → Hỗ trợ kỹ thuật → Báo cáo
+    (Đối tác = `partner`, mặc định `Phương Nam-01`).
+    Có cơ chế tự khôi phục phiên Chrome riêng cho từng bảng: nếu ChromeDriver sập (VD: WinError 10061)
+    hoặc lỗi điều hướng ở BT / CLL30N, tự đóng phiên chết, mở Chrome mới đăng nhập lại và chạy tiếp bảng đó.
     """
     global _running, _active_target, _cancel
     _running, _active_target, _cancel = True, "kpi_reports", False
+
+    def _emit_log(msg: str, level: str = "info"):
+        if callable(on_log):
+            on_log(msg, level)
+        else:
+            _log(msg, level)
+
+    def _emit_prog(phase: str, pct: int, msg: str):
+        if callable(on_progress):
+            on_progress(phase, pct, msg)
+
+    out = {"ok": False, "cancelled": False, "error": "", "target_errors": [], "zero_targets": []}
+
+    try:
+        ok_sess, d, sess_err = _kpi_open_fresh_report_session(
+            partner=partner,
+            account=account,
+            password=password,
+            use_otp=use_otp,
+            totp_secret=totp_secret,
+            emit_prog=_emit_prog,
+            emit_log=_emit_log,
+            is_recovery=False,
+        )
+        if not ok_sess:
+            out["error"] = sess_err
+            return out
+
+        total_steps = max(1, len(targets))
+        for idx, t in enumerate(targets):
+            _check_cancel()
+            base_pct = 25 + int(idx * (65 / total_steps))
+            st = "error"
+            payload: str | None = ""
+
+            for attempt in (1, 2):
+                _check_cancel()
+                need_reopen = (attempt > 1) or (not _kpi_is_driver_alive(d))
+                if need_reopen:
+                    _emit_log(
+                        f"🔄 [{t.upper()}] Tự động khởi tạo lại phiên Chrome Inside mới (lần thử {attempt}/2)...",
+                        "warning",
+                    )
+                    ok_rec, d, rec_err = _kpi_open_fresh_report_session(
+                        partner=partner,
+                        account=account,
+                        password=password,
+                        use_otp=use_otp,
+                        totp_secret=totp_secret,
+                        emit_prog=_emit_prog,
+                        emit_log=_emit_log,
+                        is_recovery=True,
+                    )
+                    if not ok_rec:
+                        st, payload = "error", f"Khôi phục phiên Inside thất bại: {rec_err}"
+                        continue
+
+                try:
+                    st, payload = _kpi_run_single_target(
+                        d,
+                        t=t,
+                        partner=partner,
+                        d_from=d_from,
+                        d_to=d_to,
+                        base_pct=base_pct,
+                        emit_prog=_emit_prog,
+                        emit_log=_emit_log,
+                    )
+                except _Cancelled:
+                    raise
+                except Exception as t_exc:
+                    st, payload = "error", str(t_exc)
+                    _emit_log(
+                        f"⚠️ [{t.upper()}] Lỗi phiên trình duyệt ở lần thử {attempt}/2: {t_exc}",
+                        "warning",
+                    )
+
+                if st in ("ok", "zero"):
+                    break
+
+                if attempt == 1:
+                    _emit_log(
+                        f"⚠️ [{t.upper()}] Chưa thành công ({payload}) → tự động mở lại Chrome sạch để thử lại...",
+                        "warning",
+                    )
+
+            if st == "ok" and payload:
+                on_file(t, payload)
+            elif st == "zero":
+                out["zero_targets"].append(t)
+            else:
+                err_final = f"{t.upper()}: {payload or 'Lỗi không xác định'}"
+                _emit_log(f"❌ {err_final}", "error")
+                out["target_errors"].append(err_final)
+
+        out["ok"] = len(out["target_errors"]) == 0
+        return out
+    except _Cancelled:
+        _emit_log("⛔ Đã dừng Auto Đổ Data KPI theo yêu cầu.", "warning")
+        out["cancelled"] = True
+        return out
+    except Exception as exc:
+        _emit_log(f"❌ Lỗi Auto Đổ Data KPI: {exc}", "error")
+        out["error"] = str(exc)
+        return out
+    finally:
+        _running = False
+        _active_target = ""
+        try:
+            inside_fpt.close_inside_driver()
+        except Exception:
+            pass
+
+
+def run_auto_import_realtime_progress(
+    *,
+    targets: list[str],
+    partner: str,
+    target_date: date,
+    on_file,
+    on_progress=None,
+    on_log=None,
+    account=None,
+    password=None,
+    use_otp=True,
+    totp_secret=None,
+) -> dict:
+    """
+    Kéo tự động báo cáo Tiến Độ RealTime (Triển Khai & Bảo Trì) cho 1 ngày cụ thể từ
+    Inside New V5 → Hỗ trợ kỹ thuật → Báo Cáo:
+      - tk: Tab TRIỂN KHAI → Loại báo cáo: "BC SL hoàn thành theo ngày/tháng" → click số xanh cột "Tổng" → Xuất Excel
+      - bt: Tab BẢO TRÌ → Loại BC: "Số lượng phát sinh/hoàn thành theo ngày/tháng" → click số xanh cột "SLHT" → Xuất Excel
+    """
+    global _running, _active_target, _cancel
+    _running, _active_target, _cancel = True, "realtime_progress", False
 
     def _emit_log(msg: str, level: str = "info"):
         if callable(on_log):
@@ -2188,48 +2497,42 @@ def run_auto_import_kpi_reports(
         ok_nav, msg_nav = inside_fpt.navigate_to_bao_cao()
         _emit_log(msg_nav, "info" if ok_nav else "error")
         if not ok_nav:
-            _shot(d, "kpi_navigate_bao_cao_fail.png")
+            _shot(d, "rt_navigate_bao_cao_fail.png")
             out["error"] = msg_nav
             return out
         _check_cancel()
 
-        # Chọn Đối tác ở thanh lọc chung phía trên (mặc định: Phương Nam-01)
         _emit_prog("logging_in", 22, f"Đang chọn Đối tác: {partner}...")
         ok_dt, dt_msg = _kpi_select_dropdown(
             d, ["Đối tác", "Doi tac"], partner, prefer_below=True, max_top=220, timeout=20
         )
-        if not ok_dt:
-            _shot(d, "kpi_select_partner_fail.png")
-            _emit_log(f"⚠️ {dt_msg} (tiếp tục kiểm tra bộ lọc)", "warning")
-        else:
-            _emit_log(f"✅ Đã chọn Đối tác: {dt_msg}")
-        time.sleep(1.2)
+        _emit_log(f"{'✅' if ok_dt else '⚠️'} Đối tác: {dt_msg}", "info" if ok_dt else "warning")
+        time.sleep(1.0)
 
         total_steps = max(1, len(targets))
         for idx, t in enumerate(targets):
             _check_cancel()
-            base_pct = 25 + int(idx * (65 / total_steps))
+            base_pct = 26 + int(idx * (64 / total_steps))
             if t == "tk":
-                _emit_prog("tk", base_pct, "Đang đổ Data Triển Khai (TK) từ Inside...")
-                _emit_log("── [1/TK] Mở tab TRIỂN KHAI → Báo cáo đúng hẹn - đúng hạn (theo Block) ──")
-                if not _kpi_ensure_report_tab(d, "TRIỂN KHAI", partner, "tk", _emit_log):
+                _emit_prog("tk", base_pct, f"Đang đổ Triển Khai ({target_date:%d/%m/%Y})...")
+                _emit_log("── [1/TK RealTime] Tab TRIỂN KHAI → BC SL hoàn thành theo ngày/tháng ──")
+                if not _kpi_ensure_report_tab(d, "TRIỂN KHAI", partner, "rt_tk", _emit_log):
                     err = "Không chuyển được sang tab TRIỂN KHAI."
                     _emit_log(f"❌ {err}", "error")
                     out["target_errors"].append(f"TK: {err}")
                     continue
 
-                if not _kpi_set_dates(d, d_from, d_to):
-                    _emit_log(f"⚠️ Chưa xác nhận được Từ ngày/Đến ngày TK ({d_from:%d/%m/%Y} - {d_to:%d/%m/%Y})", "warning")
+                if not _kpi_set_dates(d, target_date, target_date):
+                    _emit_log(f"⚠️ Chưa xác nhận được ngày TK ({target_date:%d/%m/%Y})", "warning")
                 else:
-                    _emit_log(f"[TK] Đã đặt ngày: {d_from:%d/%m/%Y} → {d_to:%d/%m/%Y}")
+                    _emit_log(f"[TK] Đã đặt ngày: {target_date:%d/%m/%Y} → {target_date:%d/%m/%Y}")
 
                 _kpi_select_dropdown(d, ["Xem theo"], "Hoàn tất phiếu thi công", prefer_below=False)
                 ok_lbc, lbc_msg = _kpi_select_dropdown(
-                    d, ["Loại báo cáo", "Loại BC"], "Báo cáo đúng hẹn - đúng hạn", prefer_below=False
+                    d, ["Loại báo cáo", "Loại BC"], "BC SL hoàn thành theo ngày/tháng", prefer_below=False
                 )
                 _emit_log(f"[TK] Loại báo cáo: {lbc_msg}", "info" if ok_lbc else "warning")
-                ok_bct, bct_msg = _kpi_select_dropdown(d, ["Báo cáo theo"], "Block", prefer_below=False)
-                _emit_log(f"[TK] Báo cáo theo: {bct_msg}", "info" if ok_bct else "warning")
+                _kpi_select_dropdown(d, ["Báo cáo theo"], "Block", prefer_below=False)
 
                 if not _kpi_click_view_report(d):
                     err = "Không tìm thấy nút Xem Báo Cáo trên tab TRIỂN KHAI."
@@ -2239,7 +2542,7 @@ def run_auto_import_kpi_reports(
 
                 st, payload = _kpi_export_current_report(
                     d,
-                    target="tk",
+                    target="rt_tk",
                     summary_group="",
                     summary_leaf="Tổng",
                     log_fn=_emit_log,
@@ -2252,26 +2555,24 @@ def run_auto_import_kpi_reports(
                     out["target_errors"].append(f"TK: {payload}")
 
             elif t == "bt":
-                _emit_prog("bt", base_pct, "Đang đổ Data Bảo Trì (BT) từ Inside...")
-                _emit_log("── [2/BT] Mở tab BẢO TRÌ → Báo cáo đúng hẹn - đúng hạn (theo Block) ──")
-                if not _kpi_ensure_report_tab(d, "BẢO TRÌ", partner, "bt", _emit_log):
+                _emit_prog("bt", base_pct, f"Đang đổ Bảo Trì ({target_date:%d/%m/%Y})...")
+                _emit_log("── [2/BT RealTime] Tab BẢO TRÌ → Số lượng phát sinh/hoàn thành theo ngày/tháng ──")
+                if not _kpi_ensure_report_tab(d, "BẢO TRÌ", partner, "rt_bt", _emit_log):
                     err = "Không chuyển được sang tab BẢO TRÌ."
                     _emit_log(f"❌ {err}", "error")
                     out["target_errors"].append(f"BT: {err}")
                     continue
 
-                if not _kpi_set_dates(d, d_from, d_to):
-                    _emit_log(f"⚠️ Chưa xác nhận được Từ/Đến ngày BT ({d_from:%d/%m/%Y} - {d_to:%d/%m/%Y})", "warning")
+                if not _kpi_set_dates(d, target_date, target_date):
+                    _emit_log(f"⚠️ Chưa xác nhận được ngày BT ({target_date:%d/%m/%Y})", "warning")
                 else:
-                    _emit_log(f"[BT] Đã đặt ngày: {d_from:%d/%m/%Y} → {d_to:%d/%m/%Y}")
+                    _emit_log(f"[BT] Đã đặt ngày: {target_date:%d/%m/%Y} → {target_date:%d/%m/%Y}")
 
                 _kpi_select_dropdown(d, ["Xem Theo TG", "Xem theo TG"], "Xem Theo TG Hoàn tất", prefer_below=False)
                 ok_lbc, lbc_msg = _kpi_select_dropdown(
-                    d, ["Loại BC", "Loại báo cáo"], "Báo cáo đúng hẹn - đúng hạn", prefer_below=False
+                    d, ["Loại BC", "Loại báo cáo"], "Số lượng phát sinh/hoàn thành theo ngày/tháng", prefer_below=False
                 )
                 _emit_log(f"[BT] Loại BC: {lbc_msg}", "info" if ok_lbc else "warning")
-                ok_bct, bct_msg = _kpi_select_dropdown(d, ["Báo cáo theo"], "Block", prefer_below=False)
-                _emit_log(f"[BT] Báo cáo theo: {bct_msg}", "info" if ok_bct else "warning")
 
                 if not _kpi_click_view_report(d):
                     err = "Không tìm thấy nút Xem Báo Cáo trên tab BẢO TRÌ."
@@ -2281,9 +2582,9 @@ def run_auto_import_kpi_reports(
 
                 st, payload = _kpi_export_current_report(
                     d,
-                    target="bt",
+                    target="rt_bt",
                     summary_group="",
-                    summary_leaf="Tổng SLg",
+                    summary_leaf="SLHT",
                     log_fn=_emit_log,
                 )
                 if st == "ok" and payload:
@@ -2293,56 +2594,14 @@ def run_auto_import_kpi_reports(
                 elif st == "error":
                     out["target_errors"].append(f"BT: {payload}")
 
-            elif t == "cll30n":
-                _emit_prog("cll30n", base_pct, "Đang đổ Data CLL30N (KHG >= 3 Checklist trong 30 ngày)...")
-                _emit_log("── [3/CLL30N] Tab BẢO TRÌ → KHG >= 3 Checklist trong 30 ngày (theo Nhân viên) ──")
-                if not _kpi_ensure_report_tab(d, "BẢO TRÌ", partner, "cll30n", _emit_log):
-                    err = "Không chuyển được sang tab BẢO TRÌ cho CLL30N."
-                    _emit_log(f"❌ {err}", "error")
-                    out["target_errors"].append(f"CLL30N: {err}")
-                    continue
-
-                if not _kpi_set_dates(d, d_from, d_to):
-                    _emit_log(f"⚠️ Chưa xác nhận được Từ/Đến ngày CLL30N ({d_from:%d/%m/%Y} - {d_to:%d/%m/%Y})", "warning")
-                else:
-                    _emit_log(f"[CLL30N] Đã đặt ngày: {d_from:%d/%m/%Y} → {d_to:%d/%m/%Y}")
-
-                _kpi_select_dropdown(d, ["Xem Theo TG", "Xem theo TG"], "Xem Theo TG Hoàn tất", prefer_below=False)
-                ok_lbc, lbc_msg = _kpi_select_dropdown(
-                    d, ["Loại BC", "Loại báo cáo"], "KHG >= 3 Checklist trong 30 ngày", prefer_below=False
-                )
-                _emit_log(f"[CLL30N] Loại BC: {lbc_msg}", "info" if ok_lbc else "warning")
-                ok_bct, bct_msg = _kpi_select_dropdown(d, ["Báo cáo theo"], "Nhân viên", prefer_below=False)
-                _emit_log(f"[CLL30N] Báo cáo theo: {bct_msg}", "info" if ok_bct else "warning")
-
-                if not _kpi_click_view_report(d):
-                    err = "Không tìm thấy nút Xem Báo Cáo cho CLL30N."
-                    _emit_log(f"❌ {err}", "error")
-                    out["target_errors"].append(f"CLL30N: {err}")
-                    continue
-
-                st, payload = _kpi_export_current_report(
-                    d,
-                    target="cll30n",
-                    summary_group="Theo nguyên nhân đầu vào",
-                    summary_leaf="KH>=2CL",
-                    log_fn=_emit_log,
-                )
-                if st == "ok" and payload:
-                    on_file("cll30n", payload)
-                elif st == "zero":
-                    out["zero_targets"].append("cll30n")
-                elif st == "error":
-                    out["target_errors"].append(f"CLL30N: {payload}")
-
         out["ok"] = len(out["target_errors"]) == 0
         return out
     except _Cancelled:
-        _emit_log("⛔ Đã dừng Auto Đổ Data KPI theo yêu cầu.", "warning")
+        _emit_log("⛔ Đã dừng Đổ Data Tiến Độ RealTime theo yêu cầu.", "warning")
         out["cancelled"] = True
         return out
     except Exception as exc:
-        _emit_log(f"❌ Lỗi Auto Đổ Data KPI: {exc}", "error")
+        _emit_log(f"❌ Lỗi Đổ Data Tiến Độ RealTime: {exc}", "error")
         out["error"] = str(exc)
         return out
     finally:

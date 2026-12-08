@@ -47,7 +47,7 @@ export const config = {
     cronSecret: "",
     schedule: {
         timezone: process.env.ZALO_TIMEZONE || "Asia/Ho_Chi_Minh",
-        crons: ["*/5 * * * *"],
+        crons: ["* * * * *"],
     },
     subjectPrefix: "[Inside New V5]",
     subjectPatterns: [
@@ -58,7 +58,7 @@ export const config = {
     rules: {
         insideV5Enabled: true,
         socSrEnabled: true,
-        maxAgeMinutes: 15,
+        maxAgeMinutes: 30,
         customRules: [],
     },
     socSr: {

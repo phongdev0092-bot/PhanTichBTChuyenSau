@@ -83,6 +83,11 @@ const DEFAULT_TON_CONFIG: TonAlertConfig = {
   th4_daily_enabled: true,
   th4_daily_times: ['17:15'],
   th4_daily_time: '17:15',
+  th5_enabled: true,
+  th5_bt_hours: 12,
+  th5_tk_hours: 24,
+  th5_daily_times: ['09:00', '14:00', '17:00'],
+  th5_auto_pull_before_send: true,
   sla_minutes: 120,
   sla_warn_remaining_minutes: 30,
   overdue_repeat_minutes: 60,
@@ -210,9 +215,10 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
   const [showBlockPicker, setShowBlockPicker] = useState(true)
 
   const [confirmOpen, setConfirmOpen] = useState(false)
-  const [confirmMode, setConfirmMode] = useState<'th13' | 'th4'>('th13')
+  const [confirmMode, setConfirmMode] = useState<'th13' | 'th4' | 'th5'>('th13')
   const [confirmIgnoreDedup, setConfirmIgnoreDedup] = useState(false)
   const [newTh4Time, setNewTh4Time] = useState('17:15')
+  const [newTh5Time, setNewTh5Time] = useState('09:00')
   const [th4ZoomOpen, setTh4ZoomOpen] = useState(false)
 
   const handleDownloadTh4Png = useCallback(() => {
@@ -263,6 +269,39 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
         th4_daily_time: prev.th4_daily_enabled && next.length > 0 ? next[0] : '',
       }
     })
+  }
+
+  const handleAddTh5Time = () => {
+    const clean = newTh5Time.trim()
+    const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(clean)
+    if (!m) {
+      toast.error('Định dạng giờ không hợp lệ (HH:MM).')
+      return
+    }
+    const norm = `${String(Number(m[1])).padStart(2, '0')}:${String(Number(m[2])).padStart(2, '0')}`
+    setCfg((prev) => {
+      const cur = prev.th5_daily_times || []
+      if (cur.includes(norm)) {
+        toast.info(`Mốc giờ ${norm} đã có trong danh sách TH 5.`)
+        return prev
+      }
+      if (cur.length >= 12) {
+        toast.error('Tối đa 12 mốc giờ trong ngày.')
+        return prev
+      }
+      return {
+        ...prev,
+        th5_enabled: true,
+        th5_daily_times: [...cur, norm].sort(),
+      }
+    })
+  }
+
+  const handleRemoveTh5Time = (t: string) => {
+    setCfg((prev) => ({
+      ...prev,
+      th5_daily_times: (prev.th5_daily_times || []).filter((x) => x !== t),
+    }))
   }
 
   const isDirty = useMemo(() => {
@@ -428,17 +467,44 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
     }
   }
 
-  const openSendDialog = async (mode: 'th13' | 'th4' = 'th13') => {
+  const openSendDialog = async (mode: 'th13' | 'th4' | 'th5' = 'th13') => {
     setConfirmMode(mode)
     setConfirmIgnoreDedup(false)
-    // Quét lại bản thực (tôn trọng chống trùng) để người dùng thấy chính xác số tin sẽ gửi
-    await runPreview(cfg, false)
-    setIgnoreDedupPreview(false)
+    if (mode !== 'th5') {
+      // Quét lại bản thực (tôn trọng chống trùng) để người dùng thấy chính xác số tin sẽ gửi
+      await runPreview(cfg, false)
+      setIgnoreDedupPreview(false)
+    }
     setConfirmOpen(true)
   }
 
   const handleConfirmSend = async () => {
     setSending(true)
+    if (confirmMode === 'th5') {
+      const res = await zaloAlertApi.sendTonTh5Alerts({
+        confirm_send: true,
+        dry_run: false,
+        pull_data: cfg.th5_auto_pull_before_send,
+        config: cfg,
+      })
+      setSending(false)
+      setConfirmOpen(false)
+      if (res.ok) {
+        if ((res.sent ?? 0) > 0) {
+          toast.success(
+            `Đã gửi thành công ${res.sent} ảnh/tin nhắc sớm TH 5 (BT ≥${cfg.th5_bt_hours}H & TK ≥${cfg.th5_tk_hours}H) lên nhóm Zalo!`
+          )
+        } else {
+          toast.info(res.message || `Không có ca Tồn BT ≥${cfg.th5_bt_hours}H / TK ≥${cfg.th5_tk_hours}H cần gửi.`)
+        }
+        const st = await zaloAlertApi.getTonConfig()
+        if (st.ok) setStatusData(st)
+        onSent()
+      } else {
+        toast.error(res.error || 'Gửi cảnh báo nhắc sớm TH 5 lên Zalo thất bại')
+      }
+      return
+    }
     if (confirmMode === 'th4') {
       const res = await zaloAlertApi.sendTonTh4Alerts({
         confirm_send: true,
@@ -1123,6 +1189,125 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                         </span>
                       </>
                     )}
+                  </div>
+                </div>
+              </div>
+
+              {/* TH 5: Nhắc sớm 3 mốc/ngày (09:00, 14:00, 17:00) cho BT >=12H & TK >=24H + Tự đổ data trước khi gửi */}
+              <div className="space-y-2 rounded border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={cfg.th5_enabled}
+                      onChange={(e) => setCfg((p) => ({ ...p, th5_enabled: e.target.checked }))}
+                      className="h-3.5 w-3.5 accent-amber-600"
+                    />
+                    <span>
+                      <strong className="text-amber-700 dark:text-amber-400">
+                        TH 5 · Nhắc sớm (Tồn BT ≥{cfg.th5_bt_hours}H &amp; Tồn TK ≥{cfg.th5_tk_hours}H):
+                      </strong>{' '}
+                      Nhắc 3 mốc/ngày theo giờ thực (09:00 · 14:00 · 17:00)
+                    </span>
+                  </label>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!liveEnabled || sidecarDown || sending}
+                    onClick={() => void openSendDialog('th5')}
+                    className="h-7 gap-1 border-amber-500/50 bg-amber-500/10 px-2.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-500/20 dark:text-amber-300"
+                  >
+                    <Send className="h-3 w-3" />
+                    Gửi TH 5 ngay
+                  </Button>
+                </div>
+
+                <div className={cn('space-y-2 pl-5 text-[11px]', !cfg.th5_enabled && 'opacity-55')}>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="inline-flex items-center gap-1">
+                      Bảo Trì ≥
+                      <Input
+                        type="number"
+                        min={1}
+                        max={240}
+                        value={cfg.th5_bt_hours}
+                        onChange={(e) =>
+                          setCfg((p) => ({ ...p, th5_bt_hours: Math.max(1, Number(e.target.value) || 12) }))
+                        }
+                        className="h-6 w-14 px-1 text-center text-xs font-semibold"
+                      />
+                      H
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      Triển Khai ≥
+                      <Input
+                        type="number"
+                        min={1}
+                        max={240}
+                        value={cfg.th5_tk_hours}
+                        onChange={(e) =>
+                          setCfg((p) => ({ ...p, th5_tk_hours: Math.max(1, Number(e.target.value) || 24) }))
+                        }
+                        className="h-6 w-14 px-1 text-center text-xs font-semibold"
+                      />
+                      H
+                    </span>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={cfg.th5_auto_pull_before_send}
+                        onChange={(e) => setCfg((p) => ({ ...p, th5_auto_pull_before_send: e.target.checked }))}
+                        className="h-3.5 w-3.5 accent-amber-600"
+                      />
+                      <span>Tự đổ data Tồn BT &amp; TK mới nhất trước khi gửi</span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-foreground">Các mốc giờ gửi trong ngày:</span>
+                      <Input
+                        type="time"
+                        value={newTh5Time}
+                        onChange={(e) => setNewTh5Time(e.target.value)}
+                        className="h-7 w-32 px-2 text-xs font-semibold"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleAddTh5Time}
+                        className="h-7 gap-1 px-2 text-[11px] font-semibold"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Thêm mốc
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(cfg.th5_daily_times || []).map((t) => (
+                        <span
+                          key={t}
+                          className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100/80 px-2 py-0.5 text-[11px] font-bold text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                        >
+                          <Clock className="h-2.5 w-2.5" />
+                          {t}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTh5Time(t)}
+                            className="ml-0.5 rounded-full hover:text-destructive"
+                            aria-label={`Xóa mốc TH5 ${t}`}
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        </span>
+                      ))}
+                      {(cfg.th5_daily_times || []).length === 0 && (
+                        <span className="text-[10.5px] italic text-muted-foreground">
+                          Chưa đặt mốc giờ nào cho TH 5.
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1849,9 +2034,11 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <BellRing className="h-4 w-4 text-amber-600" />
-              {confirmMode === 'th4'
-                ? `Xác nhận gửi TH 4 (BT >${cfg.th4_bt_hours}H & TK >${cfg.th4_tk_hours}H) lên Zalo`
-                : 'Xác nhận gửi cảnh báo Tồn Bảo Trì (TH 1–3) lên Zalo'}
+              {confirmMode === 'th5'
+                ? `Xác nhận gửi nhắc sớm TH 5 (BT ≥${cfg.th5_bt_hours}H & TK ≥${cfg.th5_tk_hours}H) lên Zalo`
+                : confirmMode === 'th4'
+                  ? `Xác nhận gửi TH 4 (BT >${cfg.th4_bt_hours}H & TK >${cfg.th4_tk_hours}H) lên Zalo`
+                  : 'Xác nhận gửi cảnh báo Tồn Bảo Trì (TH 1–3) lên Zalo'}
             </DialogTitle>
             <DialogDescription className="text-xs">
               Tin nhắn sẽ được gửi thật qua phiên Zalo đang kết nối và ghi đầy đủ vào tab <strong>Nhật ký quét → Đối soát</strong>.
@@ -1873,6 +2060,14 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                 {cfg.blocks.length > 0 ? `${cfg.blocks.length} Block đã chọn` : `Tất cả Block (${cfg.branch})`}
               </strong>
             </div>
+            {confirmMode === 'th5' && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Đổ data trước khi gửi:</span>
+                <strong className="text-foreground">
+                  {cfg.th5_auto_pull_before_send ? 'Có (tự kéo Tồn BT & TK mới nhất)' : 'Không (dùng data hiện tại)'}
+                </strong>
+              </div>
+            )}
             {confirmMode === 'th4' && (
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Hình thức gửi TH 4:</span>
@@ -1883,22 +2078,24 @@ export const ZaloTonBaoTriTab: React.FC<ZaloTonBaoTriTabProps> = ({
                 </strong>
               </div>
             )}
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">
-                {confirmMode === 'th4'
-                  ? 'Số ca / gói TH 4 dự kiến:'
-                  : 'Số ca / tin dự kiến (tôn trọng chống trùng):'}
-              </span>
-              <strong className="text-foreground">
-                {confirmMode === 'th4'
-                  ? `${preview?.th4?.summary.total ?? 0} ca (${preview?.th4?.summary.bt_over_24h ?? 0} BT · ${preview?.th4?.summary.tk_over_72h ?? 0} TK) → ${
-                      cfg.th4_send_as_image
-                        ? `${preview?.th4?.imagePreview?.pagesCount ?? preview?.th4?.summary.messages_count ?? 1} ảnh PNG`
-                        : `${preview?.th4?.messages.length ?? 0} tin`
-                    }`
-                  : `${summary?.totalDueCases ?? 0} ca → ${preview?.messages?.length ?? 0} tin`}
-              </strong>
-            </div>
+            {confirmMode !== 'th5' && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">
+                  {confirmMode === 'th4'
+                    ? 'Số ca / gói TH 4 dự kiến:'
+                    : 'Số ca / tin dự kiến (tôn trọng chống trùng):'}
+                </span>
+                <strong className="text-foreground">
+                  {confirmMode === 'th4'
+                    ? `${preview?.th4?.summary.total ?? 0} ca (${preview?.th4?.summary.bt_over_24h ?? 0} BT · ${preview?.th4?.summary.tk_over_72h ?? 0} TK) → ${
+                        cfg.th4_send_as_image
+                          ? `${preview?.th4?.imagePreview?.pagesCount ?? preview?.th4?.summary.messages_count ?? 1} ảnh PNG`
+                          : `${preview?.th4?.messages.length ?? 0} tin`
+                      }`
+                    : `${summary?.totalDueCases ?? 0} ca → ${preview?.messages?.length ?? 0} tin`}
+                </strong>
+              </div>
+            )}
             {cfg.blocks.length === 0 && (
               <div className="flex items-start gap-1.5 rounded border border-red-500/40 bg-red-500/10 p-2 text-[11px] text-red-700 dark:text-red-300">
                 <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />

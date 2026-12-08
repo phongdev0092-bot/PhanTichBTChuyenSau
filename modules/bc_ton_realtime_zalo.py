@@ -46,6 +46,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "tag_all": True,
     "include_off_staff": True,
     "custom_note": "",
+    "send_on_import": True,
+    "daily_enabled": False,
+    "daily_times": ["08:00", "13:35", "17:00"],
 }
 
 _config_lock = threading.Lock()
@@ -115,6 +118,31 @@ def _sanitize_str_list(raw: Any, max_items: int = 100, max_len: int = 120) -> li
     return out
 
 
+def _normalize_daily_times(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return list(DEFAULT_CONFIG["daily_times"])
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        s = str(item or "").strip()
+        parts = s.split(":")
+        if len(parts) != 2:
+            continue
+        try:
+            hh = int(parts[0])
+            mm = int(parts[1])
+        except ValueError:
+            continue
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            continue
+        norm = f"{hh:02d}:{mm:02d}"
+        if norm not in seen:
+            seen.add(norm)
+            out.append(norm)
+    out.sort()
+    return out
+
+
 def _sanitize_config(raw: dict[str, Any]) -> dict[str, Any]:
     branch = _norm_nfc(raw.get("branch") or DEFAULT_CONFIG["branch"])[:60] or "SG01"
     group_id = _norm_nfc(raw.get("group_id") or "")
@@ -122,6 +150,10 @@ def _sanitize_config(raw: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("group_id không hợp lệ (phải là chuỗi số 5–30 chữ số hoặc để trống).")
     group_name = _norm_nfc(raw.get("group_name") if raw.get("group_name") is not None else DEFAULT_GROUP_NAME)[:150]
     custom_note = _norm_nfc(raw.get("custom_note") or "")[:300]
+    daily_enabled = bool(raw.get("daily_enabled", False))
+    send_on_import_default = not daily_enabled
+    send_on_import = bool(raw.get("send_on_import", send_on_import_default))
+    daily_times = _normalize_daily_times(raw.get("daily_times")) if "daily_times" in raw else list(DEFAULT_CONFIG["daily_times"])
     return {
         "enabled": bool(raw.get("enabled", DEFAULT_CONFIG["enabled"])),
         "branch": branch,
@@ -132,6 +164,9 @@ def _sanitize_config(raw: dict[str, Any]) -> dict[str, Any]:
         "tag_all": bool(raw.get("tag_all", True)),
         "include_off_staff": bool(raw.get("include_off_staff", True)),
         "custom_note": custom_note,
+        "send_on_import": send_on_import,
+        "daily_enabled": daily_enabled,
+        "daily_times": daily_times,
     }
 
 
@@ -1007,11 +1042,11 @@ def send_bc_ton_realtime(
 def trigger_after_lich_truc_update(branch: str, updated_at: str | None = None) -> None:
     """
     Hook chạy nền ngay sau khi chu kỳ Update tự động Lịch Trực hoàn tất.
-    Chỉ gửi khi cấu hình BC Tồn RealTime đang bật (`enabled=True`), đúng chi nhánh
-    và server cho phép `ZALO_LIVE_SEND=true`.
+    Chỉ gửi khi cấu hình BC Tồn RealTime đang bật (`enabled=True`), `send_on_import=True`,
+    đúng chi nhánh và server cho phép `ZALO_LIVE_SEND=true`.
     """
     cfg = load_config()
-    if not cfg.get("enabled"):
+    if not cfg.get("enabled") or not cfg.get("send_on_import", True):
         return
     if _norm_cmp(cfg.get("branch")) != _norm_cmp(branch):
         return
@@ -1045,3 +1080,104 @@ def trigger_after_lich_truc_update(branch: str, updated_at: str | None = None) -
             )
 
     threading.Thread(target=_bg, daemon=True, name="bc-ton-realtime-zalo-auto").start()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  SCHEDULER GỬI THEO MỐC GIỜ CỐ ĐỊNH TRONG NGÀY (VD: 08:00, 13:35, 17:00)
+# ─────────────────────────────────────────────────────────────────────────────
+_sched_lock = threading.Lock()
+_sched_started = False
+
+
+def _get_sched_state_path() -> str:
+    return os.path.join(_get_runtime_dir(), "bc-ton-realtime-state.json")
+
+
+def _load_sched_state() -> dict[str, Any]:
+    path = _get_sched_state_path()
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                return raw
+        except Exception:
+            pass
+    return {"sent_slots": {}}
+
+
+def _save_sched_state(state: dict[str, Any]) -> None:
+    try:
+        _atomic_write_json(_get_sched_state_path(), state)
+    except Exception as exc:
+        log.warning("Không lưu được bc-ton-realtime-state.json: %s", exc)
+
+
+def compute_next_schedule_run(cfg: dict[str, Any] | None = None, now: datetime | None = None) -> tuple[str | None, str]:
+    c = cfg or load_config()
+    if not c.get("enabled"):
+        return None, ""
+    if c.get("daily_enabled") and c.get("daily_times"):
+        cur = now or datetime.now(VN_TZ)
+        candidates: list[datetime] = []
+        for t_str in c.get("daily_times") or []:
+            try:
+                hh, mm = [int(p) for p in str(t_str).split(":", 1)]
+            except Exception:
+                continue
+            cand = cur.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if cand <= cur:
+                cand = cand + timedelta(days=1)
+            candidates.append(cand)
+        if candidates:
+            nxt = min(candidates)
+            return nxt.strftime("%d/%m/%Y %H:%M"), f"Mốc {nxt.strftime('%H:%M')}"
+    if c.get("send_on_import"):
+        return None, "Tự gửi sau mỗi lần đổ Tồn"
+    return None, ""
+
+
+def _scheduler_loop() -> None:
+    log.info("Khởi động scheduler BC Tồn RealTime theo mốc giờ cố định.")
+    while True:
+        try:
+            cfg = load_config()
+            if cfg.get("enabled") and cfg.get("daily_enabled") and cfg.get("daily_times"):
+                now = datetime.now(VN_TZ)
+                today_key = now.strftime("%Y-%m-%d")
+                hm = now.strftime("%H:%M")
+                if hm in (cfg.get("daily_times") or []):
+                    slot_key = f"{today_key} {hm}"
+                    state = _load_sched_state()
+                    sent_slots = state.get("sent_slots")
+                    if not isinstance(sent_slots, dict):
+                        sent_slots = {}
+                    if slot_key not in sent_slots:
+                        live_allowed = (os.getenv("ZALO_LIVE_SEND") or "false").strip().lower() in ("1", "true", "yes")
+                        if live_allowed:
+                            code, res = send_bc_ton_realtime(trigger=f"daily_{hm}", force=True)
+                            sent_slots = {k: v for k, v in sent_slots.items() if str(k).startswith(today_key)}
+                            sent_slots[slot_key] = {
+                                "at": now.isoformat(),
+                                "status": "sent" if (code == 200 and res.get("ok")) else "error",
+                                "error": "" if (code == 200 and res.get("ok")) else str(res.get("error") or ""),
+                            }
+                            _save_sched_state({"sent_slots": sent_slots})
+                        else:
+                            _last_send_meta.update({
+                                "last_trigger": f"daily_{hm}",
+                                "last_status": "skipped",
+                                "last_error": "Bỏ qua gửi theo lịch vì ZALO_LIVE_SEND=false.",
+                            })
+        except Exception as exc:
+            log.warning("Lỗi vòng lặp scheduler BC Tồn RealTime: %s", exc)
+        time.sleep(20)
+
+
+def maybe_autostart_scheduler() -> None:
+    global _sched_started
+    with _sched_lock:
+        if _sched_started:
+            return
+        _sched_started = True
+        threading.Thread(target=_scheduler_loop, daemon=True, name="bc-ton-realtime-zalo-sched").start()

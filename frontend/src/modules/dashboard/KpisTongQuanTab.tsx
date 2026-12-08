@@ -31,6 +31,7 @@ import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { AutoCenterBadge } from '@/components/common/AutoCenterBadge'
 import {
   Dialog,
   DialogContent,
@@ -1219,44 +1220,17 @@ const KpisTongQuanTab: React.FC = () => {
               Làm mới DB
             </Button>
             {canImportKpi && (
-              <>
-                <Button
-                  size="sm"
-                  className={cn(
-                    'h-7 gap-1 px-2.5 text-xs font-bold text-white',
-                    autoImportState?.running
-                      ? 'bg-amber-600 hover:bg-amber-700'
-                      : 'bg-emerald-600 hover:bg-emerald-700'
-                  )}
-                  onClick={() => openImportModal('auto')}
-                >
-                  {autoImportState?.running ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Zap className="h-3.5 w-3.5" />
-                  )}
-                  {autoImportState?.running
-                    ? `Đang đổ (${autoImportState.percent}%)`
-                    : 'Auto Đổ Data'}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className={cn(
-                    'h-7 gap-1 px-2.5 text-xs font-bold',
-                    autoImportConfig?.intervalEnabled || autoImportConfig?.dailyEnabled
-                      ? 'border-emerald-400 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                      : 'text-foreground'
-                  )}
-                  onClick={() => openImportModal('schedule')}
-                >
-                  <CalendarClock className="h-3.5 w-3.5" />
-                  Lịch định kỳ
-                  {(autoImportConfig?.intervalEnabled || autoImportConfig?.dailyEnabled) && (
-                    <span className="ml-0.5 inline-block h-2 w-2 rounded-full bg-emerald-500" />
-                  )}
-                </Button>
-              </>
+              <AutoCenterBadge
+                running={Boolean(autoImportState?.running)}
+                percent={autoImportState?.percent || 0}
+                active={Boolean(autoImportConfig?.intervalEnabled || autoImportConfig?.dailyEnabled)}
+                label={
+                  autoImportConfig?.dailyEnabled && autoImportConfig?.dailyTimes?.length
+                    ? `Auto Center · ${autoImportConfig.dailyTimes.join(', ')}`
+                    : 'Auto Center'
+                }
+                className="h-7 px-2.5"
+              />
             )}
           </div>
         </div>

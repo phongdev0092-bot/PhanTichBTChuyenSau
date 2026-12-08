@@ -1137,8 +1137,34 @@ def send_bc_kpis_tong_quan(
     trigger: str = "bc_kpis_manual",
     cfg_override: dict[str, Any] | None = None,
     force: bool = False,
+    skip_health_guard: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     """Render ảnh Báo Cáo Dashboard KPIs Tổng Quan và gửi vào nhóm Zalo qua sidecar."""
+    # Trước khi gửi tự động theo lịch, bắt buộc kiểm tra & tự khôi phục nếu BT / CLL30N / TK hôm nay bị lỗi
+    if not skip_health_guard and trigger in ("bc_kpis_daily", "bc_kpis_interval", "bc_kpis_deferred_retry"):
+        try:
+            from modules import dashboard_kpis_importer as kpi_imp
+
+            health = kpi_imp.ensure_today_kpis_healthy_before_report(timeout_sec=480)
+            if not health.get("ok"):
+                err_guard = str(health.get("error") or "Dữ liệu KPI hôm nay chưa đủ (TK/BT/CLL30N bị lỗi).")
+                log.error("[BC KPIs Guard] %s", err_guard)
+                _last_send_meta.update({
+                    "last_sent_at": datetime.now(VN_TZ).isoformat(),
+                    "last_trigger": trigger,
+                    "last_status": "error",
+                    "last_error": err_guard,
+                })
+                return 503, {
+                    "ok": False,
+                    "code": "KPI_DATA_INCOMPLETE",
+                    "sent": 0,
+                    "missingTargets": health.get("missingTargets") or [],
+                    "error": err_guard,
+                }
+        except Exception as guard_exc:
+            log.warning("Không kiểm tra được trạng thái nạp KPI trước khi gửi (%s)", guard_exc)
+
     if not _send_lock.acquire(blocking=False):
         return 409, {"ok": False, "error": "Đang gửi Báo cáo KPIs Tổng Quan, vui lòng đợi hoàn tất."}
 
@@ -1263,6 +1289,7 @@ def compute_next_schedule_run(
 def _scheduler_loop() -> None:
     last_interval_mono = 0.0
     last_interval_min = 0
+    deferred_retries: dict[str, dict[str, Any]] = {}  # slot_key -> {"attempts": int, "next_mono": float, "hhmm": str}
 
     while not _sched_stop.is_set():
         cfg = load_config()
@@ -1271,6 +1298,7 @@ def _scheduler_loop() -> None:
             _last_send_meta["next_run_reason"] = ""
             last_interval_mono = 0.0
             last_interval_min = 0
+            deferred_retries.clear()
             _sched_wake.wait(timeout=30.0)
             _sched_wake.clear()
             continue
@@ -1279,6 +1307,11 @@ def _scheduler_loop() -> None:
         now_vn = datetime.now(VN_TZ)
         today_str = now_vn.strftime("%Y-%m-%d")
         live_allowed = (os.getenv("ZALO_LIVE_SEND") or "false").strip().lower() in ("1", "true", "yes")
+
+        # Dọn các deferred retry của ngày cũ
+        for k in list(deferred_retries.keys()):
+            if not k.startswith(f"{today_str} "):
+                deferred_retries.pop(k, None)
 
         # 1) Kiểm tra các mốc giờ cố định trong ngày (cửa sổ 5 phút, mỗi mốc chạy đúng 1 lần/ngày)
         if cfg.get("daily_enabled") and cfg.get("daily_times"):
@@ -1293,20 +1326,57 @@ def _scheduler_loop() -> None:
                 slot_dt = now_vn.replace(hour=int(m_t.group(1)), minute=int(m_t.group(2)), second=0, microsecond=0)
                 delta = (now_vn - slot_dt).total_seconds()
                 slot_key = f"{today_str} {hhmm}"
-                if 0 <= delta <= 300 and slot_key not in sent_today:
+                if 0 <= delta <= 300 and slot_key not in sent_today and slot_key not in deferred_retries:
                     if not live_allowed:
                         _last_send_meta.update({
                             "last_trigger": "bc_kpis_daily",
                             "last_status": "skipped",
                             "last_error": "Bỏ qua gửi tự động vì ZALO_LIVE_SEND=false.",
                         })
+                        sent_today.append(slot_key)
                     else:
                         code, res = send_bc_kpis_tong_quan(trigger="bc_kpis_daily", force=True)
                         log.info("[BC KPIs Daily %s] HTTP %s ok=%s", hhmm, code, res.get("ok"))
-                    sent_today.append(slot_key)
+                        if not res.get("ok") and res.get("code") == "KPI_DATA_INCOMPLETE":
+                            deferred_retries[slot_key] = {
+                                "attempts": 1,
+                                "next_mono": time.monotonic() + 600.0,
+                                "hhmm": hhmm,
+                            }
+                            log.warning(
+                                "[BC KPIs Daily %s] Đã chặn gửi báo cáo thiếu dữ liệu — sẽ tự thử khôi phục & gửi lại sau 10 phút (lần 1/3).",
+                                hhmm,
+                            )
+                        else:
+                            sent_today.append(slot_key)
                     st["daily_slots_sent_today"] = sent_today
                     st["updated_at"] = now_vn.isoformat()
                     _save_sched_state(st)
+
+            # 1b) Chạy lại tự động sau 10 phút (tối đa 3 lần) cho mốc bị chặn do dữ liệu BT/CLL30N chưa đổ xong
+            for slot_key, d_info in list(deferred_retries.items()):
+                if slot_key in sent_today:
+                    deferred_retries.pop(slot_key, None)
+                    continue
+                if time.monotonic() >= float(d_info["next_mono"]):
+                    attempt_no = int(d_info["attempts"])
+                    code, res = send_bc_kpis_tong_quan(trigger="bc_kpis_deferred_retry", force=True)
+                    log.info(
+                        "[BC KPIs Deferred Retry %s #%s/3] HTTP %s ok=%s",
+                        d_info["hhmm"],
+                        attempt_no,
+                        code,
+                        res.get("ok"),
+                    )
+                    if res.get("ok") or res.get("code") != "KPI_DATA_INCOMPLETE" or attempt_no >= 3:
+                        deferred_retries.pop(slot_key, None)
+                        sent_today.append(slot_key)
+                        st["daily_slots_sent_today"] = sent_today
+                        st["updated_at"] = datetime.now(VN_TZ).isoformat()
+                        _save_sched_state(st)
+                    else:
+                        d_info["attempts"] = attempt_no + 1
+                        d_info["next_mono"] = time.monotonic() + 600.0
 
         # 2) Kiểm tra lịch định kỳ theo chu kỳ N phút
         if cfg.get("interval_enabled"):

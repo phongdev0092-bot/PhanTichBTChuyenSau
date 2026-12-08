@@ -1341,6 +1341,60 @@ def _run_kpi_auto_import_worker(
             if t_err not in errors:
                 errors.append(t_err)
 
+        # Tự động khôi phục các bảng còn lỗi (VD: BT / CLL30N bị rớt phiên Chrome ở lượt đầu) — tối đa 2 vòng bù
+        for rec_round in (1, 2):
+            missing_targets = [t for t in targets if not (results.get(t) or {}).get("ok")]
+            if not missing_targets or _cancel_flag:
+                break
+            _append_log(
+                f"🔄 [Tự phục hồi vòng {rec_round}/2] Đang đổ bù riêng các bảng chưa thành công: "
+                f"{', '.join(t.upper() for t in missing_targets)}...",
+                "warning",
+            )
+            _set_state(
+                phase="logging_in",
+                message=f"Tự khôi phục vòng {rec_round}/2 cho {', '.join(t.upper() for t in missing_targets)}...",
+            )
+            time.sleep(5.0)
+            rec_wait = time.monotonic()
+            while _is_inside_busy() and not _cancel_flag and (time.monotonic() - rec_wait < 180):
+                time.sleep(3.0)
+            if _cancel_flag:
+                break
+
+            rec_res = inside_import.run_auto_import_kpi_reports(
+                targets=missing_targets,
+                partner=partner,
+                d_from=d_from,
+                d_to=d_to,
+                on_file=_on_exported_file,
+                on_progress=_on_progress,
+                on_log=_on_log,
+                account=user_cfg.get("inside_account") or None,
+                password=user_cfg.get("inside_password") or None,
+                use_otp=user_cfg.get("use_inside_otp", True),
+                totp_secret=user_cfg.get("totp_secret") or None,
+            )
+            for zt in rec_res.get("zero_targets") or []:
+                results.setdefault(zt, {
+                    "ok": True,
+                    "skipped_zero": True,
+                    "target": zt,
+                    "added": 0,
+                    "skipped": 0,
+                    "db_total": 0,
+                    "message": "0 phiếu trong khoảng ngày chọn",
+                })
+
+        # Xóa thông báo lỗi cũ của những bảng đã tự khôi phục thành công
+        still_failed = [t for t in targets if not (results.get(t) or {}).get("ok")]
+        if not still_failed:
+            errors.clear()
+        else:
+            still_prefixes = tuple(f"{t.upper()}:" for t in still_failed)
+            filtered_errs = [e for e in errors if e.startswith(still_prefixes)]
+            errors = filtered_errs or [f"{t.upper()}: lỗi đổ dữ liệu sau khi thử khôi phục" for t in still_failed]
+
         # Reload cache KPIs Tổng Quan nếu có dữ liệu mới
         if any_added:
             _set_state(phase="reloading", percent=94, message="Đang làm mới cache Dashboard KPIs Tổng Quan...")
@@ -1595,6 +1649,120 @@ def ensure_kpi_auto_scheduler_started() -> None:
             name="dashboard-kpis-auto-import-scheduler",
         )
         _sched_thread.start()
+
+
+def get_today_kpi_targets_health(now_vn: datetime | None = None) -> dict[str, Any]:
+    """
+    Kiểm tra trong ngày hôm nay (theo giờ VN), các bảng KPI đang bật (`tk`, `bt`, `cll30n`)
+    đã được nạp thành công chưa, hay có bảng nào bị `partial` / `error` (VD: BT, CLL30N lỗi).
+    """
+    now_dt = now_vn or datetime.now(VN_TZ)
+    today_dmy = now_dt.strftime("%d/%m/%Y")
+    cfg = get_kpi_auto_config()
+    enabled_targets: list[str] = []
+    if cfg.get("includeTk", True):
+        enabled_targets.append("tk")
+    if cfg.get("includeBt", True):
+        enabled_targets.append("bt")
+    if cfg.get("includeCll30n", True):
+        enabled_targets.append("cll30n")
+
+    history = get_kpi_import_history()
+    today_runs = [h for h in history if str(h.get("time") or "").startswith(today_dmy)]
+    succeeded_today: set[str] = set()
+    for h in today_runs:
+        res_map = h.get("results") if isinstance(h.get("results"), dict) else {}
+        for t_key, t_info in res_map.items():
+            if isinstance(t_info, dict) and t_info.get("ok"):
+                succeeded_today.add(str(t_key).lower())
+
+    # Kiểm tra xem hôm nay đã có lịch tự động hoặc lượt chạy nào diễn ra chưa
+    due_slot_passed = False
+    if cfg.get("dailyEnabled"):
+        now_hhmm = now_dt.strftime("%H:%M")
+        for slot in normalize_daily_times(cfg.get("dailyTimes")):
+            if slot <= now_hhmm:
+                due_slot_passed = True
+                break
+
+    has_attempt_today = len(today_runs) > 0 or due_slot_passed or bool(cfg.get("intervalEnabled"))
+    missing = [t for t in enabled_targets if t not in succeeded_today] if has_attempt_today else []
+    return {
+        "ok": len(missing) == 0,
+        "today": today_dmy,
+        "enabledTargets": enabled_targets,
+        "succeededToday": sorted(succeeded_today),
+        "missingTargets": missing,
+        "todayRunsCount": len(today_runs),
+        "hasAttemptToday": has_attempt_today,
+    }
+
+
+def ensure_today_kpis_healthy_before_report(timeout_sec: int = 480) -> dict[str, Any]:
+    """
+    Chốt chặn an toàn trước khi gửi Báo cáo KPIs Tổng Quan tự động lên Zalo:
+    1. Nếu tiến trình Auto Đổ Data KPI đang chạy -> chờ hoàn tất (tối đa `timeout_sec`).
+    2. Kiểm tra lịch sử hôm nay: nếu có bất kỳ bảng nào (`tk`, `bt`, `cll30n`) bị lỗi / thiếu
+       (VD: `partial` — TK xong nhưng BT và CLL30N lỗi) -> tự động kích hoạt đổ bù đồng bộ
+       RIÊNG các bảng còn thiếu đó và làm mới cache trước khi cho phép gửi báo cáo.
+    3. Nếu sau khi khôi phục vẫn còn bảng lỗi -> trả `ok=False` để CHẶN gửi báo cáo sai số liệu.
+    """
+    deadline = time.monotonic() + max(30, int(timeout_sec))
+
+    # 1) Chờ nếu đang có lượt đổ KPI chạy dở
+    while time.monotonic() < deadline:
+        with _state_lock:
+            is_running = bool(_auto_state.get("running"))
+        if not is_running:
+            break
+        time.sleep(3.0)
+
+    health = get_today_kpi_targets_health()
+    if health["ok"]:
+        return {"ok": True, "recovered": False, **health}
+
+    missing = list(health["missingTargets"])
+    cfg = get_kpi_auto_config()
+    d_from, d_to = default_kpi_date_range(datetime.now(VN_TZ).date())
+    log.warning(
+        "[KPI Pre-Report Guard] Phát hiện thiếu/lỗi dữ liệu KPI hôm nay (%s) cho bảng %s → tự động đổ bù trước khi gửi Zalo...",
+        health["today"],
+        ", ".join(t.upper() for t in missing),
+    )
+    started, msg = start_kpi_auto_import_now(
+        partner=cfg.get("partner") or "Phương Nam-01",
+        include_tk=("tk" in missing),
+        include_bt=("bt" in missing),
+        include_cll30n=("cll30n" in missing),
+        start_date=d_from,
+        end_date=d_to,
+        trigger="pre_report_recovery",
+        triggered_by="Tự khôi phục trước khi gửi BC KPIs Zalo",
+    )
+    if started:
+        time.sleep(1.0)
+        while time.monotonic() < deadline:
+            with _state_lock:
+                is_running = bool(_auto_state.get("running"))
+            if not is_running:
+                break
+            time.sleep(3.0)
+
+    after = get_today_kpi_targets_health()
+    if after["ok"]:
+        log.info("[KPI Pre-Report Guard] Đã khôi phục đầy đủ dữ liệu KPI (%s) → cho phép gửi báo cáo!", after["succeededToday"])
+        return {"ok": True, "recovered": True, **after}
+
+    still_str = ", ".join(t.upper() for t in after["missingTargets"])
+    return {
+        "ok": False,
+        "recovered": False,
+        **after,
+        "error": (
+            f"Chặn gửi tự động BC KPIs Tổng Quan để tránh sai số liệu: bảng [{still_str}] "
+            f"chưa đổ thành công trong ngày {after['today']} ({msg if not started else 'khôi phục chưa thành công'})."
+        ),
+    }
 
 
 def maybe_autostart_kpi_scheduler() -> None:

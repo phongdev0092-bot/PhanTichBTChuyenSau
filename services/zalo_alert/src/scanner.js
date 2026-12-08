@@ -1,5 +1,7 @@
+import crypto from "node:crypto";
 import { config } from "./config.js";
 import { fetchPendingWarningEmails, markEmailsSeen, saveSentId } from "./mail-client.js";
+import { loadInsideV5DedupState, saveInsideV5DedupState } from "./storage.js";
 import { parseWarningEmail } from "./mail-parser.js";
 import { buildZaloAlertMessage } from "./formatter.js";
 import { loadMemberContext } from "./member-matcher.js";
@@ -14,6 +16,52 @@ import { runCustomRulesScan } from "./custom-rules.js";
 
 function nowLabel() {
     return new Date().toLocaleString("vi-VN", { timeZone: config.schedule.timezone });
+}
+
+function todayYmdVn() {
+    return new Intl.DateTimeFormat("en-CA", {
+        timeZone: config.schedule.timezone || "Asia/Ho_Chi_Minh",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+    }).format(new Date());
+}
+
+/**
+ * Tạo khóa & mã băm nội dung cho cảnh báo Trễ Hẹn (Inside New V5),
+ * bỏ qua dòng "Thời điểm báo: HH:MM" để nếu mail mới có cùng danh sách HĐ & KTV
+ * trong cùng ngày thì không gửi lặp gây spam Zalo.
+ */
+export function buildInsideV5DedupFingerprint(parsed, zaloMsg, targetGroupId = "", dateYmd = todayYmdVn()) {
+    const msgText = String(zaloMsg?.msg || "").normalize("NFC");
+    const lines = msgText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const headerLine = (lines[0] || String(parsed?.alertTitle || parsed?.subject || "INSIDE_V5")).toUpperCase();
+
+    let canonicalBody = "";
+    if (Array.isArray(parsed?.groups) && parsed.groups.length > 0) {
+        const groupParts = parsed.groups
+            .map((g) => {
+                const gName = String(g.name || g.title || "").normalize("NFC").trim().toUpperCase();
+                const list = Array.isArray(g.items) ? g.items : (Array.isArray(g.rows) ? g.rows : []);
+                const itemParts = list
+                    .map((it) => {
+                        const hd = String(it.contract || it.soHd || it.hd || it.code || "").normalize("NFC").trim().toUpperCase();
+                        const ktv = String(it.ktv || it.staff || it.nhanVien || it.assignee || "").normalize("NFC").trim().toUpperCase();
+                        return `${hd}|${ktv}`;
+                    })
+                    .sort();
+                return `${gName}:[${itemParts.join(",")}]`;
+            })
+            .sort();
+        canonicalBody = `${headerLine}||${groupParts.join("||")}`;
+    } else {
+        const cleanedLines = lines.filter((l) => !/Thời điểm báo\s*:/i.test(l));
+        canonicalBody = cleanedLines.join("\n").toUpperCase();
+    }
+
+    const alertKey = `${dateYmd}|${String(targetGroupId || config.zalo.groupName || "")}|${headerLine}`;
+    const contentHash = crypto.createHash("sha256").update(canonicalBody).digest("hex");
+    return { alertKey, contentHash, dateYmd };
 }
 
 async function resolveTargetGroupId(api) {
@@ -93,6 +141,13 @@ export async function runScanAndNotify({
     const sentSubjects = [];
     const previews = [];
     let hasAtAll = false;
+    const todayYmd = todayYmdVn();
+    let dedupState = await loadInsideV5DedupState();
+    // Chỉ giữ các khóa của ngày hôm nay để tránh phình file
+    dedupState = Object.fromEntries(
+        Object.entries(dedupState).filter(([k]) => k.startsWith(`${todayYmd}|`))
+    );
+    let dedupDirty = false;
 
     for (const mail of batch) {
         const parsed = parseWarningEmail(mail);
@@ -120,20 +175,52 @@ export async function runScanAndNotify({
             caseCount,
             sent: false,
             sentAt: null,
+            skippedDuplicate: false,
         };
 
+        // Chống spam Trễ Hẹn (inside_v5): nếu nội dung danh sách HĐ/KTV giống hệt lần gửi gần nhất trong ngày -> bỏ qua
+        let isDuplicateContent = false;
+        let fp = null;
+        if (normalizedType === "inside_v5" && !ignoreSentCache) {
+            fp = buildInsideV5DedupFingerprint(parsed, zaloMsg, groupId, todayYmd);
+            if (dedupState[fp.alertKey]?.hash === fp.contentHash) {
+                isDuplicateContent = true;
+                previewEntry.skippedDuplicate = true;
+            }
+        }
+
         if (!dryRun) {
-            await sendAlertToGroup(api, groupId, zaloMsg);
-            const sentAtIso = new Date().toISOString();
-            previewEntry.sent = true;
-            previewEntry.sentAt = sentAtIso;
-            await saveSentId(mail.messageId);
-            processedUids.push(mail.uid);
-            sentSubjects.push(mail.subject);
-            console.log(`[${nowLabel()}] ✅ Đã gửi cảnh báo cho mail: "${mail.subject}"`);
+            if (isDuplicateContent) {
+                await saveSentId(mail.messageId);
+                processedUids.push(mail.uid);
+                console.log(
+                    `[${nowLabel()}] ⏭️ Bỏ qua mail Trễ Hẹn trùng nội dung (tránh spam): "${mail.subject}"`
+                );
+            } else {
+                await sendAlertToGroup(api, groupId, zaloMsg);
+                const sentAtIso = new Date().toISOString();
+                previewEntry.sent = true;
+                previewEntry.sentAt = sentAtIso;
+                await saveSentId(mail.messageId);
+                processedUids.push(mail.uid);
+                sentSubjects.push(mail.subject);
+                if (fp) {
+                    dedupState[fp.alertKey] = {
+                        hash: fp.contentHash,
+                        sentAt: sentAtIso,
+                        subject: mail.subject,
+                    };
+                    dedupDirty = true;
+                }
+                console.log(`[${nowLabel()}] ✅ Đã gửi cảnh báo cho mail: "${mail.subject}"`);
+            }
         }
 
         previews.push(previewEntry);
+    }
+
+    if (!dryRun && dedupDirty) {
+        await saveInsideV5DedupState(dedupState);
     }
 
     if (!dryRun && processedUids.length > 0) {

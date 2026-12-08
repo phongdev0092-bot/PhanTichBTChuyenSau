@@ -856,7 +856,7 @@ class TestTonBaoTriAlertApi(unittest.TestCase):
             self.assertEqual(r_no_conf.status_code, 400)
 
             # /ton/state/reset hoạt động bình thường
-            ton.save_dedup_state({"sg01|SGH1|t": {"stage": "warn", "last_sent_at": "2026-11-25T10:00:00+07:00"}})
+            ton.save_dedup_state({"sg01|SGH1|t": {"stage": "warn", "last_sent_at": datetime.now(ton.VN_TZ).isoformat()}})
             r_reset = self.client.post(
                 "/api/mail/zalo/ton/state/reset",
                 json={},

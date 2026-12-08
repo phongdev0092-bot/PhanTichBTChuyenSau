@@ -64,6 +64,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "th4_daily_enabled": True,
     "th4_daily_times": ["17:15"],
     "th4_daily_time": "17:15",
+    "th5_enabled": True,
+    "th5_bt_hours": 12,
+    "th5_tk_hours": 24,
+    "th5_daily_times": ["09:00", "14:00", "17:00"],
+    "th5_auto_pull_before_send": True,
     "sla_minutes": 120,
     "sla_warn_remaining_minutes": 30,
     "overdue_repeat_minutes": 60,
@@ -252,6 +257,29 @@ def _sanitize_config(raw: dict[str, Any]) -> dict[str, Any]:
         cfg["th4_daily_enabled"] = bool(raw.get("th4_daily_enabled", True))
 
     cfg["th4_daily_time"] = cfg["th4_daily_times"][0] if (cfg["th4_daily_enabled"] and cfg["th4_daily_times"]) else ""
+    cfg["th5_enabled"] = bool(raw.get("th5_enabled", DEFAULT_CONFIG["th5_enabled"]))
+    cfg["th5_bt_hours"] = _clamp_int(raw.get("th5_bt_hours"), 12, 1, 168)
+    cfg["th5_tk_hours"] = _clamp_int(raw.get("th5_tk_hours"), 24, 1, 336)
+    cfg["th5_auto_pull_before_send"] = bool(raw.get("th5_auto_pull_before_send", True))
+    if "th5_daily_times" in raw:
+        raw_t5 = raw.get("th5_daily_times")
+        if isinstance(raw_t5, str):
+            t5_items = [p for p in re.split(r"[\s,;]+", raw_t5.strip()) if p]
+        elif isinstance(raw_t5, (list, tuple)):
+            t5_items = list(raw_t5)
+        else:
+            t5_items = []
+        norm_t5: list[str] = []
+        seen_t5: set[str] = set()
+        for item in t5_items:
+            t_norm = _parse_hhmm_strict(item, "th5_daily_times")
+            if t_norm and t_norm not in seen_t5:
+                seen_t5.add(t_norm)
+                norm_t5.append(t_norm)
+        norm_t5.sort()
+        cfg["th5_daily_times"] = norm_t5[:12]
+    else:
+        cfg["th5_daily_times"] = list(DEFAULT_CONFIG["th5_daily_times"])
     cfg["sla_minutes"] = _clamp_int(raw.get("sla_minutes"), 120, 30, 480)
     cfg["sla_warn_remaining_minutes"] = _clamp_int(raw.get("sla_warn_remaining_minutes"), 30, 5, 240)
     if cfg["sla_warn_remaining_minutes"] >= cfg["sla_minutes"]:
@@ -1651,6 +1679,15 @@ def _pick_dict_field(d: dict[str, Any], keys: tuple[str, ...]) -> str:
     for k in keys:
         if _is_non_empty(d.get(k)):
             return str(d[k]).strip()
+    norm_lookup: dict[str, Any] = {}
+    for dk, dv in d.items():
+        nk = strip_accents(str(dk))
+        if nk and nk not in norm_lookup and _is_non_empty(dv):
+            norm_lookup[nk] = dv
+    for k in keys:
+        nk = strip_accents(k)
+        if nk in norm_lookup:
+            return str(norm_lookup[nk]).strip()
     return ""
 
 
@@ -1690,15 +1727,19 @@ def evaluate_th4_alerts(
     now_dt: datetime | None = None,
     trigger_label: str = "",
     include_image_preview: bool = True,
+    inclusive: bool = False,
 ) -> dict[str, Any]:
     """
     Tổng hợp TH 4: Tồn Bảo Trì >24H (`ton_bao_tri`) + Tồn Triển Khai >72H (`ton_tk`).
+    Khi `inclusive=True` (dùng cho TH 5), so sánh `>=` (BT >=12H & TK >=24H).
     Áp dụng chung cấu hình Chi nhánh / Đối tác / Block / Thành viên nhóm / Nhóm Zalo với TH1–TH3.
     Gom tin nhắn theo từng Nhân sự xử lý (Kiểu A) và bỏ qua (0 tin) nếu không có ca nào.
     """
     now = now_dt or datetime.now(VN_TZ)
     base_cfg = load_ton_config()
     cfg = _sanitize_config({**base_cfg, **(cfg_override or {})})
+    if inclusive or bool((cfg_override or {}).get("_th4_inclusive", False)):
+        cfg["_th4_inclusive"] = True
     ctx = member_ctx or {"members": [], "manualMap": {}, "legacyUidNames": {}}
 
     branch = cfg["branch"]
@@ -1740,13 +1781,37 @@ def evaluate_th4_alerts(
         except Exception as exc:
             log.debug("Không tra được Đội trưởng từ Sheet Nhân sự cho TH4: %s", exc)
 
+    def _lookup_hr_th4(ns_code: str) -> dict[str, Any]:
+        ns_u = str(ns_code or "").strip().upper()
+        if not ns_u:
+            return {}
+        if ns_u in hr_map:
+            return hr_map[ns_u]
+        if "@" in ns_u:
+            short = ns_u.split("@", 1)[0].strip()
+            if short in hr_map:
+                return hr_map[short]
+        return {}
+
+    def _resolve_block_th4(raw_primary: str, raw_fallback: str, ns_code: str) -> str:
+        c1 = _clean_block_for_scope(raw_primary)
+        if c1:
+            return c1
+        c2 = _clean_block_for_scope(raw_fallback)
+        if c2:
+            return c2
+        info = _lookup_hr_th4(ns_code)
+        if info.get("block"):
+            return str(info["block"]).strip()
+        return raw_fallback or raw_primary
+
     def _resolve_doi_truong_th4(d_row: dict[str, Any], ns_code: str, blk: str) -> str:
         direct = _pick_dict_field(d_row, ("Đội trưởng", "Đội Trưởng", "Họ tên Đội trưởng", "doi_truong"))
         if direct:
             return direct
-        ns_u = str(ns_code or "").strip().upper()
-        if ns_u and ns_u in hr_map and hr_map[ns_u].get("truong"):
-            return str(hr_map[ns_u]["truong"])
+        info = _lookup_hr_th4(ns_code)
+        if info.get("truong"):
+            return str(info["truong"])
         if blk and blk in ns_by_block and ns_by_block[blk].get("truong"):
             return str(ns_by_block[blk]["truong"])
         return ""
@@ -1756,12 +1821,14 @@ def evaluate_th4_alerts(
             return False
         if blocks_filter:
             b1 = strip_accents(block_primary)
-            b2 = strip_accents(block_alt)
+            b2 = strip_accents(_clean_block_for_scope(block_alt) or block_alt)
             if b1 not in blocks_filter and b2 not in blocks_filter:
                 return False
         return True
 
-    # 1) Tồn Bảo Trì > 24H
+    has_members_loaded = len(ctx.get("members") or []) > 0
+
+    # 1) Tồn Bảo Trì > 24H (hoặc >= 12H với TH 5)
     for rec in bt_rows:
         d = rec.get("data") if isinstance(rec.get("data"), dict) else rec
         if not isinstance(d, dict):
@@ -1774,19 +1841,20 @@ def evaluate_th4_alerts(
         tg_tao = _pick_dict_field(d, ("Thời gian tạo", "TG Tạo", "TG tạo"))
         fallback_h = _pick_dict_field(d, ("Tồn giờ", "Giờ tồn"))
         ton_hrs = _calc_ton_hours(tg_tao, now, fallback_raw=fallback_h)
-        if ton_hrs <= bt_threshold:
-            continue
-
-        doi_tac = _pick_dict_field(d, ("Đói tác", "Đối tác", "doi_tac"))
-        block_raw = _pick_dict_field(d, ("Block",))
-        block_ns = _clean_block_for_scope(_pick_dict_field(d, ("Block nhân sự", "Block nhân viên", "Block")))
-        block_disp = block_ns or block_raw
-        if not _scope_allows(doi_tac, block_disp, block_raw):
+        _is_inc = bool(cfg.get("_th4_inclusive", False))
+        if (ton_hrs < bt_threshold) if _is_inc else (ton_hrs <= bt_threshold):
             continue
 
         nhan_su = _pick_dict_field(d, ("Nhân sự", "Nhân viên", "nhan_vien", "S")) or str(
             rec.get("nhan_vien") or ""
         ).strip()
+        doi_tac = _pick_dict_field(d, ("Đói tác", "Đối tác", "doi_tac"))
+        block_raw = _pick_dict_field(d, ("Block",))
+        block_ns_raw = _pick_dict_field(d, ("Block nhân sự", "Block nhân viên", "Block nhận sự", "Block"))
+        block_disp = _resolve_block_th4(block_ns_raw, block_raw, nhan_su)
+        if not _scope_allows(doi_tac, block_disp, block_raw):
+            continue
+
         mention = resolve_staff_member(
             nhan_su,
             ctx,
@@ -1794,9 +1862,10 @@ def evaluate_th4_alerts(
             fallback_name=cfg.get("fallback_zalo_name", ""),
         )
         is_unassigned = bool(mention.get("isUnassigned"))
-        if only_group and not mention["matchedInGroup"]:
-            keep_unassigned = bool(is_unassigned and len(blocks_filter) > 0)
-            if not keep_unassigned:
+        if only_group and has_members_loaded and not mention["matchedInGroup"]:
+            # Khi đã cấu hình danh sách Block cụ thể của team (blocks_filter > 0), giữ đủ 100% ca
+            # thuộc các Block đó (khớp 1:1 với Dashboard >> Tồn TK-BT) và tag dự phòng @Quản lý [Tên KTV].
+            if len(blocks_filter) == 0:
                 continue
 
         has_note = bool(
@@ -1806,11 +1875,12 @@ def evaluate_th4_alerts(
         loai_gd = _pick_dict_field(d, ("TTSCBĐ 1", "TTSCBĐ", "Tình trạng", "Loại checklist")) or "Sự cố bảo trì"
         doi_truong = _resolve_doi_truong_th4(d, nhan_su, block_disp)
         bt_over_count += 1
+        op_lbl = "≥" if _is_inc else ">"
         cases.append({
             "case_key": f"TH4|BT|{so_hd.upper()}|{tg_tao}",
             "case_type": "TH4",
             "ticket_kind": "BT",
-            "ticket_label": f"BT >{int(bt_threshold)}H",
+            "ticket_label": f"BT {op_lbl}{int(bt_threshold)}H",
             "so_hd": so_hd,
             "ten_kh": ten_kh,
             "doi_tac": doi_tac,
@@ -1825,12 +1895,12 @@ def evaluate_th4_alerts(
             "has_note": has_note,
             "note_label": "Đã có note" if has_note else "Chưa note",
             "note_status": "Có Thông Tin" if has_note else "Chưa có Thông Tin",
-            "status_label": f"Bảo Trì tồn {_fmt_hours_short(ton_hrs)} (> {int(bt_threshold)}H)",
+            "status_label": f"Bảo Trì tồn {_fmt_hours_short(ton_hrs)} ({op_lbl} {int(bt_threshold)}H)",
             "stage": "overdue",
             "mention": mention,
         })
 
-    # 2) Tồn Triển Khai > 72H
+    # 2) Tồn Triển Khai > 72H (hoặc >= 24H với TH 5)
     for rec in tk_rows:
         d = rec.get("data") if isinstance(rec.get("data"), dict) else rec
         if not isinstance(d, dict):
@@ -1842,19 +1912,20 @@ def evaluate_th4_alerts(
             continue
         tg_tao = _pick_dict_field(d, ("TG tạo PTC", "Thời gian tạo", "TG Tạo"))
         ton_hrs = _calc_ton_hours(tg_tao, now)
-        if ton_hrs <= tk_threshold:
-            continue
-
-        doi_tac = _pick_dict_field(d, ("Đối tác", "Đói tác", "doi_tac"))
-        block_raw = _pick_dict_field(d, ("Block",))
-        block_ns = _clean_block_for_scope(_pick_dict_field(d, ("Block nhân sự", "Block nhân viên", "Block nhận sự")))
-        block_disp = block_ns or _clean_block_for_scope(block_raw) or block_raw
-        if not _scope_allows(doi_tac, block_disp, block_raw):
+        _is_inc = bool(cfg.get("_th4_inclusive", False))
+        if (ton_hrs < tk_threshold) if _is_inc else (ton_hrs <= tk_threshold):
             continue
 
         nhan_su = _pick_dict_field(d, ("Nhân sự", "Nhân viên", "nhan_vien")) or str(
             rec.get("nhan_vien") or ""
         ).strip()
+        doi_tac = _pick_dict_field(d, ("Đối tác", "Đói tác", "doi_tac"))
+        block_raw = _pick_dict_field(d, ("Block",))
+        block_ns_raw = _pick_dict_field(d, ("Block nhân sự", "Block nhân viên", "Block nhận sự"))
+        block_disp = _resolve_block_th4(block_ns_raw, block_raw, nhan_su)
+        if not _scope_allows(doi_tac, block_disp, block_raw):
+            continue
+
         mention = resolve_staff_member(
             nhan_su,
             ctx,
@@ -1862,9 +1933,8 @@ def evaluate_th4_alerts(
             fallback_name=cfg.get("fallback_zalo_name", ""),
         )
         is_unassigned = bool(mention.get("isUnassigned"))
-        if only_group and not mention["matchedInGroup"]:
-            keep_unassigned = bool(is_unassigned and len(blocks_filter) > 0)
-            if not keep_unassigned:
+        if only_group and has_members_loaded and not mention["matchedInGroup"]:
+            if len(blocks_filter) == 0:
                 continue
 
         has_note = bool(
@@ -1874,11 +1944,12 @@ def evaluate_th4_alerts(
         loai_gd = _pick_dict_field(d, ("Loại triển khai", "Loại giao dịch", "Đơn hàng & Dịch Vụ")) or "Triển khai mới"
         doi_truong = _resolve_doi_truong_th4(d, nhan_su, block_disp)
         tk_over_count += 1
+        op_lbl = "≥" if _is_inc else ">"
         cases.append({
             "case_key": f"TH4|TK|{so_hd.upper()}|{tg_tao}",
             "case_type": "TH4",
             "ticket_kind": "TK",
-            "ticket_label": f"TK >{int(tk_threshold)}H",
+            "ticket_label": f"TK {op_lbl}{int(tk_threshold)}H",
             "so_hd": so_hd,
             "ten_kh": ten_kh,
             "doi_tac": doi_tac,
@@ -1893,7 +1964,7 @@ def evaluate_th4_alerts(
             "has_note": has_note,
             "note_label": "Đã có note" if has_note else "Chưa note",
             "note_status": "Có ghi chú" if has_note else "Chưa ghi chú",
-            "status_label": f"Triển Khai tồn {_fmt_hours_short(ton_hrs)} (> {int(tk_threshold)}H)",
+            "status_label": f"Triển Khai tồn {_fmt_hours_short(ton_hrs)} ({op_lbl} {int(tk_threshold)}H)",
             "stage": "overdue",
             "mention": mention,
         })
@@ -2627,9 +2698,74 @@ def register_sidecar_caller(
     _sidecar_caller = caller
 
 
+def _load_local_member_context_fallback() -> dict[str, Any]:
+    """Đọc dự phòng danh sách thành viên nhóm Zalo & ktv-map từ đĩa khi Sidecar đang khởi động hoặc bận."""
+    rdir = _get_runtime_dir()
+    members: list[dict[str, Any]] = []
+    group_id = ""
+    group_name = ""
+    gm_path = os.path.join(rdir, "group-members.json")
+    if os.path.isfile(gm_path):
+        try:
+            with open(gm_path, "r", encoding="utf-8") as f:
+                gm = json.load(f)
+            if isinstance(gm, dict):
+                if isinstance(gm.get("members"), list):
+                    members = gm["members"]
+                group_id = str(gm.get("groupId") or "")
+                group_name = str(gm.get("groupName") or "")
+            elif isinstance(gm, list):
+                members = gm
+        except Exception:
+            pass
+
+    manual_map: dict[str, str] = {}
+    km_path = os.path.join(rdir, "ktv-map.json")
+    if os.path.isfile(km_path):
+        try:
+            with open(km_path, "r", encoding="utf-8") as f:
+                km = json.load(f)
+            if isinstance(km, dict):
+                manual_map = {str(k): str(v) for k, v in km.items() if v}
+        except Exception:
+            pass
+
+    legacy_uid_names: dict[str, Any] = {}
+    lg_path = os.path.join(rdir, "legacy-uid-names.json")
+    if os.path.isfile(lg_path):
+        try:
+            with open(lg_path, "r", encoding="utf-8") as f:
+                lg = json.load(f)
+            if isinstance(lg, dict):
+                legacy_uid_names = lg
+        except Exception:
+            pass
+
+    if not group_id or not group_name:
+        rc_path = os.path.join(rdir, "runtime-config.json")
+        if os.path.isfile(rc_path):
+            try:
+                with open(rc_path, "r", encoding="utf-8") as f:
+                    rc = json.load(f)
+                if isinstance(rc, dict):
+                    group_id = group_id or str(rc.get("groupId") or "")
+                    group_name = group_name or str(rc.get("groupName") or "")
+            except Exception:
+                pass
+
+    return {
+        "members": members,
+        "manualMap": manual_map,
+        "legacyUidNames": legacy_uid_names,
+        "groupId": group_id,
+        "groupName": group_name,
+    }
+
+
 def fetch_sidecar_member_context(group_id: str = "", refresh: bool = False) -> dict[str, Any]:
+    local_fb = _load_local_member_context_fallback()
     if _sidecar_caller is None:
-        return {"members": [], "manualMap": {}, "legacyUidNames": {}}
+        return local_fb
     qs = []
     if group_id:
         qs.append(f"groupId={group_id}")
@@ -2638,8 +2774,17 @@ def fetch_sidecar_member_context(group_id: str = "", refresh: bool = False) -> d
     path = "/internal/groups/members" + (f"?{'&'.join(qs)}" if qs else "")
     code, data = _sidecar_caller("GET", path, None, 30.0)
     if code == 200 and isinstance(data, dict) and data.get("ok"):
+        if not data.get("members") and local_fb.get("members"):
+            data = {**data, "members": local_fb["members"]}
+        if not data.get("manualMap") and local_fb.get("manualMap"):
+            data = {**data, "manualMap": local_fb["manualMap"]}
+        if not data.get("legacyUidNames") and local_fb.get("legacyUidNames"):
+            data = {**data, "legacyUidNames": local_fb["legacyUidNames"]}
         return data
-    return {"members": [], "manualMap": {}, "legacyUidNames": {}, "syncError": data.get("error", "") if isinstance(data, dict) else ""}
+    return {
+        **local_fb,
+        "syncError": data.get("error", "") if isinstance(data, dict) else "",
+    }
 
 
 def get_ton_runtime_status() -> dict[str, Any]:
@@ -3272,8 +3417,212 @@ def _scheduler_loop() -> None:
             _last_run_meta["th4_next_run_at"] = None
             _last_run_meta["th4_next_run_reason"] = ""
 
+        # 4) TH 5: Nhắc sớm 3 mốc thực tế (09:00, 14:00, 17:00) cho BT >= 12H & TK >= 24H (tự đổ data trước khi gửi)
+        th5_times = list(cfg.get("th5_daily_times") or []) if cfg.get("th5_enabled", True) else []
+        if th5_times:
+            now_vn5 = datetime.now(VN_TZ)
+            today_str5 = now_vn5.strftime("%Y-%m-%d")
+            th5_st = load_th5_state()
+            sent_t5 = set(
+                str(s) for s in (th5_st.get("daily_slots_sent_today") or []) if str(s).startswith(f"{today_str5} ")
+            )
+            for hhmm in th5_times:
+                m_t = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", hhmm)
+                if not m_t:
+                    continue
+                hh, mm = int(m_t.group(1)), int(m_t.group(2))
+                slot_dt = now_vn5.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                delta_sec = (now_vn5 - slot_dt).total_seconds()
+                slot_key = f"{today_str5} {hhmm}"
+                if 0 <= delta_sec <= 300 and slot_key not in sent_t5:
+                    try:
+                        run_th5_alert_cycle(trigger=f"th5_daily_{hhmm}", slot_hhmm=hhmm)
+                        sent_t5.add(slot_key)
+                    except Exception as exc:
+                        log.warning("Lỗi lịch TH 5 mốc %s: %s", hhmm, exc)
+
         _scheduler_wake_event.wait(timeout=wait_sec)
         _scheduler_wake_event.clear()
+
+
+def get_th5_state_path() -> str:
+    return os.path.join(_get_runtime_dir(), "ton-alert-th5-state.json")
+
+
+def load_th5_state() -> dict[str, Any]:
+    path = get_th5_state_path()
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                return raw
+        except Exception:
+            pass
+    return {"daily_slots_sent_today": []}
+
+
+def save_th5_state(state: dict[str, Any]) -> None:
+    try:
+        _atomic_write_json(get_th5_state_path(), state)
+    except Exception as exc:
+        log.warning("Không lưu được ton-alert-th5-state.json: %s", exc)
+
+
+def run_th5_alert_cycle(
+    *,
+    trigger: str = "th5_manual",
+    dry_run: bool = False,
+    cfg_override: dict[str, Any] | None = None,
+    slot_hhmm: str = "",
+    skip_auto_pull: bool = False,
+) -> tuple[int, dict[str, Any]]:
+    """
+    Chạy Rule TH 5: Nhắc sớm 3 mốc/ngày (09:00, 14:00, 17:00) cho BT >= 12H & TK >= 24H.
+    - Tự động đổ data Tồn BT & Tồn TK mới nhất từ FPT Inside trước khi đánh giá và gửi Zalo
+      (khi `th5_auto_pull_before_send=True` và không phải `dry_run`).
+    - Render ảnh bảng Tồn + tag KTV giống TH4 và gửi qua sidecar Zalo.
+    """
+    cfg = _sanitize_config({**load_ton_config(), **(cfg_override or {})})
+    now_vn = datetime.now(VN_TZ)
+    today_str = now_vn.strftime("%Y-%m-%d")
+
+    pulled_info: dict[str, Any] = {"attempted": False, "ok": False, "note": ""}
+    if cfg.get("th5_auto_pull_before_send", True) and not dry_run and not skip_auto_pull:
+        pulled_info["attempted"] = True
+        try:
+            from modules import dashboard_ops_service
+
+            log.info("[TH5] Tự động đổ data Tồn BT & Tồn TK trước khi gửi mốc %s...", slot_hhmm or trigger)
+            pull_res = dashboard_ops_service.run_lt_auto_update_cycle(
+                branch=cfg.get("branch") or "SG01",
+                include_ton_bt=True,
+                include_ton_tk=True,
+                trigger=f"th5_pre_pull_{slot_hhmm or 'manual'}",
+            )
+            pulled_info["ok"] = bool(isinstance(pull_res, dict) and pull_res.get("status") in ("done", "partial", None))
+            pulled_info["note"] = "Đã đổ data mới nhất từ Inside"
+        except Exception as exc:
+            pulled_info["note"] = f"Đổ data trước khi gửi gặp lỗi ({exc}), dùng dữ liệu hiện có"
+            log.warning("[TH5] %s", pulled_info["note"])
+
+    # Xóa cache Supabase REST để đọc bản ghi mới nhất vừa đổ và nạp đầy đủ member_ctx cho tag KTV
+    supabase_db._cache_store.clear()
+    supabase_db._cache_times.clear()
+    member_ctx = fetch_sidecar_member_context(group_id=cfg.get("group_id", ""), refresh=False)
+
+    th5_eval_cfg = {
+        **cfg,
+        "th4_enabled": True,
+        "th4_bt_hours": int(cfg.get("th5_bt_hours", 12)),
+        "th4_tk_hours": int(cfg.get("th5_tk_hours", 24)),
+        "_th4_inclusive": True,
+    }
+    eval_res = evaluate_th4_alerts(
+        th5_eval_cfg,
+        member_ctx=member_ctx,
+        now_dt=datetime.now(VN_TZ),
+        trigger_label=f"Nhắc sớm {slot_hhmm}" if slot_hhmm else "Nhắc sớm TH5",
+        include_image_preview=False,
+        inclusive=True,
+    )
+    cases = eval_res.get("cases") or []
+    bt_h = int(cfg.get("th5_bt_hours", 12))
+    tk_h = int(cfg.get("th5_tk_hours", 24))
+
+    if not cases:
+        if not dry_run and slot_hhmm:
+            st = load_th5_state()
+            slots = [s for s in (st.get("daily_slots_sent_today") or []) if str(s).startswith(f"{today_str} ")]
+            sk = f"{today_str} {slot_hhmm}"
+            if sk not in slots:
+                slots.append(sk)
+            save_th5_state({"daily_slots_sent_today": slots})
+        return 200, {
+            "ok": True,
+            "sent": 0,
+            "caseCount": 0,
+            "pulledData": pulled_info,
+            "message": f"Không có ca Tồn BT ≥{bt_h}H hoặc Tồn TK ≥{tk_h}H nào cần nhắc.",
+        }
+
+    now_eval = datetime.now(VN_TZ)
+    latest_dt = _parse_iso_datetime(str((eval_res.get("meta") or {}).get("latestUpdatedAt") or ""))
+    trigger_lbl = f"Nhắc sớm {slot_hhmm}" if slot_hhmm else "Nhắc sớm TH5"
+    batches = build_th4_image_batches(
+        cases,
+        now_eval,
+        th5_eval_cfg,
+        trigger_label=trigger_lbl,
+        latest_updated_dt=latest_dt,
+    )
+    summary_map = eval_res.get("summary") or {}
+    bt_cnt = int(summary_map.get("bt_over_24h") or 0)
+    tk_cnt = int(summary_map.get("tk_over_72h") or 0)
+    if dry_run:
+        return 200, {
+            "ok": True,
+            "dryRun": True,
+            "sent": 0,
+            "caseCount": len(cases),
+            "btOverCount": bt_cnt,
+            "tkOverCount": tk_cnt,
+            "pulledData": pulled_info,
+            "batches": len(batches),
+        }
+
+    if not _sidecar_caller:
+        return 503, {"ok": False, "error": "Zalo Sidecar chưa sẵn sàng."}
+
+    sent_cnt = 0
+    for idx, b in enumerate(batches):
+        caption_txt = str(b.get("caption") or "").replace(f">{bt_h}H", f"≥{bt_h}H").replace(f">{tk_h}H", f"≥{tk_h}H")
+        payload = {
+            "groupId": (eval_res.get("meta") or {}).get("targetGroupId") or cfg.get("group_id") or "",
+            "groupName": (eval_res.get("meta") or {}).get("targetGroupName") or cfg.get("group_name") or "",
+            "msg": caption_txt,
+            "mentions": b.get("mentions") or [],
+            "imageBase64": b["imageBase64"],
+            "filename": f"Ton_TH5_BT{bt_h}H_TK{tk_h}H_{idx + 1}.png",
+            "width": b.get("width"),
+            "height": b.get("height"),
+            "trigger": trigger,
+            "mailType": "ton_bao_tri",
+            "ruleName": f"TH5 · BT ≥{bt_h}H & TK ≥{tk_h}H",
+            "caseCount": b.get("caseCount") or len(cases),
+            "dryRun": False,
+        }
+        code, res = _sidecar_caller("POST", "/internal/send-image", payload, 90.0)
+        if code == 200 and isinstance(res, dict) and res.get("ok"):
+            sent_cnt += max(1, int(res.get("sent") or 0))
+            if idx + 1 < len(batches):
+                time.sleep(0.8)
+        else:
+            err = (res.get("error") if isinstance(res, dict) else str(res)) or f"HTTP {code}"
+            return (code if code >= 400 else 502), {
+                "ok": False,
+                "sent": sent_cnt,
+                "error": err,
+                "pulledData": pulled_info,
+            }
+
+    if slot_hhmm:
+        st = load_th5_state()
+        slots = [s for s in (st.get("daily_slots_sent_today") or []) if str(s).startswith(f"{today_str} ")]
+        sk = f"{today_str} {slot_hhmm}"
+        if sk not in slots:
+            slots.append(sk)
+        save_th5_state({"daily_slots_sent_today": slots})
+
+    return 200, {
+        "ok": True,
+        "sent": sent_cnt,
+        "caseCount": len(cases),
+        "btOverCount": bt_cnt,
+        "tkOverCount": tk_cnt,
+        "pulledData": pulled_info,
+        "message": f"Đã gửi {sent_cnt} ảnh nhắc sớm TH5 (BT ≥{bt_h}H & TK ≥{tk_h}H · {len(cases)} ca) lên Zalo.",
+    }
 
 
 def ensure_ton_scheduler_started() -> None:
@@ -3295,5 +3644,6 @@ def ensure_ton_scheduler_started() -> None:
 
 def maybe_autostart_ton_scheduler() -> None:
     cfg = load_ton_config()
-    if cfg.get("schedule_enabled") or _has_th4_scheduled_trigger(cfg):
+    has_th5 = bool(cfg.get("th5_enabled", True)) and bool(cfg.get("th5_daily_times"))
+    if cfg.get("schedule_enabled") or _has_th4_scheduled_trigger(cfg) or has_th5:
         ensure_ton_scheduler_started()
