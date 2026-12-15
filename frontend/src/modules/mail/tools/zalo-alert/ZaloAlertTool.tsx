@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   Link2Off,
   Loader2,
+  MailCheck,
   MailSearch,
   MessageSquarePlus,
   Play,
@@ -45,6 +46,7 @@ import { zaloAlertApi } from './api'
 import { ZaloBcKpisTab } from './ZaloBcKpisTab'
 import { ZaloBcTienDoTab } from './ZaloBcTienDoTab'
 import { ZaloBcRealtimeTab } from './ZaloBcRealtimeTab'
+import { ZaloDirectMailTab } from './ZaloDirectMailTab'
 import { ZaloMessagePreview } from './ZaloMessagePreview'
 import { ZaloQuickSendTab } from './ZaloQuickSendTab'
 import { ZaloRulesTab } from './ZaloRulesTab'
@@ -62,7 +64,17 @@ import type {
   ZaloStatusResponse,
 } from './types'
 
-type SubTabId = 'control' | 'ton_bao_tri' | 'bc_realtime' | 'bc_kpis' | 'bc_tien_do' | 'rules' | 'quick_send' | 'setup' | 'logs'
+type SubTabId =
+  | 'control'
+  | 'direct_to_mail'
+  | 'ton_bao_tri'
+  | 'bc_realtime'
+  | 'bc_kpis'
+  | 'bc_tien_do'
+  | 'rules'
+  | 'quick_send'
+  | 'setup'
+  | 'logs'
 
 const PanelCard: React.FC<{ className?: string; children: React.ReactNode }> = ({ className, children }) => (
   <section className={cn('rounded-xl border border-border bg-card p-3.5 shadow-xs', className)}>{children}</section>
@@ -138,9 +150,11 @@ function getZaloSendStatusMeta(row: ZaloLogItem) {
 function fmtMailTypeLabel(mailType: string): string {
   if (mailType === 'inside_v5') return 'Inside New V5'
   if (mailType === 'soc_sr') return 'SOC - SR'
+  if (mailType === 'direct_to_mail') return 'Nhắc Mail To'
   if (mailType === 'ton_bao_tri') return 'Tồn Bảo Trì (MYBAE)'
   if (mailType === 'bc_ton_realtime') return 'BC Tồn RealTime'
   if (mailType === 'bc_kpis_tong_quan') return 'BC KPIs Tổng Quan'
+  if (mailType === 'bc_tien_do_realtime') return 'BC Tiến Độ RealTime'
   if (mailType === 'custom') return 'Luồng tùy chỉnh'
   if (mailType === 'quick_send') return 'Gửi nhanh'
   if (mailType === 'mixed') return 'Nhiều loại'
@@ -521,6 +535,7 @@ export const ZaloAlertTool: React.FC = () => {
 
   const subTabs: { id: SubTabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'control', label: isEn ? 'Overview & Preview' : 'Tổng quan & Quét thử', icon: Eye },
+    { id: 'direct_to_mail', label: isEn ? 'Direct Mail (To:)' : 'Nhắc Mail To', icon: MailCheck },
     { id: 'ton_bao_tri', label: isEn ? 'Backlog (MYBAE)' : 'Tồn Bảo Trì (MYBAE)', icon: Database },
     { id: 'bc_realtime', label: isEn ? 'Realtime Backlog Img' : 'BC Tồn RealTime', icon: ImageIcon },
     { id: 'bc_kpis', label: isEn ? 'KPIs Overview Img' : 'BC KPIs Tổng Quan', icon: BarChart3 },
@@ -569,7 +584,7 @@ export const ZaloAlertTool: React.FC = () => {
           >
             <CalendarClock className="h-3.5 w-3.5" />
             <span>
-              {isEn ? 'Schedule' : 'Lịch 5p'}: {scheduleOn ? (isEn ? 'ON' : 'Bật') : isEn ? 'OFF' : 'Tắt'}
+              {isEn ? 'Schedule' : 'Lịch 1p'}: {scheduleOn ? (isEn ? 'ON' : 'Bật') : isEn ? 'OFF' : 'Tắt'}
             </span>
             <span className="hidden text-[11px] opacity-80 sm:inline">
               · {isEn ? 'Last' : 'Gần nhất'}: {fmtTime(status?.schedule?.lastScanAt)}
@@ -675,11 +690,15 @@ export const ZaloAlertTool: React.FC = () => {
                   <strong className="text-foreground">
                     {status?.config?.groupName || status?.config?.groupId || 'Chưa chọn nhóm'}
                   </strong>
-                  {' · '}Quét mỗi 5 phút, chỉ lấy mail trong{' '}
-                  <strong>{rules?.maxAgeMinutes ?? status?.config?.maxAgeMinutes ?? 60} phút</strong> gần nhất, chống gửi trùng.
+                  {' · '}Quét mỗi 1 phút, chỉ lấy mail trong{' '}
+                  <strong>{rules?.maxAgeMinutes ?? status?.config?.maxAgeMinutes ?? 30} phút</strong> gần nhất, chống gửi trùng.
                 </p>
               </div>
               <div className="flex flex-wrap gap-1.5">
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setActiveTab('direct_to_mail')}>
+                  <MailCheck className="mr-1 h-3.5 w-3.5" />
+                  Nhắc Mail To
+                </Button>
                 <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setActiveTab('rules')}>
                   <Settings2 className="mr-1 h-3.5 w-3.5" />
                   Chỉnh quy tắc / Thêm luồng mới
@@ -691,7 +710,7 @@ export const ZaloAlertTool: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid gap-2.5 md:grid-cols-3">
+            <div className="grid gap-2.5 md:grid-cols-2 lg:grid-cols-4">
               {/* Luồng 1: Inside New V5 */}
               <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-xs">
                 <div className="mb-1 flex items-center justify-between gap-1">
@@ -726,10 +745,35 @@ export const ZaloAlertTool: React.FC = () => {
                 </p>
               </div>
 
-              {/* Luồng 3: Tùy chỉnh */}
+              {/* Luồng 3: Nhắc Mail To PhongNH5 */}
+              <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/5 p-2.5 text-xs">
+                <div className="mb-1 flex items-center justify-between gap-1">
+                  <span className="font-bold text-foreground">3. Nhắc Mail To</span>
+                  <Badge variant={status?.config?.directToMailEnabled !== false ? 'default' : 'secondary'} className="h-4 px-1.5 text-[10px]">
+                    {status?.config?.directToMailEnabled !== false ? 'Đang bật' : 'Tắt'}
+                  </Badge>
+                </div>
+                <p className="text-[11.5px] text-muted-foreground">
+                  <strong>Canh To &amp; CC:</strong>{' '}
+                  {(status?.config?.directToEmails ?? ['phuongnam.phongnh5@fpt.net']).join(', ') || '—'}
+                </p>
+                {(status?.config?.directSubjectKeywords ?? ['Long Trường', 'Phước Long']).length > 0 && (
+                  <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+                    <strong>Hoặc Tiêu đề:</strong>{' '}
+                    {(status?.config?.directSubjectKeywords ?? ['Long Trường', 'Phước Long']).join(' · ')}
+                  </p>
+                )}
+                <p className="mt-1 text-[11.5px] text-muted-foreground">
+                  <strong>Gửi nhóm:</strong>{' '}
+                  <strong className="text-foreground">{status?.config?.directToMailGroupName || 'Nhắc Mail To PhongNH5'}</strong>{' '}
+                  (Người gửi · Tiêu đề · Nội dung).
+                </p>
+              </div>
+
+              {/* Luồng 4: Tùy chỉnh */}
               <div className="rounded-lg border border-dashed border-primary/30 bg-primary/5 p-2.5 text-xs">
                 <div className="mb-1 flex items-center justify-between gap-1">
-                  <span className="font-bold text-foreground">3. Luồng bạn tự tạo thêm</span>
+                  <span className="font-bold text-foreground">4. Luồng bạn tự tạo thêm</span>
                   <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
                     {(rules?.customRules ?? []).filter((r) => r.enabled).length}/{(rules?.customRules ?? []).length} bật
                   </Badge>
@@ -769,7 +813,7 @@ export const ZaloAlertTool: React.FC = () => {
                 disabled={togglingSchedule || sidecarDown}
               >
                 {togglingSchedule ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Clock className="mr-1.5 h-3.5 w-3.5" />}
-                {scheduleOn ? 'Tắt lịch 5 phút' : 'Bật lịch 5 phút'}
+                {scheduleOn ? 'Tắt lịch 1 phút' : 'Bật lịch 1 phút'}
               </Button>
 
               <Button
@@ -924,6 +968,20 @@ export const ZaloAlertTool: React.FC = () => {
             )}
           </PanelCard>
         </div>
+      )}
+
+      {/* TAB NHẮC MAIL TO (To: phuongnam.phongnh5@fpt.net -> Nhắc Mail To PhongNH5) */}
+      {activeTab === 'direct_to_mail' && (
+        <ZaloDirectMailTab
+          liveEnabled={liveEnabled}
+          sidecarDown={sidecarDown}
+          groups={groups}
+          onLoadGroups={() => void handleFetchGroups()}
+          onSent={() => {
+            void loadStatus(true)
+            void loadLogs()
+          }}
+        />
       )}
 
       {/* TAB TỒN BẢO TRÌ (MYBAE) */}

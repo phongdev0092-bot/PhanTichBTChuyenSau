@@ -1,4 +1,5 @@
 import type {
+  HoTroTrienKhaiReportResponse,
   KpiAutoImportConfig,
   KpiAutoImportStatusResponse,
   KpiAutoImportTargetResult,
@@ -547,4 +548,72 @@ export async function uploadKpiDatasetFile(
     body: form,
   })
   return readJson<KpiAutoImportTargetResult>(res, 'Không import được file dữ liệu KPI')
+}
+
+export interface HoTroTrienKhaiQueryParams {
+  dateFrom?: string
+  dateTo?: string
+  taskType?: string
+  status?: string
+  doiTruong?: string
+  search?: string
+  branch?: string
+  force?: boolean
+}
+
+function buildHoTroQuery(params: HoTroTrienKhaiQueryParams): string {
+  const qs = new URLSearchParams()
+  if (params.dateFrom) qs.set('date_from', params.dateFrom)
+  if (params.dateTo) qs.set('date_to', params.dateTo)
+  if (params.taskType) qs.set('task_type', params.taskType)
+  if (params.status) qs.set('status', params.status)
+  if (params.doiTruong) qs.set('doi_truong', params.doiTruong)
+  if (params.search) qs.set('search', params.search)
+  if (params.branch) qs.set('branch', params.branch)
+  if (params.force) qs.set('force', '1')
+  return qs.toString()
+}
+
+export async function fetchHoTroTrienKhaiReport(
+  params: HoTroTrienKhaiQueryParams = {}
+): Promise<HoTroTrienKhaiReportResponse> {
+  const q = buildHoTroQuery(params)
+  const res = await fetch(`/api/dashboard/ho-tro-trien-khai${q ? `?${q}` : ''}`, {
+    credentials: 'include',
+    cache: 'no-store',
+  })
+  return readJson<HoTroTrienKhaiReportResponse>(res, 'Không tải được Báo Cáo Hỗ Trợ Triển Khai')
+}
+
+export async function downloadHoTroTrienKhaiCsv(
+  params: HoTroTrienKhaiQueryParams = {}
+): Promise<string> {
+  const q = buildHoTroQuery(params)
+  const res = await fetch(`/api/dashboard/ho-tro-trien-khai/export${q ? `?${q}` : ''}`, {
+    credentials: 'include',
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    let msg = `Xuất CSV Báo Cáo Hỗ Trợ Triển Khai thất bại (HTTP ${res.status})`
+    try {
+      const parsed = JSON.parse(text) as { error?: string }
+      if (parsed?.error) msg = parsed.error
+    } catch {
+      // ignore
+    }
+    throw new Error(msg)
+  }
+  const disp = res.headers.get('Content-Disposition') || ''
+  const m = /filename="?([^"]+)"?/i.exec(disp)
+  const filename = (m && m[1]) || 'BaoCao_HoTroTrienKhai.csv'
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1500)
+  return filename
 }

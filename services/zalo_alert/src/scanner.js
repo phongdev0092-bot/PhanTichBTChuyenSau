@@ -13,6 +13,7 @@ import {
     sendAlertToGroup,
 } from "./zalo-client.js";
 import { runCustomRulesScan } from "./custom-rules.js";
+import { runDirectToMailScan } from "./direct-to-mail.js";
 
 function nowLabel() {
     return new Date().toLocaleString("vi-VN", { timeZone: config.schedule.timezone });
@@ -241,11 +242,31 @@ export async function runScanAndNotify({
               })
             : { found: 0, processed: 0, sent: 0, limited: false, hasAtAll: false, previews: [] };
 
-    const totalFound = emails.length + customRes.found;
-    const totalProcessed = batch.length + customRes.processed;
-    const totalSent = (dryRun ? 0 : sentSubjects.length) + customRes.sent;
-    if (customRes.hasAtAll) hasAtAll = true;
-    const allPreviews = [...previews, ...customRes.previews];
+    const remainingForDirect = Math.max(0, remainingBudget - customRes.processed);
+    let directRes = { found: 0, processed: 0, sent: 0, limited: false, hasAtAll: false, previews: [] };
+    const hasDirectCriteria =
+        (config.directToMail?.toEmails || []).length > 0 || (config.directToMail?.subjectKeywords || []).length > 0;
+    if (config.directToMail?.enabled !== false && hasDirectCriteria && remainingForDirect > 0) {
+        try {
+            directRes = await runDirectToMailScan({
+                directConfig: config.directToMail,
+                dryRun,
+                maxSend: remainingForDirect,
+                api,
+                ignoreSentCache,
+                maxAgeMinutesOverride:
+                    typeof maxAgeMinutes === "number" ? maxAgeMinutes : (config.directToMail?.maxAgeMinutes ?? 60),
+            });
+        } catch (err) {
+            console.error(`[${nowLabel()}] ❌ Lỗi quét Nhắc Mail To: ${err?.message || err}`);
+        }
+    }
+
+    const totalFound = emails.length + customRes.found + directRes.found;
+    const totalProcessed = batch.length + customRes.processed + directRes.processed;
+    const totalSent = (dryRun ? 0 : sentSubjects.length) + customRes.sent + directRes.sent;
+    if (customRes.hasAtAll || directRes.hasAtAll) hasAtAll = true;
+    const allPreviews = [...previews, ...customRes.previews, ...directRes.previews];
     const sentTimestamps = allPreviews.map((p) => p.sentAt).filter(Boolean).sort();
     const zaloSentAt = sentTimestamps.length > 0 ? sentTimestamps[sentTimestamps.length - 1] : null;
 

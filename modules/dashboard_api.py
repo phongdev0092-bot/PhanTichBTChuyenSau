@@ -17,6 +17,7 @@ from flask import Blueprint, Response, g, jsonify, make_response, request
 from modules import dashboard_kpis_importer as kpi_imp
 from modules import dashboard_kpis_service as kpi_svc
 from modules import dashboard_ops_service as svc
+from modules import ho_tro_trien_khai_service as httk_svc
 from modules import realtime_progress_service as rt_svc
 from modules.auth_app import _check_origin_csrf, _verify_current_session
 from modules.auth_state import AuthStateUnavailableError
@@ -625,3 +626,70 @@ def api_realtime_progress_upload():
     except Exception as exc:
         log.exception("Lỗi upload file Tiến Độ RealTime: %s", exc)
         return jsonify({"ok": False, "error": f"Nạp file thất bại: {exc}"}), 500
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  BÁO CÁO HỖ TRỢ TRIỂN KHAI (4 SHEET GID: BYPASS / PORT / MANUAL / SPAMPOOL)
+# ─────────────────────────────────────────────────────────────────────────────
+@dashboard_bp.route("/ho-tro-trien-khai", methods=["GET"])
+def api_ho_tro_trien_khai():
+    date_from = (request.args.get("date_from") or "").strip() or None
+    date_to = (request.args.get("date_to") or "").strip() or None
+    task_type = (request.args.get("task_type") or "").strip()
+    status = (request.args.get("status") or "").strip()
+    doi_truong = (request.args.get("doi_truong") or "").strip()
+    search = (request.args.get("search") or "").strip()
+    branch = (request.args.get("branch") or "SG01").strip() or "SG01"
+    force = (request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
+    try:
+        payload = httk_svc.get_ho_tro_trien_khai_report(
+            date_from=date_from,
+            date_to=date_to,
+            task_type=task_type,
+            status=status,
+            doi_truong=doi_truong,
+            search=search,
+            branch=branch,
+            force=force,
+        )
+        resp = make_response(jsonify({"ok": True, **payload}))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    except Exception as exc:
+        log.exception("Lỗi tải Báo Cáo Hỗ Trợ Triển Khai: %s", exc)
+        return jsonify({"ok": False, "error": f"Không tải được Báo Cáo Hỗ Trợ Triển Khai: {exc}"}), 502
+
+
+@dashboard_bp.route("/ho-tro-trien-khai/export", methods=["GET"])
+def api_ho_tro_trien_khai_export():
+    date_from = (request.args.get("date_from") or "").strip() or None
+    date_to = (request.args.get("date_to") or "").strip() or None
+    task_type = (request.args.get("task_type") or "").strip()
+    status = (request.args.get("status") or "").strip()
+    doi_truong = (request.args.get("doi_truong") or "").strip()
+    search = (request.args.get("search") or "").strip()
+    branch = (request.args.get("branch") or "SG01").strip() or "SG01"
+    force = (request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
+    try:
+        data_bytes, filename = httk_svc.export_ho_tro_trien_khai_csv(
+            date_from=date_from,
+            date_to=date_to,
+            task_type=task_type,
+            status=status,
+            doi_truong=doi_truong,
+            search=search,
+            branch=branch,
+            force=force,
+        )
+        return Response(
+            data_bytes,
+            status=200,
+            mimetype="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
+    except Exception as exc:
+        log.exception("Lỗi xuất CSV Báo Cáo Hỗ Trợ Triển Khai: %s", exc)
+        return jsonify({"ok": False, "error": f"Xuất file thất bại: {exc}"}), 502

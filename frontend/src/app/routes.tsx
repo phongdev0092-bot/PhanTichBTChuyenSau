@@ -58,6 +58,10 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
           />
           <Route
             path="flow-action"
+            element={<Navigate to="/flow-action/giao-viec" replace />}
+          />
+          <Route
+            path="flow-action/:toolId"
             element={
               <Suspense fallback={<ModuleFallback />}>
                 <FlowActionModule />

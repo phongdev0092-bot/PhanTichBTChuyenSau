@@ -738,10 +738,62 @@ def _get_bt_contracts_pg(selected_employees: list, start_date=None, end_date=Non
     return results
 
 
+_ISO_YMD_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\b")
+_EMPTY_DT_MARKERS = frozenset({"", "nan", "nat", "none", "null", "-"})
+
+
+def _clean_bt_dt_str(val) -> str:
+    s = str(val or "").strip()
+    return "" if s.lower() in _EMPTY_DT_MARKERS else s
+
+
+def _parse_bt_complete_dt(raw: str):
+    """Parse ngày hoàn tất Bảo Trì an toàn cho cả DD/MM/YYYY, DD-MM-YYYY và ISO YYYY-MM-DD (không đảo tháng/ngày)."""
+    s = _clean_bt_dt_str(raw)
+    if not s:
+        return pd.NaT
+    if _ISO_YMD_PREFIX_RE.match(s):
+        return pd.to_datetime(s, errors="coerce", dayfirst=False)
+    return pd.to_datetime(s, errors="coerce", dayfirst=True)
+
+
+def _fetch_realtime_bt_by_hd(codes: list[str]) -> list[dict]:
+    """
+    Đọc bổ sung các ca Bảo Trì vừa hoàn tất trong ngày từ bảng `ht_bt_theo_ngay`
+    (trên `REALTIME_PROGRESS_DB_URL` — Báo Cáo Tiến Độ RealTime) để 360 Quality thấy ngay
+    Data Bảo Trì mới trong ngày mà không phải đợi báo cáo D-1 (`bt`) qua ngày hôm sau.
+    """
+    rt_url = (os.getenv("REALTIME_PROGRESS_DB_URL") or getattr(config, "REALTIME_PROGRESS_DB_URL", "") or "").strip()
+    if not rt_url or not codes:
+        return []
+    conn = None
+    try:
+        params = _parse_pg_url(rt_url)
+        conn = psycopg2.connect(**params, connect_timeout=8)
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                'SELECT so_hd, inside_account, ngay_hoan_tat, ngay_bao_cao, raw_json '
+                'FROM public."ht_bt_theo_ngay" '
+                'WHERE UPPER(TRIM(so_hd)) = ANY(%s);',
+                (codes,),
+            )
+            return list(cur.fetchall() or [])
+    except Exception as exc:
+        log.debug(f"Không đọc được bổ sung ht_bt_theo_ngay cho 360 Quality (bỏ qua an toàn): {exc}")
+        return []
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 def get_bt_contracts_by_hd(so_hd_list: list, branch: str = None) -> list[dict]:
     """
     Lấy bản ghi Bảo Trì (Data sau bảo trì) từ bảng 'bt' / 'bt_[donvi]' theo danh sách Số HĐ
-    (không phụ thuộc nhân viên). Mỗi HĐ trả về bản ghi có TG Hoàn Tất mới nhất.
+    (không phụ thuộc nhân viên), đồng thời gộp bổ sung dữ liệu Bảo Trì RealTime trong ngày
+    từ bảng 'ht_bt_theo_ngay' (với SG01). Mỗi HĐ trả về bản ghi có TG Hoàn Tất mới nhất.
     Dùng cho Toàn trình 360 Quality.
     """
     codes = sorted({str(x).strip().upper() for x in (so_hd_list or []) if str(x).strip()})
@@ -775,31 +827,60 @@ def get_bt_contracts_by_hd(so_hd_list: list, branch: str = None) -> list[dict]:
 
     best = {}
     for r in rows:
-        so_hd = str(r.get("Số_HĐ") or "").strip()
-        if not so_hd or so_hd.upper() in ("NAN", "NONE"):
+        so_hd = _clean_bt_dt_str(r.get("Số_HĐ"))
+        if not so_hd:
             continue
-        tg_hoan_tat = str(r.get("TG_Hoàn_Tất") or r.get("dt_complete") or "").strip()
-        date_raw = str(r.get("TG_Hoàn_Tất") or r.get("dt_complete") or r.get("date_complete") or "").strip()
-        dt = pd.to_datetime(date_raw, errors="coerce", dayfirst=True) if date_raw else pd.NaT
+        tg_ht = _clean_bt_dt_str(r.get("TG_Hoàn_Tất")) or _clean_bt_dt_str(r.get("dt_complete"))
+        date_raw = tg_ht or _clean_bt_dt_str(r.get("date_complete"))
+        dt = _parse_bt_complete_dt(date_raw)
         key = so_hd.upper()
         cur_best = best.get(key)
         if cur_best is None or (pd.notna(dt) and (pd.isna(cur_best["_dt"]) or dt > cur_best["_dt"])):
             best[key] = {
                 "so_hd": so_hd,
-                "nhan_vien": str(r.get("Nhân_viên") or "").strip(),
-                "tg_hoan_tat": tg_hoan_tat,
-                "tg_tao": str(r.get("TG_Tạo") or "").strip(),
+                "nhan_vien": _clean_bt_dt_str(r.get("Nhân_viên")),
+                "tg_hoan_tat": tg_ht,
+                "tg_tao": _clean_bt_dt_str(r.get("TG_Tạo")),
                 "ngay": str(dt.date()) if pd.notna(dt) else "",
                 "data_source": "bao_tri",
                 "_dt": dt,
             }
+
+    # Gộp bổ sung các ca Bảo Trì hoàn tất ngay trong ngày từ Báo Cáo Tiến Độ RealTime (ht_bt_theo_ngay)
+    rt_merged = 0
+    if branch_manager.is_sg01_branch(branch):
+        for r_rt in _fetch_realtime_bt_by_hd(codes):
+            so_hd = _clean_bt_dt_str(r_rt.get("so_hd"))
+            if not so_hd:
+                continue
+            tg_ht = _clean_bt_dt_str(r_rt.get("ngay_hoan_tat")) or _clean_bt_dt_str(r_rt.get("ngay_bao_cao"))
+            dt = _parse_bt_complete_dt(tg_ht)
+            if pd.isna(dt):
+                continue
+            raw_j = r_rt.get("raw_json") if isinstance(r_rt.get("raw_json"), dict) else {}
+            tg_tao = _clean_bt_dt_str(raw_j.get("Ngày checklist") or raw_j.get("TG Tạo") or "")
+            key = so_hd.upper()
+            cur_best = best.get(key)
+            if cur_best is None or pd.isna(cur_best["_dt"]) or dt > cur_best["_dt"]:
+                best[key] = {
+                    "so_hd": so_hd,
+                    "nhan_vien": _clean_bt_dt_str(r_rt.get("inside_account")),
+                    "tg_hoan_tat": tg_ht,
+                    "tg_tao": tg_tao,
+                    "ngay": str(dt.date()),
+                    "data_source": "bao_tri",
+                    "_dt": dt,
+                }
+                rt_merged += 1
 
     results = []
     for v in best.values():
         dt = v.pop("_dt")
         v["complete_dt"] = dt.to_pydatetime() if pd.notna(dt) else None
         results.append(v)
-    log.info(f"PostgreSQL ({bt_table}): Tìm thấy {len(results)}/{len(codes)} HĐ có Data Bảo Trì")
+    log.info(
+        f"PostgreSQL ({bt_table} + ht_bt_theo_ngay[+{rt_merged}]): Tìm thấy {len(results)}/{len(codes)} HĐ có Data Bảo Trì"
+    )
     return results
 
 

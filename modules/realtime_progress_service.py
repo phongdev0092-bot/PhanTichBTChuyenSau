@@ -111,6 +111,89 @@ def _parse_report_date_iso(val: Any, fallback_date: date | None = None) -> str:
     return fallback_date.isoformat() if fallback_date else ""
 
 
+def _parse_vn_datetime(val: Any) -> datetime | None:
+    """Parse chuỗi ngày giờ kiểu `06-12-2026 08:14:51`, `06/12/2026 08:14:51`, `2026-12-06 08:14:51`..."""
+    if isinstance(val, datetime):
+        return val.replace(tzinfo=None) if val.tzinfo else val
+    s = _nfc(val)
+    if not s:
+        return None
+    # Loại bỏ hậu tố timezone hoặc mili giây nếu có
+    s_clean = re.sub(r"\.\d+$", "", s).strip()
+    for fmt in (
+        "%d-%m-%Y %H:%M:%S",
+        "%d/%m/%Y %H:%M:%S",
+        "%d-%m-%Y %H:%M",
+        "%d/%m/%Y %H:%M",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M:%S",
+        "%d-%m-%Y",
+        "%d/%m/%Y",
+        "%Y-%m-%d",
+    ):
+        try:
+            return datetime.strptime(s_clean, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _extract_raw_field(raw_obj: Any, candidates: list[str], fallback_idx: int | None = None) -> str:
+    """Lấy giá trị từ dict `raw_json` theo danh sách tên cột chuẩn hóa (fallback theo vị trí cột Excel)."""
+    if isinstance(raw_obj, str):
+        try:
+            raw_obj = json.loads(raw_obj)
+        except Exception:
+            return ""
+    if not isinstance(raw_obj, dict) or not raw_obj:
+        return ""
+
+    norm_cands = [_nfc(c).lower() for c in candidates]
+    # 1. Khớp chính xác tên cột
+    for k, v in raw_obj.items():
+        nk = _nfc(k).lower()
+        if nk in norm_cands:
+            val = _nfc(v)
+            if val:
+                return val
+    # 2. Khớp chứa tên cột
+    for k, v in raw_obj.items():
+        nk = _nfc(k).lower()
+        if any(c in nk for c in norm_cands):
+            val = _nfc(v)
+            if val:
+                return val
+    # 3. Fallback theo vị trí cột Excel
+    if fallback_idx is not None and 0 <= fallback_idx < len(raw_obj):
+        vals = list(raw_obj.values())
+        return _nfc(vals[fallback_idx])
+    return ""
+
+
+def _calc_rt_hours(start_raw: Any, end_raw: Any) -> float | None:
+    """Tính `(end - start)` theo giờ (tương đương `(end - start) * 24` trong Excel)."""
+    dt_s = _parse_vn_datetime(start_raw)
+    dt_e = _parse_vn_datetime(end_raw)
+    if not dt_s or not dt_e:
+        return None
+    diff_sec = (dt_e - dt_s).total_seconds()
+    # Bỏ qua giá trị âm bất thường hoặc > 60 ngày (lỗi dữ liệu)
+    if diff_sec < 0 or diff_sec > 60 * 86400:
+        return None
+    return diff_sec / 3600.0
+
+
+def _is_excluded_rt_tk(so_hd: str, loai_gd: str) -> bool:
+    """Loại khỏi RT-TK nếu Loại giao dịch chứa 'Swap' HOẶC Số hợp đồng bắt đầu bằng 'SGG'."""
+    if "swap" in _nfc(loai_gd).lower():
+        return True
+    if _nfc(so_hd).upper().startswith("SGG"):
+        return True
+    return False
+
+
 def _parse_query_date(raw: str | None) -> date:
     today_vn = datetime.now(VN_TZ).date()
     s = _nfc(raw)
@@ -330,6 +413,10 @@ def get_realtime_progress_report(
 
     tk_counts: dict[str, int] = {}
     bt_counts: dict[str, int] = {}
+    tk_rt_sum: dict[str, float] = {}
+    tk_rt_cnt: dict[str, int] = {}
+    bt_rt_sum: dict[str, float] = {}
+    bt_rt_cnt: dict[str, int] = {}
     tk_last_at: str = ""
     bt_last_at: str = ""
     tk_total_rows = 0
@@ -342,41 +429,81 @@ def get_realtime_progress_report(
         with conn.cursor() as cur:
             cur.execute(
                 f'''
-                SELECT UPPER(TRIM(COALESCE(inside_account, ''))), COUNT(*), MAX(ngay_hoan_tat)
+                SELECT UPPER(TRIM(COALESCE(inside_account, ''))), ngay_hoan_tat, so_hd, loai_giao_dich, raw_json
                 FROM public."{TABLE_TK}"
                 WHERE ngay_bao_cao = %s
-                GROUP BY UPPER(TRIM(COALESCE(inside_account, '')))
                 ''',
                 (q_iso,),
             )
-            for acc, cnt, max_dt in cur.fetchall():
+            for acc, ngay_ht, so_hd_col, loai_gd_col, raw_json in cur.fetchall():
                 acc_s = _nfc(acc).upper()
                 if not acc_s:
                     continue
-                tk_counts[acc_s] = int(cnt or 0)
-                tk_total_rows += int(cnt or 0)
-                if max_dt and str(max_dt) > tk_last_at:
-                    tk_last_at = str(max_dt)
+                tk_counts[acc_s] = tk_counts.get(acc_s, 0) + 1
+                tk_total_rows += 1
+                if ngay_ht and str(ngay_ht) > tk_last_at:
+                    tk_last_at = str(ngay_ht)
+
+                # Tính RT-TK = (Ngày hoàn tất [cột I] - Ngày tạo PTC [cột B]) * 24 (giờ)
+                # Loại bỏ các HĐ có Loại giao dịch chứa "Swap" hoặc Số hợp đồng bắt đầu bằng "SGG"
+                so_hd_val = _nfc(so_hd_col) or _extract_raw_field(
+                    raw_json, ["số hợp đồng", "so hop dong", "số hđ", "so hd"], fallback_idx=0
+                )
+                loai_gd_val = _nfc(loai_gd_col) or _extract_raw_field(
+                    raw_json, ["loại giao dịch", "loai giao dich"], fallback_idx=9
+                )
+                if not _is_excluded_rt_tk(so_hd_val, loai_gd_val):
+                    ngay_tao_ptc = _extract_raw_field(
+                        raw_json, ["ngày tạo ptc", "ngay tao ptc", "tg tạo ptc", "ngày tạo"], fallback_idx=1
+                    )
+                    ngay_ht_val = _nfc(ngay_ht) or _extract_raw_field(
+                        raw_json, ["ngày hoàn tất", "ngay hoan tat", "ngày hoàn thành"], fallback_idx=8
+                    )
+                    rt_h = _calc_rt_hours(ngay_tao_ptc, ngay_ht_val)
+                    if rt_h is not None:
+                        tk_rt_sum[acc_s] = tk_rt_sum.get(acc_s, 0.0) + rt_h
+                        tk_rt_cnt[acc_s] = tk_rt_cnt.get(acc_s, 0) + 1
 
             cur.execute(
                 f'''
-                SELECT UPPER(TRIM(COALESCE(inside_account, ''))), COUNT(*), MAX(ngay_hoan_tat)
+                SELECT UPPER(TRIM(COALESCE(inside_account, ''))), ngay_hoan_tat, raw_json
                 FROM public."{TABLE_BT}"
                 WHERE ngay_bao_cao = %s
-                GROUP BY UPPER(TRIM(COALESCE(inside_account, '')))
                 ''',
                 (q_iso,),
             )
-            for acc, cnt, max_dt in cur.fetchall():
+            for acc, ngay_ht, raw_json in cur.fetchall():
                 acc_s = _nfc(acc).upper()
                 if not acc_s:
                     continue
-                bt_counts[acc_s] = int(cnt or 0)
-                bt_total_rows += int(cnt or 0)
-                if max_dt and str(max_dt) > bt_last_at:
-                    bt_last_at = str(max_dt)
+                bt_counts[acc_s] = bt_counts.get(acc_s, 0) + 1
+                bt_total_rows += 1
+                if ngay_ht and str(ngay_ht) > bt_last_at:
+                    bt_last_at = str(ngay_ht)
+
+                # Tính RT-BT = (Ngày hoàn thành [cột P] - Ngày checklist [cột G]) * 24 (giờ)
+                ngay_cl = _extract_raw_field(
+                    raw_json, ["ngày checklist", "ngay checklist", "tg tạo checklist", "ngày tạo"], fallback_idx=6
+                )
+                ngay_ht_val = _nfc(ngay_ht) or _extract_raw_field(
+                    raw_json, ["ngày hoàn thành", "ngay hoan thanh", "ngày hoàn tất"], fallback_idx=15
+                )
+                rt_h = _calc_rt_hours(ngay_cl, ngay_ht_val)
+                if rt_h is not None:
+                    bt_rt_sum[acc_s] = bt_rt_sum.get(acc_s, 0.0) + rt_h
+                    bt_rt_cnt[acc_s] = bt_rt_cnt.get(acc_s, 0) + 1
     finally:
         conn.close()
+
+    def _build_rt_fields(acc_key: str) -> dict[str, Any]:
+        tk_c = tk_rt_cnt.get(acc_key, 0)
+        bt_c = bt_rt_cnt.get(acc_key, 0)
+        return {
+            "rtTk": round(tk_rt_sum[acc_key] / tk_c, 2) if tk_c > 0 else None,
+            "rtTkCount": tk_c,
+            "rtBt": round(bt_rt_sum[acc_key] / bt_c, 2) if bt_c > 0 else None,
+            "rtBtCount": bt_c,
+        }
 
     # Gom toàn bộ tài khoản từ HR (Active) + mọi tài khoản xuất hiện trong TK/BT hôm đó
     rows_by_acc: dict[str, dict[str, Any]] = {}
@@ -405,6 +532,7 @@ def get_realtime_progress_report(
             "slTk": tk_counts.get(acc, 0),
             "slBt": bt_counts.get(acc, 0),
             "tongHoanTat": tk_counts.get(acc, 0) + bt_counts.get(acc, 0),
+            **_build_rt_fields(acc),
         }
 
     # Bổ sung tài khoản có trong DB nhưng chưa có trên HR Sheet
@@ -424,6 +552,7 @@ def get_realtime_progress_report(
             "slTk": tk_counts.get(acc, 0),
             "slBt": bt_counts.get(acc, 0),
             "tongHoanTat": tk_counts.get(acc, 0) + bt_counts.get(acc, 0),
+            **_build_rt_fields(acc),
         }
 
     all_leads = ops_svc._merge_team_leads(
@@ -453,6 +582,12 @@ def get_realtime_progress_report(
     sum_total = sum(r["tongHoanTat"] for r in filtered)
     active_with_work = sum(1 for r in filtered if r["tongHoanTat"] > 0)
 
+    filtered_accs = {r["insideAccount"] for r in filtered}
+    tot_rt_tk_sum = sum(tk_rt_sum.get(a, 0.0) for a in filtered_accs)
+    tot_rt_tk_cnt = sum(tk_rt_cnt.get(a, 0) for a in filtered_accs)
+    tot_rt_bt_sum = sum(bt_rt_sum.get(a, 0.0) for a in filtered_accs)
+    tot_rt_bt_cnt = sum(bt_rt_cnt.get(a, 0) for a in filtered_accs)
+
     return {
         "generatedAt": datetime.now(VN_TZ).strftime("%d/%m/%Y %H:%M:%S"),
         "queryDate": q_iso,
@@ -465,6 +600,8 @@ def get_realtime_progress_report(
             "totalTk": sum_tk,
             "totalBt": sum_bt,
             "totalCompleted": sum_total,
+            "avgRtTk": round(tot_rt_tk_sum / tot_rt_tk_cnt, 2) if tot_rt_tk_cnt > 0 else None,
+            "avgRtBt": round(tot_rt_bt_sum / tot_rt_bt_cnt, 2) if tot_rt_bt_cnt > 0 else None,
             "dbTotalTk": tk_total_rows,
             "dbTotalBt": bt_total_rows,
             "tkLatestTime": tk_last_at,
@@ -690,6 +827,40 @@ def start_sync_now(
     return True, f"Đã khởi chạy đổ data RealTime ngày {q_date:%d/%m/%Y}...", get_sync_status()
 
 
+def sync_realtime_blocking(
+    *,
+    date_str: str | None = None,
+    partner: str | None = None,
+    include_tk: bool = True,
+    include_bt: bool = True,
+    wait_busy_seconds: int = 180,
+) -> tuple[bool, str, dict[str, Any]]:
+    """
+    Đổ data Tiến Độ RealTime đồng bộ (blocking) từ FPT Inside lên Supabase (`ht_tk_theo_ngay` & `ht_bt_theo_ngay`).
+    Nếu Inside đang chạy tiến trình khác, tự chờ tối đa `wait_busy_seconds` trước khi chạy.
+    """
+    cfg = get_rt_auto_config()
+    eff_partner = (partner or cfg.get("partner") or "Phương Nam-01").strip() or "Phương Nam-01"
+    q_date = _parse_query_date(date_str)
+
+    deadline = time.time() + max(0, int(wait_busy_seconds))
+    while inside_import.get_state().get("running") or get_sync_status().get("running"):
+        if time.time() >= deadline:
+            return False, "FPT Inside đang bận quá lâu, không thể đổ data RealTime trước khi gửi.", get_sync_status()
+        time.sleep(3)
+
+    _run_sync_worker(
+        target_date=q_date,
+        partner=eff_partner,
+        include_tk=bool(include_tk),
+        include_bt=bool(include_bt),
+    )
+    st = get_sync_status()
+    ok = st.get("lastStatus") in ("done", "success")
+    msg = str(st.get("message") or st.get("lastError") or ("Hoàn tất" if ok else "Lỗi đổ data"))
+    return ok, msg, st
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  LỊCH TỰ ĐỘNG ĐỔ DATA REALTIME (MỐC CỐ ĐỊNH 13:00, 17:00 & CHU KỲ LẶP)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -898,6 +1069,7 @@ def _rt_auto_scheduler_loop() -> None:
             now = datetime.now(VN_TZ)
             should_run = False
             reason = ""
+            pending_daily_key = ""
             target_date_iso = now.date().isoformat()
 
             # Ưu tiên 1: Chốt bù trọn ngày hôm qua (00:00-23:59) để không sót ca hoàn tất sau 17:00
@@ -913,11 +1085,21 @@ def _rt_auto_scheduler_loop() -> None:
 
             if not should_run and cfg.get("dailyEnabled") and cfg.get("dailyTimes"):
                 hm = now.strftime("%H:%M")
-                slot_key = f"{now.strftime('%Y-%m-%d')} {hm}"
-                if hm in (cfg.get("dailyTimes") or []) and slot_key != last_daily_key:
-                    last_daily_key = slot_key
-                    should_run = True
-                    reason = f"mốc {hm}"
+                today_prefix = now.strftime("%Y-%m-%d")
+                # Cho phép thử lại trong cửa sổ 15 phút sau mốc hẹn nếu đúng phút mốc Inside đang bận
+                for t_str in (cfg.get("dailyTimes") or []):
+                    try:
+                        th, tm = [int(p) for p in str(t_str).split(":", 1)]
+                    except Exception:
+                        continue
+                    slot_dt = now.replace(hour=th, minute=tm, second=0, microsecond=0)
+                    diff_min = (now - slot_dt).total_seconds() / 60.0
+                    slot_key = f"{today_prefix} {t_str}"
+                    if 0 <= diff_min < 15 and slot_key != last_daily_key:
+                        should_run = True
+                        reason = f"mốc {t_str}"
+                        pending_daily_key = slot_key
+                        break
 
             if not should_run and cfg.get("intervalEnabled"):
                 mins = max(15, int(cfg.get("intervalMinutes") or 120))
@@ -928,7 +1110,7 @@ def _rt_auto_scheduler_loop() -> None:
 
             if should_run:
                 if inside_import.get_state().get("running") or get_sync_status().get("running"):
-                    log.info("Bỏ qua đợt Auto Tiến Độ RealTime (%s) vì Inside đang bận (sẽ tự thử lại).", reason)
+                    log.info("Bỏ qua tạm đợt Auto Tiến Độ RealTime (%s) vì Inside đang bận (sẽ tự thử lại sau 20s).", reason)
                 else:
                     ok, msg, _ = start_sync_now(
                         date_str=target_date_iso,
@@ -937,8 +1119,11 @@ def _rt_auto_scheduler_loop() -> None:
                         include_bt=bool(cfg.get("includeBt", True)),
                     )
                     log.info("Auto Tiến Độ RealTime (%s): ok=%s, msg=%s", reason, ok, msg)
-                    if ok and target_date_iso == now.date().isoformat():
-                        last_interval_ts = time.time()
+                    if ok:
+                        if pending_daily_key:
+                            last_daily_key = pending_daily_key
+                        if target_date_iso == now.date().isoformat():
+                            last_interval_ts = time.time()
         except Exception as exc:
             log.warning("Lỗi vòng lặp scheduler Tiến Độ RealTime: %s", exc)
         time.sleep(20)

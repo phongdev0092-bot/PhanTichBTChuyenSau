@@ -36,7 +36,6 @@ export const PLATFORM_NAV_ITEMS: PlatformNavItem[] = [
     path: '/flow-action',
     labelKey: 'platform.navFlowAction',
     icon: Workflow,
-    badge: 'soon',
   },
   {
     id: 'qa-qs',

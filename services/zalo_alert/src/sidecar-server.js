@@ -5,7 +5,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import cron from "node-cron";
-import { Zalo, LoginQRCallbackEventType } from "zca-js";
+import { Zalo, LoginQRCallbackEventType, ThreadType } from "zca-js";
 import { config, RUNTIME_DIR, saveRuntimeOverrides, loadRuntimeOverrides } from "./config.js";
 import { runScanAndNotify } from "./scanner.js";
 import { hasSavedSession, loginZaloFromSession, findGroupByName, sendAlertToGroup } from "./zalo-client.js";
@@ -14,6 +14,20 @@ import { loadMemberContext, findMemberForKtv } from "./member-matcher.js";
 import { parseWarningEmail } from "./mail-parser.js";
 import { buildZaloAlertMessage } from "./formatter.js";
 import { buildFormattedZaloText, buildCustomRuleMessage } from "./custom-rules.js";
+import {
+    DEFAULT_DIRECT_TO_MAIL_CONFIG,
+    buildDirectToMailZaloMessage,
+    runDirectToMailScan,
+    sanitizeDirectToMailConfig,
+    syncRepliedAckFromImap,
+} from "./direct-to-mail.js";
+import {
+    getTodayAckSummary,
+    handleZaloReactionEvent,
+    isAckDigestDue,
+    renderAckSummaryImage,
+    runDirectMailAckDigest,
+} from "./direct-mail-ack.js";
 
 const SIDECAR_TOKEN = process.env.ZALO_SIDECAR_TOKEN || "";
 if (!SIDECAR_TOKEN) {
@@ -186,8 +200,8 @@ async function deleteQrFileSafe() {
 function computeNextCronIso() {
     if (!scheduleEnabled) return null;
     const now = Date.now();
-    const fiveMin = 5 * 60 * 1000;
-    const nextMs = Math.ceil((now + 1000) / fiveMin) * fiveMin;
+    const oneMin = 60 * 1000;
+    const nextMs = Math.ceil((now + 1000) / oneMin) * oneMin;
     return new Date(nextMs).toISOString();
 }
 
@@ -428,6 +442,88 @@ async function executeScan({
     }
 }
 
+let ackDigestInProgress = false;
+
+function attachReactionListener(api) {
+    if (!api || !api.listener || api.__directAckListenerAttached) return;
+    api.__directAckListenerAttached = true;
+
+    api.listener.on("reaction", (reaction) => {
+        try {
+            loadRuntimeOverrides();
+            const res = handleZaloReactionEvent(reaction, config.directToMail);
+            if (res.matched) {
+                console.log(
+                    `[direct-mail-ack] ${res.acked ? "👍 Đã xác nhận Like" : "↩️ Bỏ Like"} mail ${res.itemId}`
+                );
+            }
+        } catch (err) {
+            console.warn(`[direct-mail-ack] Lỗi xử lý reaction: ${err?.message || err}`);
+        }
+    });
+
+    api.listener.on("old_reactions", (reactions) => {
+        if (!Array.isArray(reactions)) return;
+        try {
+            loadRuntimeOverrides();
+            for (const r of reactions) {
+                handleZaloReactionEvent(r, config.directToMail);
+            }
+        } catch (err) {
+            console.warn(`[direct-mail-ack] Lỗi xử lý old_reactions: ${err?.message || err}`);
+        }
+    });
+
+    api.listener.on("connected", () => {
+        try {
+            api.listener.requestOldReactions(ThreadType.Group);
+        } catch {
+            // ignore
+        }
+    });
+
+    api.listener.on("error", (err) => {
+        console.warn(`[direct-mail-ack] Listener Zalo cảnh báo: ${err?.message || err}`);
+    });
+
+    try {
+        api.listener.start({ retryOnClose: true });
+        console.log("[direct-mail-ack] Đã bật lắng nghe sự kiện Like (reaction) Zalo realtime.");
+    } catch (err) {
+        console.warn(`[direct-mail-ack] Không khởi động được listener Zalo: ${err?.message || err}`);
+    }
+}
+
+async function checkAndSendAckDigest() {
+    if (ackDigestInProgress || !LIVE_SEND_ALLOWED) return;
+    loadRuntimeOverrides();
+    if (!isAckDigestDue(config.directToMail)) return;
+    ackDigestInProgress = true;
+    try {
+        try {
+            await syncRepliedAckFromImap(config.directToMail);
+        } catch (syncErr) {
+            console.warn(`[direct-mail-ack] Bỏ qua lỗi đồng bộ cờ đã trả lời trước khi tổng hợp: ${syncErr?.message || syncErr}`);
+        }
+        const api = await ensureZaloApi();
+        const res = await runDirectMailAckDigest({
+            directConfig: config.directToMail,
+            dryRun: false,
+            api,
+            onlyIfHasItems: true,
+        });
+        if (res.sent > 0) {
+            console.log(
+                `[direct-mail-ack] 📊 Đã gửi tổng hợp 60p (${res.summary.ackedCount}/${res.summary.total} đã like, ${res.summary.unackedCount} chưa like).`
+            );
+        }
+    } catch (err) {
+        console.warn(`[direct-mail-ack] Lỗi gửi tổng hợp 60p: ${err?.message || err}`);
+    } finally {
+        ackDigestInProgress = false;
+    }
+}
+
 function setScheduleEnabled(enabled, { persist = true } = {}) {
     if (cronTask) {
         cronTask.stop();
@@ -440,6 +536,7 @@ function setScheduleEnabled(enabled, { persist = true } = {}) {
             () => {
                 const useLive = LIVE_SEND_ALLOWED;
                 void executeScan({ dryRun: !useLive, trigger: "cron" });
+                void checkAndSendAckDigest();
             },
             { timezone: config.schedule.timezone }
         );
@@ -981,11 +1078,15 @@ function validateKtvMapPayload(body) {
 }
 
 async function ensureZaloApi() {
-    if (activeZaloApi) return activeZaloApi;
+    if (activeZaloApi) {
+        attachReactionListener(activeZaloApi);
+        return activeZaloApi;
+    }
     if (!(await hasSavedSession())) {
         throw new Error("Chưa có phiên đăng nhập Zalo. Vui lòng quét QR trước.");
     }
     activeZaloApi = await loginZaloFromSession();
+    attachReactionListener(activeZaloApi);
     return activeZaloApi;
 }
 
@@ -1209,6 +1310,12 @@ const server = http.createServer(async (req, res) => {
                     maxAgeMinutes: config.rules.maxAgeMinutes ?? 15,
                     customRulesCount: (config.rules.customRules || []).length,
                     activeCustomRulesCount: (config.rules.customRules || []).filter((r) => r && r.enabled).length,
+                    directToMailEnabled: config.directToMail?.enabled !== false,
+                    directToMailGroupName: config.directToMail?.groupName || DEFAULT_DIRECT_TO_MAIL_CONFIG.groupName,
+                    directToEmails: config.directToMail?.toEmails || DEFAULT_DIRECT_TO_MAIL_CONFIG.toEmails,
+                    directIncludeCc: config.directToMail?.includeCc !== false,
+                    directSubjectKeywords:
+                        config.directToMail?.subjectKeywords || DEFAULT_DIRECT_TO_MAIL_CONFIG.subjectKeywords,
                 },
                 counts: {
                     members: ctx.members.length,
@@ -1243,6 +1350,183 @@ const server = http.createServer(async (req, res) => {
                 confirmSentIdsRecovery: Boolean(body.confirmSentIdsRecovery),
             });
             sendJson(res, outcome.statusCode, outcome.ok ? { ok: true, ...outcome.result } : { ok: false, busy: Boolean(outcome.busy), error: outcome.error });
+            return;
+        }
+
+        if (method === "GET" && pathname === "/internal/direct-to/config") {
+            loadRuntimeOverrides();
+            const cfg = sanitizeDirectToMailConfig(config.directToMail, DEFAULT_DIRECT_TO_MAIL_CONFIG);
+            const samplePreview = buildDirectToMailZaloMessage(
+                {
+                    sender: "Nguyễn Văn Minh <minhnv@fpt.net>",
+                    subject: "V/v Kiểm tra tiến độ xử lý hợp đồng khu vực Phước Long",
+                    date: new Date(),
+                    text: "Chào anh Phong,\nNhờ anh kiểm tra giúp danh sách 3 hợp đồng cần ưu tiên hỗ trợ trong sáng nay và phản hồi lại trước 11h00.\nTrân trọng cảm ơn!",
+                    attachments: ["Danh_Sach_HD_Uu_Tien.xlsx"],
+                },
+                cfg
+            );
+            sendJson(res, 200, {
+                ok: true,
+                config: cfg,
+                liveSendAllowed: LIVE_SEND_ALLOWED,
+                samplePreview: {
+                    mailType: "direct_to_mail",
+                    ruleName: `To: ${cfg.toEmails.join(", ")}`,
+                    targetGroupName: cfg.groupName,
+                    date: new Date().toISOString(),
+                    msg: samplePreview.msg,
+                    styles: samplePreview.styles,
+                    mentions: [],
+                    urgency: 0,
+                    hasAtAll: false,
+                    caseCount: 1,
+                },
+            });
+            return;
+        }
+
+        if (method === "PUT" && pathname === "/internal/direct-to/config") {
+            loadRuntimeOverrides();
+            const body = await readJsonBody(req);
+            const updated = sanitizeDirectToMailConfig(body, config.directToMail || DEFAULT_DIRECT_TO_MAIL_CONFIG);
+            config.directToMail = updated;
+            saveRuntimeOverrides({ directToMail: updated });
+            sendJson(res, 200, { ok: true, config: updated, liveSendAllowed: LIVE_SEND_ALLOWED });
+            return;
+        }
+
+        if (method === "GET" && pathname === "/internal/direct-to/ack-summary") {
+            loadRuntimeOverrides();
+            const summary = getTodayAckSummary(undefined, config.directToMail);
+            const wantImage = url.searchParams.get("image") === "1";
+            const img = wantImage ? await renderAckSummaryImage(summary) : null;
+            sendJson(res, 200, {
+                ok: true,
+                summary,
+                listenerActive: Boolean(activeZaloApi?.__directAckListenerAttached),
+                imageDataUrl: img ? `data:image/png;base64,${img.imageBase64}` : "",
+            });
+            return;
+        }
+
+        if (method === "POST" && pathname === "/internal/direct-to/ack-digest") {
+            loadRuntimeOverrides();
+            const body = await readJsonBody(req);
+            const dryRun = body.dryRun !== false;
+            if (!dryRun && !LIVE_SEND_ALLOWED) {
+                sendJson(res, 403, {
+                    ok: false,
+                    code: "LIVE_SEND_DISABLED",
+                    error: "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+                });
+                return;
+            }
+            try {
+                await syncRepliedAckFromImap(config.directToMail);
+            } catch {
+                // best-effort sync before manual digest
+            }
+            const api = dryRun ? null : await ensureZaloApi();
+            const outcome = await runDirectMailAckDigest({
+                directConfig: config.directToMail,
+                dryRun,
+                api,
+                onlyIfHasItems: Boolean(body.onlyIfHasItems),
+            });
+            sendJson(res, 200, outcome);
+            return;
+        }
+
+        if (method === "POST" && pathname === "/internal/direct-to/scan") {
+            loadRuntimeOverrides();
+            const body = await readJsonBody(req);
+            const dryRun = body.dryRun !== false;
+            const scanToday = Boolean(body.scanToday);
+            const ignoreSentCache = dryRun ? Boolean(body.ignoreSentCache ?? scanToday) : false;
+            const overrideCfg =
+                body.config && typeof body.config === "object"
+                    ? sanitizeDirectToMailConfig(body.config, config.directToMail)
+                    : sanitizeDirectToMailConfig(config.directToMail, DEFAULT_DIRECT_TO_MAIL_CONFIG);
+
+            if (!dryRun) {
+                if (!LIVE_SEND_ALLOWED) {
+                    sendJson(res, 403, {
+                        ok: false,
+                        code: "LIVE_SEND_DISABLED",
+                        error: "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+                    });
+                    return;
+                }
+                const quota = getHourlyQuotaState();
+                if (quota.hourlyLimitReached) {
+                    sendJson(res, 429, {
+                        ok: false,
+                        code: "MAX_SEND_PER_HOUR_REACHED",
+                        error: `Đã chạm trần gửi theo giờ (${quota.sentLastHour}/${quota.maxSendPerHour}).`,
+                    });
+                    return;
+                }
+            }
+
+            if (scanInProgress) {
+                sendJson(res, 409, { ok: false, busy: true, error: "Đang có tiến trình quét mail khác chạy, vui lòng thử lại sau vài giây." });
+                return;
+            }
+
+            scanInProgress = true;
+            try {
+                const quota = getHourlyQuotaState();
+                const maxBudget = dryRun
+                    ? MAX_SEND_PER_SCAN
+                    : Math.min(MAX_SEND_PER_SCAN, Math.max(1, MAX_SEND_PER_HOUR - quota.sentLastHour));
+                const api = !dryRun ? await ensureZaloApi() : null;
+                const result = await runDirectToMailScan({
+                    directConfig: { ...overrideCfg, enabled: true },
+                    dryRun,
+                    maxSend: maxBudget,
+                    api,
+                    ignoreSentCache,
+                    maxAgeMinutesOverride: scanToday ? 1440 : overrideCfg.maxAgeMinutes,
+                });
+
+                if (!dryRun && result.sent > 0) {
+                    await recordHourlySends(result.sent);
+                }
+
+                await appendMetadataLog({
+                    mode: dryRun ? "dry_run" : "live",
+                    trigger: "direct_to_manual",
+                    mailType: result.found > 0 ? "direct_to_mail" : "none",
+                    found: result.found,
+                    processed: result.processed,
+                    sent: result.sent,
+                    caseCount: result.processed,
+                    hasAtAll: false,
+                    status: "ok",
+                    targetGroupName: overrideCfg.groupName,
+                    details: result.previews,
+                });
+
+                sendJson(res, 200, {
+                    ok: true,
+                    dryRun,
+                    ...result,
+                });
+            } catch (err) {
+                const errMsg = err?.message || "Quét Nhắc Mail To thất bại";
+                await appendMetadataLog({
+                    mode: dryRun ? "dry_run" : "live",
+                    trigger: "direct_to_manual",
+                    mailType: "direct_to_mail",
+                    status: "error",
+                    targetGroupName: overrideCfg.groupName,
+                    errorCode: "DIRECT_TO_SCAN_ERROR",
+                });
+                sendJson(res, 500, { ok: false, error: errMsg });
+            } finally {
+                scanInProgress = false;
+            }
             return;
         }
 
@@ -1590,7 +1874,13 @@ const server = http.createServer(async (req, res) => {
             const body = await readJsonBody(req, 10 * 1024 * 1024);
             const rawGroupId = typeof body.groupId === "string" ? body.groupId.trim() : "";
             const rawGroupName = typeof body.groupName === "string" ? body.groupName.trim().slice(0, 150) : "";
-            const msg = typeof body.msg === "string" ? body.msg.slice(0, 2000) : "";
+            const rawMsg =
+                typeof body.msg === "string"
+                    ? body.msg
+                    : typeof body.caption === "string"
+                      ? body.caption
+                      : "";
+            const msg = rawMsg.slice(0, 2000);
             const trigger = typeof body.trigger === "string" && body.trigger.trim() ? body.trigger.trim().slice(0, 50) : "bc_realtime";
             const mailType = typeof body.mailType === "string" && body.mailType.trim() ? body.mailType.trim().slice(0, 40) : "bc_ton_realtime";
             const ruleName = typeof body.ruleName === "string" && body.ruleName.trim() ? body.ruleName.trim().slice(0, 120) : "BC Tồn RealTime";
@@ -1621,6 +1911,7 @@ const server = http.createServer(async (req, res) => {
                               m.pos >= 0 &&
                               Number.isInteger(m.len) &&
                               m.len > 0 &&
+                              m.pos + m.len <= msg.length &&
                               (String(m.uid) === "-1" || /^\d{5,30}$/.test(String(m.uid || "")))
                       )
                       .map((m) => ({ pos: m.pos, uid: String(m.uid), len: m.len }))
@@ -1994,6 +2285,16 @@ server.listen(PORT, HOST, async () => {
     const savedOverrides = loadRuntimeOverrides();
     if (AUTOSTART_SCHEDULE || savedOverrides.lastScheduleEnabled === true) {
         setScheduleEnabled(true, { persist: false });
+    }
+    if (config.directToMail?.ackTrackingEnabled !== false) {
+        hasSavedSession()
+            .then((saved) => {
+                if (saved) return ensureZaloApi();
+                return null;
+            })
+            .catch((err) => {
+                console.warn(`[direct-mail-ack] Chưa khởi động được listener Zalo lúc boot: ${err?.message || err}`);
+            });
     }
     console.log(`SIDECAR_READY port=${boundPort}`);
 });

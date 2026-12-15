@@ -52,8 +52,13 @@ import type {
   RealtimeProgressSyncState,
 } from './types'
 
-type SortField = 'hoTen' | 'insideAccount' | 'doiTruong' | 'block' | 'slTk' | 'slBt' | 'tongHoanTat'
+type SortField = 'hoTen' | 'insideAccount' | 'doiTruong' | 'block' | 'slTk' | 'slBt' | 'tongHoanTat' | 'rtTk' | 'rtBt'
 type WorkFilter = 'all' | 'has_work' | 'zero'
+
+function fmtRtHours(v?: number | null): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return '—'
+  return `${Number(v).toFixed(2)}H`
+}
 
 function getTodayIsoLocal(): string {
   const d = new Date()
@@ -299,9 +304,47 @@ const TienDoRealtimeTab: React.FC = () => {
         const diff = a[sortField] - b[sortField]
         return diff !== 0 ? diff * dir : a.hoTen.localeCompare(b.hoTen, 'vi')
       }
+      if (sortField === 'rtTk' || sortField === 'rtBt') {
+        const av = a[sortField]
+        const bv = b[sortField]
+        if (av == null && bv == null) return a.hoTen.localeCompare(b.hoTen, 'vi')
+        if (av == null) return 1
+        if (bv == null) return -1
+        return av !== bv ? (av - bv) * dir : a.hoTen.localeCompare(b.hoTen, 'vi')
+      }
       return String(a[sortField] || '').localeCompare(String(b[sortField] || ''), 'vi') * dir
     })
   }, [data?.rows, searchText, workFilter, sortField, sortDir])
+
+  const rtHighlights = useMemo(() => {
+    const base = data?.rows || []
+    const nonPc02 = base.filter(
+      (r) => !String(r.block || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().includes('chien dich pc02')
+    )
+    const top3Nsld = [...base]
+      .filter((r) => r.tongHoanTat > 0)
+      .sort((a, b) => b.tongHoanTat - a.tongHoanTat || b.slBt - a.slBt || a.hoTen.localeCompare(b.hoTen, 'vi'))
+      .slice(0, 3)
+    const fastRt = base.filter(
+      (r) => (r.rtTk != null && r.rtTk < 15) || (r.rtBt != null && r.rtBt < 8)
+    )
+    const highRtTk = [...nonPc02]
+      .filter((r) => r.rtTk != null)
+      .sort((a, b) => (b.rtTk ?? 0) - (a.rtTk ?? 0))
+      .slice(0, 2)
+    const highRtBt = [...nonPc02]
+      .filter((r) => r.rtBt != null)
+      .sort((a, b) => (b.rtBt ?? 0) - (a.rtBt ?? 0))
+      .slice(0, 2)
+    return {
+      top3Nsld,
+      fastRt,
+      highRtTk,
+      highRtBt,
+      highRtTkSet: new Set(highRtTk.map((r) => r.insideAccount)),
+      highRtBtSet: new Set(highRtBt.map((r) => r.insideAccount)),
+    }
+  }, [data?.rows])
 
   const totals = useMemo(() => {
     let tk = 0
@@ -363,7 +406,7 @@ const TienDoRealtimeTab: React.FC = () => {
       return
     }
     exportRowsToCsv(
-      ['STT', 'Họ và tên NV', 'Inside Account', 'Đội Trưởng', 'Block', 'SL Hoàn Tất TK', 'SL Hoàn Tất BT', 'Tổng Slg Hoàn Tất'],
+      ['STT', 'Họ và tên NV', 'Inside Account', 'Đội Trưởng', 'Block', 'SL Hoàn Tất TK', 'SL Hoàn Tất BT', 'Tổng Slg Hoàn Tất', 'RT-TK (H)', 'RT-BT (H)'],
       filteredRows.map((r, idx) => [
         idx + 1,
         r.hoTen,
@@ -373,6 +416,8 @@ const TienDoRealtimeTab: React.FC = () => {
         r.slTk,
         r.slBt,
         r.tongHoanTat,
+        r.rtTk != null ? `${r.rtTk.toFixed(2)}H` : '',
+        r.rtBt != null ? `${r.rtBt.toFixed(2)}H` : '',
       ]),
       `Tien_Do_RealTime_${queryDate}.csv`
     )
@@ -685,6 +730,56 @@ const TienDoRealtimeTab: React.FC = () => {
         </div>
       )}
 
+      {/* TUYÊN DƯƠNG & PHÊ BÌNH NHANH */}
+      {(rtHighlights.top3Nsld.length > 0 || rtHighlights.fastRt.length > 0 || rtHighlights.highRtTk.length > 0 || rtHighlights.highRtBt.length > 0) && (
+        <div className="grid gap-2.5 lg:grid-cols-2">
+          <div className="space-y-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/5 p-3 text-xs">
+            <div className="font-extrabold text-emerald-700 dark:text-emerald-300">
+              🏆 TUYÊN DƯƠNG (Top 3 NSLD tốt nhất · RT-TK &lt; 15H / RT-BT &lt; 8H)
+            </div>
+            {rtHighlights.top3Nsld.length > 0 && (
+              <p className="text-[11.5px] text-foreground">
+                <strong>Top 3 NSLD:</strong>{' '}
+                {rtHighlights.top3Nsld.map((r, i) => `#${i + 1} ${r.hoTen} (${r.tongHoanTat} ca)`).join(' · ')}
+              </p>
+            )}
+            {rtHighlights.fastRt.length > 0 && (
+              <p className="text-[11.5px] text-emerald-800 dark:text-emerald-200">
+                <strong>RT đạt chuẩn:</strong>{' '}
+                {rtHighlights.fastRt
+                  .slice(0, 8)
+                  .map((r) => {
+                    const tags: string[] = []
+                    if (r.rtTk != null && r.rtTk < 15) tags.push(`TK ${fmtRtHours(r.rtTk)}`)
+                    if (r.rtBt != null && r.rtBt < 8) tags.push(`BT ${fmtRtHours(r.rtBt)}`)
+                    return `${r.hoTen} (${tags.join('/')})`
+                  })
+                  .join(', ')}
+                {rtHighlights.fastRt.length > 8 ? ` (+${rtHighlights.fastRt.length - 8} NS)` : ''}
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-1.5 rounded-xl border border-rose-500/35 bg-rose-500/5 p-3 text-xs">
+            <div className="font-extrabold text-rose-700 dark:text-rose-300">
+              ⚠️ PHÊ BÌNH RT CAO NHẤT (Top 2 RT-TK &amp; Top 2 RT-BT · loại trừ Chiến Dịch PC02)
+            </div>
+            {rtHighlights.highRtTk.length > 0 && (
+              <p className="text-[11.5px] text-foreground">
+                <strong>Top 2 RT-TK cao:</strong>{' '}
+                {rtHighlights.highRtTk.map((r, i) => `#${i + 1} ${r.hoTen} (${fmtRtHours(r.rtTk)})`).join(' · ')}
+              </p>
+            )}
+            {rtHighlights.highRtBt.length > 0 && (
+              <p className="text-[11.5px] text-foreground">
+                <strong>Top 2 RT-BT cao:</strong>{' '}
+                {rtHighlights.highRtBt.map((r, i) => `#${i + 1} ${r.hoTen} (${fmtRtHours(r.rtBt)})`).join(' · ')}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* BẢNG CHI TIẾT XẾP HẠNG & TIẾN ĐỘ NHÂN VIÊN */}
       <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/25 px-4 py-3">
@@ -746,24 +841,38 @@ const TienDoRealtimeTab: React.FC = () => {
                   SL BT {renderSortIcon('slBt')}
                 </th>
                 <th
-                  className="w-44 cursor-pointer border-b border-border px-3 py-3 text-center"
+                  className="w-40 cursor-pointer border-b border-border px-3 py-3 text-center"
                   onClick={() => toggleSort('tongHoanTat')}
                 >
                   Slg Hoàn Tất {renderSortIcon('tongHoanTat')}
+                </th>
+                <th
+                  className="cursor-pointer border-b border-border px-3 py-3 text-center"
+                  onClick={() => toggleSort('rtTk')}
+                  title="(Ngày hoàn tất - Ngày tạo PTC) * 24 giờ (loại trừ Swap & HĐ SGG)"
+                >
+                  RT-TK {renderSortIcon('rtTk')}
+                </th>
+                <th
+                  className="cursor-pointer border-b border-border px-3 py-3 text-center"
+                  onClick={() => toggleSort('rtBt')}
+                  title="(Ngày hoàn thành - Ngày checklist) * 24 giờ"
+                >
+                  RT-BT {renderSortIcon('rtBt')}
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/70">
               {loading && filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-muted-foreground">
+                  <td colSpan={10} className="py-12 text-center text-muted-foreground">
                     <Loader2 className="mr-2 inline h-4 w-4 animate-spin" />
                     Đang tải dữ liệu Tiến Độ RealTime...
                   </td>
                 </tr>
               ) : filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-muted-foreground">
+                  <td colSpan={10} className="py-12 text-center text-muted-foreground">
                     Chưa có dữ liệu cho ngày {data?.queryDateLabel || queryDate}. Bấm{' '}
                     <strong>Đổ Data RealTime</strong> để kéo dữ liệu từ FPT Inside.
                   </td>
@@ -878,6 +987,44 @@ const TienDoRealtimeTab: React.FC = () => {
                           </Badge>
                         </div>
                       </td>
+                      <td className="px-3 py-2.5 text-center font-mono font-bold">
+                        {row.rtTk != null ? (
+                          <span
+                            className={cn(
+                              'inline-block rounded-md px-2 py-0.5 text-[11px]',
+                              rtHighlights.highRtTkSet.has(row.insideAccount)
+                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                : row.rtTk < 15
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            )}
+                            title={`Trung bình trên ${row.rtTkCount || 0} HĐ TK (đã loại Swap & SGG)`}
+                          >
+                            {fmtRtHours(row.rtTk)}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground/50">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-mono font-bold">
+                        {row.rtBt != null ? (
+                          <span
+                            className={cn(
+                              'inline-block rounded-md px-2 py-0.5 text-[11px]',
+                              rtHighlights.highRtBtSet.has(row.insideAccount)
+                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                : row.rtBt < 8
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            )}
+                            title={`Trung bình trên ${row.rtBtCount || 0} ca BT`}
+                          >
+                            {fmtRtHours(row.rtBt)}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground/50">—</span>
+                        )}
+                      </td>
                     </tr>
                   )
                 })
@@ -897,6 +1044,12 @@ const TienDoRealtimeTab: React.FC = () => {
                   </td>
                   <td className="border-t border-border px-3 py-3 text-center text-indigo-700 dark:text-indigo-300">
                     {totals.total}
+                  </td>
+                  <td className="border-t border-border px-3 py-3 text-center font-mono text-emerald-700 dark:text-emerald-300">
+                    {fmtRtHours(data?.summary?.avgRtTk)}
+                  </td>
+                  <td className="border-t border-border px-3 py-3 text-center font-mono text-sky-700 dark:text-sky-300">
+                    {fmtRtHours(data?.summary?.avgRtBt)}
                   </td>
                 </tr>
               </tfoot>

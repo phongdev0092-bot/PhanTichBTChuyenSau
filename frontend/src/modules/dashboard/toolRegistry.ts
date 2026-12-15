@@ -1,5 +1,5 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
-import { Activity, BarChart3, CalendarCheck2, Layers, type LucideIcon } from 'lucide-react'
+import { Activity, BarChart3, CalendarCheck2, ClipboardList, Layers, type LucideIcon } from 'lucide-react'
 
 export interface DashboardTabEntry {
   id: string
@@ -16,6 +16,7 @@ const KpisTongQuanTab = lazy(() => import('./KpisTongQuanTab'))
 const LichTrucTab = lazy(() => import('./LichTrucTab'))
 const TonTkBtTab = lazy(() => import('./TonTkBtTab'))
 const TienDoRealtimeTab = lazy(() => import('./TienDoRealtimeTab'))
+const HoTroTrienKhaiTab = lazy(() => import('./HoTroTrienKhaiTab'))
 
 export const DASHBOARD_TABS: DashboardTabEntry[] = [
   {
@@ -65,6 +66,18 @@ export const DASHBOARD_TABS: DashboardTabEntry[] = [
       'Track daily realtime completed Deploy & Maintenance counts per staff from Supabase',
     icon: Activity,
     component: TienDoRealtimeTab,
+  },
+  {
+    id: 'ho-tro-trien-khai',
+    tagLabel: 'HỖ TRỢ TRIỂN KHAI',
+    labelVi: 'Báo Cáo Hỗ Trợ Triển Khai',
+    labelEn: 'Deployment Support Report',
+    descriptionVi:
+      'Tổng hợp 4 tác vụ Hỗ Trợ Triển Khai (Bypass, Cập Nhật Port, Phân Công Tay, SpamPool) theo ngày, trạng thái & nhân sự',
+    descriptionEn:
+      'Track Bypass, Port Update, Manual Dispatch & SpamPool support requests by date, status & staff',
+    icon: ClipboardList,
+    component: HoTroTrienKhaiTab,
   },
 ]
 

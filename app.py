@@ -67,6 +67,7 @@ from modules.mobile_app_api import mobile_app_bp
 from modules.zalo_alert_api import maybe_autostart_sidecar, zalo_alert_bp
 from modules.dashboard_api import dashboard_bp
 from modules.auto_center_api import auto_center_bp
+from modules.flow_action_api import flow_action_bp
 from modules.ton_bao_tri_alert import (
     maybe_autostart_ton_scheduler,
     trigger_th4_after_update,
@@ -78,6 +79,7 @@ app.register_blueprint(app_meta_bp)
 app.register_blueprint(zalo_alert_bp)
 app.register_blueprint(dashboard_bp)
 app.register_blueprint(auto_center_bp)
+app.register_blueprint(flow_action_bp)
 
 _PUBLIC_UNAUTH_API_PATHS = frozenset({
     "/api/auth/check_email",
@@ -157,6 +159,7 @@ def _enforce_api_auth_and_public_edition():
         allowed_prefix = (
             path.startswith("/api/auth/")
             or path.startswith("/api/task/mobile-app/")
+            or path.startswith("/api/flow-action/")
             or path.startswith("/api/app/")
         )
         allowed_dashboard = (
@@ -171,8 +174,13 @@ def _enforce_api_auth_and_public_edition():
     if _is_internal_scheduler_request(path):
         return None
 
-    # Các route dưới /api/auth/*, /api/task/mobile-app/* và /api/mail/zalo/* tự xử lý định dạng phản hồi 401/403 riêng
-    if path.startswith("/api/auth/") or path.startswith("/api/task/mobile-app/") or path.startswith("/api/mail/zalo/"):
+    # Các route dưới /api/auth/*, /api/task/mobile-app/*, /api/flow-action/* và /api/mail/zalo/* tự xử lý định dạng phản hồi 401/403 riêng
+    if (
+        path.startswith("/api/auth/")
+        or path.startswith("/api/task/mobile-app/")
+        or path.startswith("/api/flow-action/")
+        or path.startswith("/api/mail/zalo/")
+    ):
         return None
 
     try:

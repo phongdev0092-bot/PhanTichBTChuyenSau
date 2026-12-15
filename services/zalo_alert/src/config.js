@@ -61,6 +61,25 @@ export const config = {
         maxAgeMinutes: 30,
         customRules: [],
     },
+    directToMail: {
+        enabled: true,
+        toEmails: ["phuongnam.phongnh5@fpt.net"],
+        includeCc: true,
+        subjectKeywords: ["Long Trường", "Phước Long"],
+        excludeFromEmails: ["phuongnam.phongnh5@fpt.net"],
+        skipAnswered: true,
+        autoAckOnReply: true,
+        sendAsImage: true,
+        ackTrackingEnabled: true,
+        ackDigestIntervalMinutes: 60,
+        ackUserName: "Phong Nguyễn",
+        ackUserIds: [],
+        groupId: "",
+        groupName: "Nhắc Mail To PhongNH5",
+        excludeSubjectPrefixes: ["[Inside New V5]", "[SOC - SR]"],
+        maxBodyChars: 1200,
+        maxAgeMinutes: 60,
+    },
     socSr: {
         prefix: "[SOC - SR]",
         minCount: Number(process.env.ZALO_SOC_SR_MIN_COUNT || 2),
@@ -106,6 +125,74 @@ export function loadRuntimeOverrides() {
             }
             if (Array.isArray(parsed.customRules)) {
                 config.rules.customRules = parsed.customRules;
+            }
+            if (parsed.directToMail && typeof parsed.directToMail === "object" && !Array.isArray(parsed.directToMail)) {
+                const dm = parsed.directToMail;
+                if (typeof dm.enabled === "boolean") config.directToMail.enabled = dm.enabled;
+                if (Array.isArray(dm.subjectKeywords)) {
+                    config.directToMail.subjectKeywords = [
+                        ...new Set(
+                            dm.subjectKeywords
+                                .map((s) => String(s || "").normalize("NFC").trim())
+                                .filter((s) => s && s.length <= 100)
+                        ),
+                    ].slice(0, 30);
+                }
+                if (Array.isArray(dm.toEmails)) {
+                    const cleanEmails = [
+                        ...new Set(
+                            dm.toEmails
+                                .map((e) => String(e || "").trim().toLowerCase())
+                                .filter((e) => e && e.includes("@") && e.length <= 120)
+                        ),
+                    ];
+                    if (cleanEmails.length > 0 || (config.directToMail.subjectKeywords || []).length > 0) {
+                        config.directToMail.toEmails = cleanEmails;
+                    }
+                }
+                if (typeof dm.includeCc === "boolean") config.directToMail.includeCc = dm.includeCc;
+                if (typeof dm.sendAsImage === "boolean") config.directToMail.sendAsImage = dm.sendAsImage;
+                if (typeof dm.ackTrackingEnabled === "boolean") {
+                    config.directToMail.ackTrackingEnabled = dm.ackTrackingEnabled;
+                }
+                if (
+                    typeof dm.ackDigestIntervalMinutes === "number" &&
+                    dm.ackDigestIntervalMinutes >= 10 &&
+                    dm.ackDigestIntervalMinutes <= 360
+                ) {
+                    config.directToMail.ackDigestIntervalMinutes = Math.floor(dm.ackDigestIntervalMinutes);
+                }
+                if (typeof dm.ackUserName === "string" && dm.ackUserName.trim()) {
+                    config.directToMail.ackUserName = dm.ackUserName.normalize("NFC").trim().slice(0, 80);
+                }
+                if (Array.isArray(dm.ackUserIds)) {
+                    config.directToMail.ackUserIds = [
+                        ...new Set(
+                            dm.ackUserIds
+                                .map((u) => String(u || "").trim())
+                                .filter((u) => /^\d{5,30}$/.test(u))
+                        ),
+                    ].slice(0, 10);
+                }
+                if (typeof dm.groupId === "string") {
+                    const gid = dm.groupId.trim();
+                    config.directToMail.groupId = /^\d{5,30}$/.test(gid) ? gid : "";
+                }
+                if (typeof dm.groupName === "string" && dm.groupName.trim()) {
+                    config.directToMail.groupName = dm.groupName.trim().slice(0, 120);
+                }
+                if (Array.isArray(dm.excludeSubjectPrefixes)) {
+                    config.directToMail.excludeSubjectPrefixes = dm.excludeSubjectPrefixes
+                        .map((s) => String(s || "").trim())
+                        .filter(Boolean)
+                        .slice(0, 30);
+                }
+                if (typeof dm.maxBodyChars === "number" && dm.maxBodyChars >= 200 && dm.maxBodyChars <= 3000) {
+                    config.directToMail.maxBodyChars = Math.floor(dm.maxBodyChars);
+                }
+                if (typeof dm.maxAgeMinutes === "number" && dm.maxAgeMinutes >= 5 && dm.maxAgeMinutes <= 1440) {
+                    config.directToMail.maxAgeMinutes = Math.floor(dm.maxAgeMinutes);
+                }
             }
             return parsed;
         }

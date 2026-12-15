@@ -34,6 +34,7 @@ function getUrgencyMeta(urgency: number) {
 
 function getTypeLabel(item: ZaloPreviewItem) {
   if (item.mailType === 'soc_sr') return 'SOC - SR'
+  if (item.mailType === 'direct_to_mail') return item.ruleName ? `Nhắc Mail: ${item.ruleName}` : 'Nhắc Mail To'
   if (item.mailType === 'ton_bao_tri') return item.ruleName || 'Tồn Bảo Trì (MYBAE)'
   if (item.mailType === 'custom') return item.ruleName ? `Luồng: ${item.ruleName}` : 'Luồng tùy chỉnh'
   if (item.mailType === 'quick_send') return 'Tin nhắn nhanh'
@@ -149,6 +150,15 @@ export const ZaloMessagePreview: React.FC<ZaloMessagePreviewProps> = ({ item, in
       {/* Mô phỏng khung bong bóng tin nhắn Zalo */}
       <div className="whitespace-pre-wrap break-words rounded-lg border border-sky-500/20 bg-sky-50/50 p-3 font-sans text-[12.5px] leading-relaxed text-foreground dark:bg-sky-950/20">
         {segments}
+        {item.imageDataUrl && (
+          <div className="mt-2.5 overflow-hidden rounded-lg border border-border bg-white shadow-xs">
+            <img
+              src={item.imageDataUrl}
+              alt="Ảnh thẻ nội dung mail"
+              className="block h-auto w-full object-contain"
+            />
+          </div>
+        )}
       </div>
     </div>
   )

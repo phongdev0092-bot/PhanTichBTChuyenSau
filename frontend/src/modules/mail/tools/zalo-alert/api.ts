@@ -27,6 +27,9 @@ import type {
   ZaloSampleItem,
   ZaloScanResponse,
   ZaloStatusResponse,
+  DirectToMailConfig,
+  DirectToMailConfigResponse,
+  DirectToMailScanResponse,
 } from './types'
 
 const BASE = '/api/mail/zalo'
@@ -157,6 +160,42 @@ export const zaloAlertApi = {
     qs.set('pageSize', String(params.pageSize ?? 20))
     return requestJson<ZaloLogsResponse>(`${BASE}/logs?${qs.toString()}`)
   },
+
+  // Nhắc Mail To (To: phuongnam.phongnh5@fpt.net -> Nhắc Mail To PhongNH5)
+  getDirectToConfig: () =>
+    requestJson<DirectToMailConfigResponse>(`${BASE}/direct-to/config`, {
+      cache: 'no-store',
+    }),
+
+  saveDirectToConfig: (patch: Partial<DirectToMailConfig>) =>
+    requestJson<DirectToMailConfigResponse>(`${BASE}/direct-to/config`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  scanDirectToMail: (opts: {
+    dry_run: boolean
+    scan_today?: boolean
+    ignore_sent_cache?: boolean
+    confirm_send?: boolean
+    config?: Partial<DirectToMailConfig>
+  }) =>
+    requestJson<DirectToMailScanResponse>(`${BASE}/direct-to/scan`, {
+      method: 'POST',
+      body: JSON.stringify(opts),
+    }),
+
+  getDirectToAckSummary: (withImage = false) =>
+    requestJson<import('./types').DirectMailAckSummaryResponse>(
+      `${BASE}/direct-to/ack-summary${withImage ? '?image=1' : ''}`,
+      { cache: 'no-store' }
+    ),
+
+  sendDirectToAckDigest: (opts: { dry_run: boolean; confirm_send?: boolean; only_if_has_items?: boolean }) =>
+    requestJson<import('./types').DirectMailAckDigestResponse>(`${BASE}/direct-to/ack-digest`, {
+      method: 'POST',
+      body: JSON.stringify(opts),
+    }),
 
   // Tồn Bảo Trì (MYBAE)
   getTonConfig: () => requestJson<TonAlertStatusResponse>(`${BASE}/ton/config`),

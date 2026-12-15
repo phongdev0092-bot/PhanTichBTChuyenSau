@@ -21,6 +21,7 @@ import {
   Search,
   TrendingDown,
   TrendingUp,
+  Trophy,
   Users,
   Wallet,
   Wrench,
@@ -50,6 +51,7 @@ import {
   refreshKpiDichVu,
 } from './api'
 import { KpiAutoImportModal, type KpiImportModalTab } from './KpiAutoImportModal'
+import { computeKpiScoresAndRanks, formatScoreBreakdownTooltip } from './kpiScoring'
 import type {
   KpiAutoImportConfig,
   KpiAutoImportHistoryItem,
@@ -80,6 +82,7 @@ type SortKey =
   | 'total_dung_hen_pct'
   | 'tk_dung_hen_pct'
   | 'bt_dung_hen_pct'
+  | 'kpi_score'
 
 const nf = new Intl.NumberFormat('vi-VN')
 
@@ -561,10 +564,33 @@ const KpisTongQuanTab: React.FC = () => {
     )
   }
 
+  const ranking = useMemo(
+    () => computeKpiScoresAndRanks(report?.employees || []),
+    [report?.employees]
+  )
+
   const sortedEmployees = useMemo(() => {
     const rows = report?.employees || []
     const dir = order === 'asc' ? 1 : -1
     return [...rows].sort((a, b) => {
+      if (orderBy === 'kpi_score') {
+        const sa = ranking.byAccount[a.account]
+        const sb = ranking.byAccount[b.account]
+        const eligA = Boolean(sa?.eligible && sa.totalScore !== null)
+        const eligB = Boolean(sb?.eligible && sb.totalScore !== null)
+        // Luôn đẩy nhân sự không xét (<1 KL) xuống cuối bảng
+        if (eligA !== eligB) return eligA ? -1 : 1
+        if (!eligA && !eligB) return a.account.localeCompare(b.account, 'vi')
+        const va = sa?.totalScore ?? 0
+        const vb = sb?.totalScore ?? 0
+        if (va === vb) {
+          const dha = Number(a.total_dung_hen_pct) || 0
+          const dhb = Number(b.total_dung_hen_pct) || 0
+          if (dha !== dhb) return (dha - dhb) * dir
+          return a.account.localeCompare(b.account, 'vi')
+        }
+        return (va - vb) * dir
+      }
       if (orderBy === 'account' || orderBy === 'team_lead') {
         const va = String(a[orderBy] || '')
         const vb = String(b[orderBy] || '')
@@ -577,7 +603,7 @@ const KpisTongQuanTab: React.FC = () => {
       if (na === nb) return a.account.localeCompare(b.account, 'vi')
       return (na - nb) * dir
     })
-  }, [report?.employees, orderBy, order])
+  }, [report?.employees, ranking, orderBy, order])
 
   const filteredClpnItems = useMemo(() => {
     const q = clpnSearch.trim().toLowerCase()
@@ -838,7 +864,7 @@ const KpisTongQuanTab: React.FC = () => {
         >
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-purple-700 dark:text-purple-400">
-              CLPS 7N BT (&le; 3%)
+              PS7N BT (&le; 3%)
             </span>
             <TrendingUp
               className={cn(
@@ -893,7 +919,7 @@ const KpisTongQuanTab: React.FC = () => {
         >
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-purple-700 dark:text-purple-400">
-              CLPN 7N TK (&le; 3%)
+              PS7N TK (&le; 3%)
             </span>
             <TrendingUp
               className={cn(
@@ -1340,7 +1366,7 @@ const KpisTongQuanTab: React.FC = () => {
         </div>
       )}
 
-      {/* ── HÀNG 4: BẢNG KPI CHI TIẾT THEO NHÂN VIÊN (19 CỘT) ── */}
+      {/* ── HÀNG 4: BẢNG KPI CHI TIẾT THEO NHÂN VIÊN (20 CỘT) ── */}
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -1350,6 +1376,15 @@ const KpisTongQuanTab: React.FC = () => {
             <Badge className="bg-primary text-xs font-bold text-primary-foreground">
               {sortedEmployees.length} Nhân viên
             </Badge>
+            {ranking.eligibleCount > 0 && (
+              <Badge
+                variant="outline"
+                className="border-amber-300 bg-amber-50 text-[11px] font-bold text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                title="Xét điểm cho nhân sự có Tổng KL (TK KPI + Bảo Trì + Swap) ≥ 1 trên 6 chỉ số: RT-TK, RT-BT, CLL30N, PS7N BT, PS7N TK (càng nhỏ càng cao điểm) và Tổng ĐH (càng cao càng cao điểm)."
+              >
+                Xếp hạng: {ranking.eligibleCount} NS (tối đa {ranking.maxScore}đ)
+              </Badge>
+            )}
             {report?.metadata?.last_sync_time && (
               <span className="text-[11px] text-muted-foreground">
                 · Dữ liệu lúc: {report.metadata.last_sync_time} ({report.metadata.execution_time_ms}ms)
@@ -1375,6 +1410,43 @@ const KpisTongQuanTab: React.FC = () => {
           </div>
         </div>
 
+        {/* Dải vinh danh Top 3 nhân sự xuất sắc theo bộ lọc hiện tại */}
+        {ranking.top3.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-amber-200/80 bg-gradient-to-r from-amber-50/90 via-yellow-50/70 to-emerald-50/70 px-4 py-2 dark:border-amber-900/50 dark:from-amber-950/30 dark:via-yellow-950/20 dark:to-emerald-950/25">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-800 dark:text-amber-300">
+              <Trophy className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              TOP 3 XUẤT SẮC:
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {ranking.top3.map(({ employee, score }, i) => {
+                const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉'
+                return (
+                  <button
+                    key={employee.account}
+                    type="button"
+                    onClick={() => void handleOpenEmployee(employee)}
+                    title={formatScoreBreakdownTooltip(score)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-transform hover:scale-[1.02]',
+                      i === 0
+                        ? 'border-amber-400 bg-amber-100/90 text-amber-950 dark:border-amber-700 dark:bg-amber-900/50 dark:text-amber-100'
+                        : i === 1
+                          ? 'border-slate-300 bg-slate-100/90 text-slate-900 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100'
+                          : 'border-orange-300 bg-orange-100/80 text-orange-950 dark:border-orange-800 dark:bg-orange-950/50 dark:text-orange-100'
+                    )}
+                  >
+                    <span>{medal} #{score.rank}</span>
+                    <span>{employee.name || employee.account}</span>
+                    <span className="rounded-full bg-white/80 px-1.5 py-0.2 text-[10px] font-extrabold text-emerald-700 dark:bg-black/30 dark:text-emerald-300">
+                      {score.totalScore}/{score.maxScore}đ
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="relative">
           {loading && sortedEmployees.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-14 text-xs text-muted-foreground">
@@ -1383,7 +1455,7 @@ const KpisTongQuanTab: React.FC = () => {
             </div>
           ) : (
             <div className={cn('max-h-[680px] overflow-auto bg-card', loading && 'opacity-60')}>
-              <table className="w-full min-w-[1640px] border-separate border-spacing-0 text-xs">
+              <table className="w-full min-w-[1780px] border-separate border-spacing-0 text-xs">
                 <thead className="sticky top-0 z-20 bg-white shadow-[0_1px_0_0_hsl(var(--border)),0_2px_6px_-2px_rgba(15,23,42,0.08)] dark:bg-slate-950">
                   {/* Nhóm Header Tầng 1 — 100% nền đặc (solid), không trong suốt khi cuộn */}
                   <tr className="h-9 bg-white text-[11px] font-extrabold uppercase dark:bg-slate-950">
@@ -1436,6 +1508,14 @@ const KpisTongQuanTab: React.FC = () => {
                       className="border-b border-r border-emerald-200 bg-emerald-100 px-2 text-center text-emerald-800 dark:border-emerald-900 dark:bg-[#102d20] dark:text-emerald-200"
                     >
                       CAM KẾT TIẾN ĐỘ
+                    </th>
+                    <th
+                      rowSpan={2}
+                      onClick={() => handleRequestSort('kpi_score')}
+                      title="Tính điểm 6 chỉ số (RT-TK, RT-BT, CLL30N, PS7N BT, PS7N TK càng nhỏ càng cao; Tổng ĐH càng cao càng tốt) cho nhân sự có Tổng KL ≥ 1"
+                      className="min-w-[126px] cursor-pointer whitespace-nowrap border-b border-r border-amber-200 bg-amber-100 px-2 text-center align-middle text-amber-900 dark:border-amber-900 dark:bg-[#3a2809] dark:text-amber-200"
+                    >
+                      ĐIỂM &amp; XẾP HẠNG {renderSortIcon('kpi_score')}
                     </th>
                     <th
                       rowSpan={2}
@@ -1509,15 +1589,17 @@ const KpisTongQuanTab: React.FC = () => {
                     </th>
                     <th
                       onClick={() => handleRequestSort('clps7n_pct')}
+                      title="Phát sinh lặp lại 7 ngày từ dữ liệu Bảo Trì / CLL (CLPS 7N BT)"
                       className="min-w-[92px] cursor-pointer whitespace-nowrap border-b border-r border-purple-200 bg-purple-50 px-2 text-center text-purple-800 dark:border-purple-900 dark:bg-[#20132e] dark:text-purple-200"
                     >
-                      CLPS 7N (&le;3%) {renderSortIcon('clps7n_pct')}
+                      PS7N BT (&le;3%) {renderSortIcon('clps7n_pct')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('clpn7n_tk_pct')}
+                      title="Triển Khai phát sinh Bảo Trì trong 7 ngày từ dữ liệu Triển Khai (CLPN 7N TK)"
                       className="min-w-[92px] cursor-pointer whitespace-nowrap border-b border-r border-purple-200 bg-purple-50 px-2 text-center text-purple-800 dark:border-purple-900 dark:bg-[#20132e] dark:text-purple-200"
                     >
-                      CLPN 7N (&le;3%) {renderSortIcon('clpn7n_tk_pct')}
+                      PS7N TK (&le;3%) {renderSortIcon('clpn7n_tk_pct')}
                     </th>
                     <th
                       onClick={() => handleRequestSort('total_dung_hen_pct')}
@@ -1543,12 +1625,14 @@ const KpisTongQuanTab: React.FC = () => {
                 <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
                   {sortedEmployees.length === 0 ? (
                     <tr>
-                      <td colSpan={19} className="py-10 text-center text-muted-foreground">
+                      <td colSpan={20} className="py-10 text-center text-muted-foreground">
                         Không có nhân viên nào khớp bộ lọc trong khoảng thời gian đã chọn.
                       </td>
                     </tr>
                   ) : (
-                    sortedEmployees.slice(0, visibleCount).map((emp, idx) => (
+                    sortedEmployees.slice(0, visibleCount).map((emp, idx) => {
+                      const empScore = ranking.byAccount[emp.account]
+                      return (
                       <tr key={emp.account} className="hover:bg-muted/40">
                         <td className="border-r border-border/60 px-2 py-2 text-center text-muted-foreground">
                           {idx + 1}
@@ -1787,6 +1871,49 @@ const KpisTongQuanTab: React.FC = () => {
                           {emp.bt_dung_hen_pct}%
                         </td>
 
+                        {/* Điểm & Xếp Hạng */}
+                        <td
+                          title={empScore ? formatScoreBreakdownTooltip(empScore) : undefined}
+                          className="whitespace-nowrap border-r border-amber-200/70 bg-amber-50/35 px-2 py-2 text-center dark:border-amber-900/50 dark:bg-amber-950/15"
+                        >
+                          {empScore?.eligible && empScore.totalScore !== null ? (
+                            <div className="flex flex-col items-center gap-0.5">
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-extrabold leading-none',
+                                  empScore.rank === 1
+                                    ? 'bg-amber-400 text-amber-950 shadow-xs'
+                                    : empScore.rank === 2
+                                      ? 'bg-slate-300 text-slate-900 dark:bg-slate-600 dark:text-white'
+                                      : empScore.rank === 3
+                                        ? 'bg-orange-300 text-orange-950 dark:bg-orange-700 dark:text-white'
+                                        : 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200'
+                                )}
+                              >
+                                {empScore.rank === 1
+                                  ? '🥇'
+                                  : empScore.rank === 2
+                                    ? '🥈'
+                                    : empScore.rank === 3
+                                      ? '🥉'
+                                      : ''}{' '}
+                                #{empScore.rank}
+                              </span>
+                              <div className="text-[11px] font-extrabold tabular-nums text-foreground">
+                                {empScore.totalScore}
+                                <span className="text-[10px] font-medium text-muted-foreground">
+                                  /{empScore.maxScore}đ
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col items-center">
+                              <span className="font-bold text-muted-foreground">—</span>
+                              <span className="text-[9.5px] text-muted-foreground">Chưa xét</span>
+                            </div>
+                          )}
+                        </td>
+
                         {/* Thao tác */}
                         <td className="px-2 py-2 text-center">
                           <Button
@@ -1799,7 +1926,7 @@ const KpisTongQuanTab: React.FC = () => {
                           </Button>
                         </td>
                       </tr>
-                    ))
+                    )})
                   )}
                 </tbody>
               </table>

@@ -13,6 +13,7 @@ import io
 import json
 import logging
 import os
+import random
 import re
 import threading
 import time
@@ -40,6 +41,66 @@ STYLE_BOLD = "b"
 STYLE_RED = "c_db342e"
 STYLE_ORANGE = "c_f27806"
 STYLE_GREEN = "c_15a85f"
+
+_LAST_REMINDER_IDX: dict[str, int] = {}
+
+
+def _pick_positive_reminder(category: str, variants: tuple[Any, ...]) -> Any:
+    """Chọn ngẫu nhiên 1 câu nhắc tích cực, tránh lặp lại câu liền trước cùng nhóm."""
+    if not variants:
+        return ""
+    if len(variants) == 1:
+        return variants[0]
+    prev = _LAST_REMINDER_IDX.get(category)
+    idx = random.randrange(len(variants))
+    if idx == prev:
+        idx = (idx + 1 + random.randrange(len(variants) - 1)) % len(variants)
+    _LAST_REMINDER_IDX[category] = idx
+    return variants[idx]
+
+
+_TH2_OVERDUE_VARIANTS: tuple[tuple[str, str], ...] = (
+    ("\n👉 Nào nào ", " gọi KH xử lý ngay đi nào, ca này quá hẹn rồi KH đang mong lắm! 🔥"),
+    ("\n👉 Cố lên ", " ơi, ưu tiên gọi KH hỗ trợ gấp ca này để KH yên tâm nhé! 💪"),
+    ("\n👉 Alo ", " ơi, bật tốc xử lý liền ca quá hẹn này giúp team nha! ⚡"),
+    ("\n👉 Nhờ ", " nhấc máy liên hệ KH ngay lúc này nhé, tránh để KH chờ lâu tội KH! 💙"),
+    ("\n👉 Tăng tốc nào ", "! Xử đẹp ca này ngay để giữ vững uy tín team mình nha! 🚀"),
+)
+
+_TH2_UPCOMING_VARIANTS: tuple[tuple[str, str], ...] = (
+    ("\n👉 Nhắc nhẹ ", " tranh thủ gọi KH chốt lịch hẹn / xử lý sớm{suffix} nhé! 😊"),
+    ("\n👉 Alo ", " ơi, liên hệ KH cập nhật lịch hẹn / hỗ trợ sớm{suffix} giúp team nha! 💙"),
+    ("\n👉 Cố lên ", ", xử lý gọn ca này{suffix} để về đích đúng hẹn nhé! 🌟"),
+    ("\n👉 Nào nào ", " ơi, chủ động alo KH chốt lịch hẹn ngay{suffix} cho thật mượt nha! 🚀"),
+)
+
+_TH1_VARIANTS: tuple[str, ...] = (
+    "\n👉 Cố lên các anh em KTV được gắn thẻ, cùng nhau xử lý dứt điểm trước mốc Hẹn Đỏ nhé! 💪",
+    "\n👉 Nào nào anh em ơi, ưu tiên dứt điểm các ca trên trước mốc Hẹn Đỏ để về đích thật đẹp nha! 🚀",
+    "\n👉 Nhờ anh em KTV được gắn thẻ tăng tốc xử lý gọn trước mốc Hẹn Đỏ giúp team nhé! 🌟",
+    "\n👉 Alo anh em ơi, giữ vững phong độ đúng hẹn — ưu tiên chốt sớm trước mốc Hẹn Đỏ nha! ⚡",
+)
+
+_TH3_VARIANTS: tuple[str, ...] = (
+    "\n👉 Cố lên các anh em KTV, cùng nhau kiểm tra và hoàn tất gọn trong hạn 120 phút nhé! 💪",
+    "\n👉 Nào nào anh em ơi, tăng tốc hỗ trợ KH hoàn tất trong 120 phút để ghi điểm tuyệt đối nha! 🚀",
+    "\n👉 Nhờ anh em KTV ưu tiên kiểm tra sớm và về đích trong hạn 120 phút giúp team nhé! 💙",
+    "\n👉 Alo anh em, mấy ca này còn trong mốc 120 phút — xử lý thật nhanh gọn nhé! ✨",
+)
+
+_TH4_TEXT_VARIANTS: tuple[str, ...] = (
+    "\n👉 Cố lên các anh em KTV được gắn thẻ, cùng ưu tiên xử lý dứt điểm và cập nhật tiến độ nhé! 💪",
+    "\n👉 Nào nào anh em ơi, cùng nhau dọn sạch tồn và cập nhật tiến độ cho team nhé! 🚀",
+    "\n👉 Nhờ anh em KTV được gắn thẻ ưu tiên gỡ tồn dứt điểm và báo lại tiến độ sớm nha! 💙",
+    "\n👉 Tăng tốc dọn tồn nào anh em ơi! Xử lý gọn gàng và cập nhật tiến độ sớm nhé! 🌟",
+)
+
+_TH4_IMAGE_VARIANTS: tuple[str, ...] = (
+    "\n👉 Chi tiết từng hợp đồng trong ảnh đính kèm — cố lên anh em KTV cùng nhau xử lý dứt điểm nhé! 💪",
+    "\n👉 Chi tiết từng hợp đồng nằm trong ảnh đính kèm, nhờ anh em KTV ưu tiên dọn tồn thật gọn nha! 🚀",
+    "\n👉 Mời anh em xem chi tiết trong ảnh đính kèm và cùng tăng tốc xử lý dứt điểm nhé! 🌟",
+    "\n👉 Danh sách chi tiết ở ảnh đính kèm nha anh em, cùng nhau chốt gọn từng ca cho team nào! ⚡",
+)
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "branch": "SG01",
@@ -1189,14 +1250,18 @@ def build_ton_alert_messages(
         elif staff_name and mention.get("isFallback"):
             b.append(f"👤 Nhân sự trên phiếu: {staff_name} (chưa khớp nhóm → báo quản lý)\n")
 
-        b.append("\n👉 Yêu cầu ")
-        b.add_mention(mention.get("uid", ""), mention.get("displayName", "Phong Nguyễn"))
         if is_overdue:
-            b.append(" XỬ LÝ KHẨN CẤP tránh khiếu nại lên cao!")
+            prefix, suffix_tpl = _pick_positive_reminder("th2_overdue", _TH2_OVERDUE_VARIANTS)
+            b.append(prefix)
+            b.add_mention(mention.get("uid", ""), mention.get("displayName", "Phong Nguyễn"))
+            b.append(suffix_tpl)
         else:
             dl_short = c.get("deadline_display", "").split(" ")[0]
             suffix = f" trước {dl_short}" if dl_short else ""
-            b.append(f" liên hệ KH cập nhật lịch hẹn / xử lý ngay{suffix}!")
+            prefix, suffix_tpl = _pick_positive_reminder("th2_upcoming", _TH2_UPCOMING_VARIANTS)
+            b.append(prefix)
+            b.add_mention(mention.get("uid", ""), mention.get("displayName", "Phong Nguyễn"))
+            b.append(suffix_tpl.format(suffix=suffix))
 
         messages.append({
             "mailType": "ton_bao_tri",
@@ -1277,7 +1342,7 @@ def build_ton_alert_messages(
                     b.append(f" [{c.get('staff_display_name') or c.get('nhan_su')}]")
                 b.append("\n")
 
-        b.append("\n👉 Yêu cầu các KTV được gắn thẻ ưu tiên xử lý dứt điểm trước mốc Hẹn Đỏ!")
+        b.append(_pick_positive_reminder("th1", _TH1_VARIANTS))
 
         messages.append({
             "mailType": "ton_bao_tri",
@@ -1376,7 +1441,7 @@ def build_ton_alert_messages(
                     b.append(f" [{c.get('staff_display_name') or c.get('nhan_su')}]")
                 b.append("\n")
 
-        b.append("\n👉 Yêu cầu các KTV ưu tiên kiểm tra và hoàn tất trong hạn 120 phút!")
+        b.append(_pick_positive_reminder("th3", _TH3_VARIANTS))
 
         messages.append({
             "mailType": "ton_bao_tri",
@@ -2161,7 +2226,7 @@ def build_th4_alert_messages(
                 blk_txt = f" | {c['block']}" if c.get("block") else ""
                 b.append(f" — {_fmt_hours_short(float(c['ton_hours']))}{blk_txt} | {c['note_label']}\n")
 
-        b.append("\n👉 Yêu cầu các KTV được gắn thẻ ưu tiên xử lý dứt điểm và cập nhật tiến độ!")
+        b.append(_pick_positive_reminder("th4_text", _TH4_TEXT_VARIANTS))
 
         messages.append({
             "mailType": "ton_bao_tri",
@@ -2584,7 +2649,7 @@ def build_th4_image_caption(
             cnt_parts.append(f"{g['tk']} TK")
         b.append(f" ({' + '.join(cnt_parts)})")
 
-    b.append("\n👉 Chi tiết từng hợp đồng trong ảnh đính kèm, yêu cầu các KTV ưu tiên xử lý dứt điểm!")
+    b.append(_pick_positive_reminder("th4_image", _TH4_IMAGE_VARIANTS))
     return b.build_text(), b.mentions
 
 

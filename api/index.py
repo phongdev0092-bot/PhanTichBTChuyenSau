@@ -18,9 +18,10 @@ from flask import Flask, jsonify, request
 from modules.app_meta_api import app_meta_bp
 from modules.auth_app import auth_bp
 from modules.auth_state import AuthStateUnavailableError
+from modules.flow_action_api import flow_action_bp
 from modules.mobile_app_api import mobile_app_bp
 
-_ALLOWED_PATH_RE = re.compile(r"^/api/(auth|task/mobile-app|app)(/|$)")
+_ALLOWED_PATH_RE = re.compile(r"^/api/(auth|task/mobile-app|flow-action|app)(/|$)")
 
 app = Flask(__name__)
 app.secret_key = (
@@ -31,6 +32,7 @@ app.secret_key = (
 
 app.register_blueprint(auth_bp)
 app.register_blueprint(mobile_app_bp)
+app.register_blueprint(flow_action_bp)
 app.register_blueprint(app_meta_bp)
 
 

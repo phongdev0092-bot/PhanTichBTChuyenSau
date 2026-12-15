@@ -92,6 +92,7 @@ const LichTrucTab: React.FC = () => {
   const [ltDate, setLtDate] = useState<string>(getTodayIsoLocal)
   const [doiTruong, setDoiTruong] = useState<string>('__ALL__')
   const [offStaffSearch, setOffStaffSearch] = useState<string>('')
+  const [offStaffNextSearch, setOffStaffNextSearch] = useState<string>('')
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string>('')
   const [data, setData] = useState<LichTrucDashboardData | null>(null)
@@ -401,6 +402,22 @@ const LichTrucTab: React.FC = () => {
       })
   }, [data, doiTruong, offStaffSearch])
 
+  const filteredOffStaffNext = useMemo(() => {
+    const q = offStaffNextSearch.trim().toLowerCase()
+    return (data?.offStaffListNext || [])
+      .filter((s) => doiTruong === '__ALL__' || s.doiTruong === doiTruong)
+      .filter((s) => {
+        if (!q) return true
+        return (
+          (s.code || '').toLowerCase().includes(q) ||
+          (s.name || '').toLowerCase().includes(q) ||
+          (s.mail || '').toLowerCase().includes(q) ||
+          (s.block || '').toLowerCase().includes(q) ||
+          (s.doiTruong || '').toLowerCase().includes(q)
+        )
+      })
+  }, [data, doiTruong, offStaffNextSearch])
+
   const kpiSummary = useMemo(() => {
     const ca1Total = filteredSummary.reduce((acc, r) => acc + (r.ca1Ngay0 || 0), 0)
     const activeTotal = filteredSummary.reduce((acc, r) => acc + (r.slActive || 0), 0)
@@ -411,7 +428,10 @@ const LichTrucTab: React.FC = () => {
     const offByLead = (data?.offStaffList || []).filter(
       (s) => doiTruong === '__ALL__' || s.doiTruong === doiTruong
     ).length
-    return { ca1Total, activeTotal, tonTotal, offByLead }
+    const offNextByLead = (data?.offStaffListNext || []).filter(
+      (s) => doiTruong === '__ALL__' || s.doiTruong === doiTruong
+    ).length
+    return { ca1Total, activeTotal, tonTotal, offByLead, offNextByLead }
   }, [filteredSummary, data, doiTruong])
 
   const toggleSort = (field: SortField) => {
@@ -472,6 +492,30 @@ const LichTrucTab: React.FC = () => {
       `DS_Nhan_Su_Ca_O_${ltDate || getTodayIsoLocal()}.csv`
     )
     toast.success(`Đã xuất ${filteredOffStaff.length} nhân sự Ca O ra CSV`)
+  }
+
+  const handleExportOffNextCsv = () => {
+    if (filteredOffStaffNext.length === 0) {
+      toast.warning(`Không có dữ liệu nhân sự Ca O ngày ${data?.date1 || 'kế tiếp'} để xuất!`)
+      return
+    }
+    const safeDate = (data?.date1 || 'Today_Plus_1').replace(/\//g, '-')
+    exportRowsToCsv(
+      ['STT', 'Mã NV', 'Họ Tên', 'Email', 'Block', 'Đội Trưởng', 'Đối Tác', 'Ca Trực', 'Trạng Thái'],
+      filteredOffStaffNext.map((s, idx) => [
+        idx + 1,
+        s.code,
+        s.name,
+        s.mail,
+        s.block,
+        s.doiTruong,
+        s.partner,
+        s.caTruc,
+        s.status,
+      ]),
+      `DS_Nhan_Su_Ca_O_${safeDate}.csv`
+    )
+    toast.success(`Đã xuất ${filteredOffStaffNext.length} nhân sự Ca O ngày ${data?.date1 || 'kế tiếp'} ra CSV`)
   }
 
   return (
@@ -734,11 +778,16 @@ const LichTrucTab: React.FC = () => {
             <p className="text-[11px] font-extrabold uppercase tracking-wider text-pink-600 dark:text-pink-400">
               NS NGHỈ (CA O) - {data.date0}
             </p>
-            <p className="mt-1 text-3xl font-extrabold tabular-nums text-pink-600 dark:text-pink-400">
-              {kpiSummary.offByLead}
-            </p>
+            <div className="mt-1 flex items-baseline gap-2">
+              <p className="text-3xl font-extrabold tabular-nums text-pink-600 dark:text-pink-400">
+                {kpiSummary.offByLead}
+              </p>
+              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300">
+                Ngày mai ({data.date1}): {kpiSummary.offNextByLead} NS
+              </span>
+            </div>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              Nhân sự ca O {doiTruong !== '__ALL__' ? `(${doiTruong})` : 'toàn hệ thống'} ngày tra cứu
+              Nhân sự ca O {doiTruong !== '__ALL__' ? `(${doiTruong})` : 'toàn hệ thống'} (Hôm nay &amp; Today+1)
             </p>
           </div>
         </div>
@@ -1070,6 +1119,105 @@ const LichTrucTab: React.FC = () => {
                     <td className="px-2.5 py-2 text-muted-foreground">{st.partner || '-'}</td>
                     <td className="px-2.5 py-2 text-center">
                       <Badge className="border border-red-200 bg-red-100 font-extrabold text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+                        Ca O
+                      </Badge>
+                    </td>
+                    <td className="px-2.5 py-2 text-center">
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          'text-[11px] font-semibold',
+                          st.status === 'Active'
+                            ? 'border-emerald-300 text-emerald-700 dark:border-emerald-800 dark:text-emerald-400'
+                            : 'text-muted-foreground'
+                        )}
+                      >
+                        {st.status || 'Active'}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* BẢNG 3: DANH SÁCH NHÂN SỰ NGHỈ (CA O) NGÀY KẾ TIẾP (TODAY + 1) */}
+      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 bg-indigo-50/80 px-4 py-2.5 dark:border-indigo-900/50 dark:bg-indigo-950/30">
+          <div className="flex flex-wrap items-center gap-2">
+            <Users className="h-4 w-4 text-indigo-700 dark:text-indigo-400" />
+            <h3 className="text-sm font-extrabold text-indigo-900 dark:text-indigo-200">
+              DANH SÁCH NHÂN SỰ NGHỈ (CA O) NGÀY KẾ TIẾP (TODAY+1) - NGÀY {data?.date1 || '...'}
+            </h3>
+            <Badge className="border border-indigo-300 bg-indigo-100 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200">
+              {filteredOffStaffNext.length} nhân sự
+            </Badge>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              placeholder="Tìm Mã NV, Tên, Block, ĐT..."
+              value={offStaffNextSearch}
+              onChange={(e) => setOffStaffNextSearch(e.target.value)}
+              className="h-8 w-56 bg-background text-xs sm:w-64"
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 border-indigo-300 text-xs font-bold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800 dark:text-indigo-300"
+              onClick={handleExportOffNextCsv}
+            >
+              <Download className="h-3.5 w-3.5" />
+              Xuất File CSV
+            </Button>
+          </div>
+        </div>
+
+        {filteredOffStaffNext.length === 0 ? (
+          <div className="py-8 text-center text-xs italic text-muted-foreground">
+            Không có nhân sự nào có ca trực là O (nghỉ trực){' '}
+            {doiTruong !== '__ALL__' ? `thuộc ${doiTruong}` : ''} trong ngày kế tiếp{' '}
+            {data?.date1 || ''}.
+          </div>
+        ) : (
+          <div className="max-h-[420px] overflow-auto bg-card">
+            <table className="w-full border-separate border-spacing-0 text-xs">
+              <thead className="sticky top-0 z-20 bg-indigo-50 text-foreground shadow-[0_1px_0_0_hsl(var(--border)),0_2px_6px_-2px_rgba(15,23,42,0.08)] dark:bg-[#1a1c38]">
+                <tr className="bg-indigo-50 dark:bg-[#1a1c38]">
+                  <th className="w-14 border-b border-border bg-indigo-50 px-2.5 py-2 text-center font-extrabold dark:bg-[#1a1c38]">STT</th>
+                  <th className="min-w-[95px] border-b border-border bg-indigo-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#1a1c38]">Mã NV</th>
+                  <th className="min-w-[165px] border-b border-border bg-indigo-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#1a1c38]">Họ và Tên</th>
+                  <th className="min-w-[165px] border-b border-border bg-indigo-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#1a1c38]">
+                    Email / Account
+                  </th>
+                  <th className="min-w-[155px] border-b border-border bg-indigo-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#1a1c38]">Block</th>
+                  <th className="min-w-[135px] border-b border-border bg-indigo-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#1a1c38]">Đội Trưởng</th>
+                  <th className="min-w-[115px] border-b border-border bg-indigo-50 px-2.5 py-2 text-left font-extrabold dark:bg-[#1a1c38]">Đối Tác</th>
+                  <th className="w-24 border-b border-border bg-indigo-50 px-2.5 py-2 text-center font-extrabold dark:bg-[#1a1c38]">Ca Trực</th>
+                  <th className="w-24 border-b border-border bg-indigo-50 px-2.5 py-2 text-center font-extrabold dark:bg-[#1a1c38]">Trạng Thái</th>
+                </tr>
+              </thead>
+              <tbody className="[&>tr>td]:border-b [&>tr>td]:border-border">
+                {filteredOffStaffNext.map((st, idx) => (
+                  <tr
+                    key={`next_${st.code || st.mail}_${idx}`}
+                    className="transition-colors hover:bg-muted/40 even:bg-muted/20"
+                  >
+                    <td className="px-2.5 py-2 text-center tabular-nums text-muted-foreground">
+                      {idx + 1}
+                    </td>
+                    <td className="px-2.5 py-2 font-bold text-foreground">{st.code || '-'}</td>
+                    <td className="px-2.5 py-2 font-semibold text-foreground">{st.name || '-'}</td>
+                    <td className="px-2.5 py-2 text-muted-foreground">{st.mail || '-'}</td>
+                    <td className="px-2.5 py-2 font-semibold">{st.block}</td>
+                    <td className="px-2.5 py-2 font-semibold text-sky-700 dark:text-sky-400">
+                      {st.doiTruong}
+                    </td>
+                    <td className="px-2.5 py-2 text-muted-foreground">{st.partner || '-'}</td>
+                    <td className="px-2.5 py-2 text-center">
+                      <Badge className="border border-indigo-200 bg-indigo-100 font-extrabold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900 dark:bg-indigo-950 dark:text-indigo-300">
                         Ca O
                       </Badge>
                     </td>

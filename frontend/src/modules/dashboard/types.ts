@@ -190,6 +190,10 @@ export interface RealtimeProgressRow {
   slTk: number
   slBt: number
   tongHoanTat: number
+  rtTk?: number | null
+  rtTkCount?: number
+  rtBt?: number | null
+  rtBtCount?: number
 }
 
 export interface RealtimeProgressSummary {
@@ -198,6 +202,8 @@ export interface RealtimeProgressSummary {
   totalTk: number
   totalBt: number
   totalCompleted: number
+  avgRtTk?: number | null
+  avgRtBt?: number | null
   dbTotalTk: number
   dbTotalBt: number
   tkLatestTime: string
@@ -259,8 +265,10 @@ export interface LichTrucDashboardData {
   activeTotal: number
   tonTotal: number
   totalOff: number
+  totalOffNext?: number
   summaryTable: LichTrucSummaryRow[]
   offStaffList: OffStaffItem[]
+  offStaffListNext?: OffStaffItem[]
   teamLeads: string[]
   thresholds: LichTrucThresholds
   sources?: LichTrucSources
@@ -606,4 +614,127 @@ export interface KpiEmployeeDetailsResponse {
   }>
   clpn7n_tickets: KpiClpn7nItem[]
   error?: string
+}
+
+// ── BÁO CÁO HỖ TRỢ TRIỂN KHAI (4 SHEET GID: BYPASS / PORT / MANUAL / SPAMPOOL) ──
+export type HoTroTaskKey = 'bypass' | 'port' | 'manual' | 'spam'
+
+export interface HoTroTaskTypeMeta {
+  key: HoTroTaskKey
+  label: string
+  gid: number
+  columns: string[]
+}
+
+export interface HoTroTypeBreakdown {
+  key: HoTroTaskKey
+  label: string
+  gid: number
+  total: number
+  today: number
+  statusCounts: Record<string, number>
+  doneRate: number
+}
+
+export interface HoTroDailyPoint {
+  dateIso: string
+  dateLabel: string
+  shortLabel: string
+  total: number
+  bypass: number
+  port: number
+  manual: number
+  spam: number
+}
+
+export interface HoTroTopEmployee {
+  key: string
+  name: string
+  msnv: string
+  email: string
+  accountInside: string
+  doiTruong: string
+  count: number
+  doneCount: number
+  pendingCount: number
+  doneRate: number
+}
+
+export interface HoTroBypassReasonItem {
+  nguyenNhan1: string
+  nguyenNhan2: string
+  count: number
+  pct: number
+}
+
+export interface HoTroLeaderRow {
+  doiTruong: string
+  total: number
+  bypass: number
+  port: number
+  manual: number
+  spam: number
+  pending: number
+  done: number
+  failed: number
+  cancelled: number
+  doneRate: number
+}
+
+export interface HoTroTaskRow {
+  taskKey: HoTroTaskKey
+  taskLabel: string
+  rowNum: number
+  id: string
+  tacVu: string
+  email: string
+  msnv: string
+  accountInside: string
+  hoTen: string
+  doiTruong: string
+  block: string
+  soHd: string
+  ngayCapNhat: string
+  dateIso: string
+  dateLabel: string
+  thaoTac: string
+  nguyenNhan1: string
+  nguyenNhan2: string
+  tapDiem: string
+  port: string
+  loaiTacVu: string
+  doiTacDen: string
+  blockDen: string
+  nhanVienDen: string
+}
+
+export interface HoTroTrienKhaiReportResponse {
+  ok?: boolean
+  error?: string
+  meta: {
+    spreadsheetId: string
+    sheetUrl: string
+    fetchedAt: string
+    todayIso: string
+    statusOptions: string[]
+    taskTypes: HoTroTaskTypeMeta[]
+    doiTruongOptions: string[]
+    sheetErrors: Record<string, string>
+    totalRaw: number
+    totalFiltered: number
+    rowsTruncated: boolean
+  }
+  summary: {
+    total: number
+    todayTotal: number
+    statusCounts: Record<string, number>
+    doneRate: number
+    errorRate: number
+  }
+  byType: HoTroTypeBreakdown[]
+  dailySeries: HoTroDailyPoint[]
+  topEmployees: Record<'all' | HoTroTaskKey, HoTroTopEmployee[]>
+  bypassReasons: HoTroBypassReasonItem[]
+  byLeader: HoTroLeaderRow[]
+  rows: HoTroTaskRow[]
 }

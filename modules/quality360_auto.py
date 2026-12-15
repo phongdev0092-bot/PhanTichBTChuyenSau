@@ -255,12 +255,21 @@ class Quality360AutoScheduler:
                 # 2. Đối chiếu Data Bảo Trì hiện hữu
                 self._step = "Đối chiếu Data Bảo Trì hiện hữu"
                 d_from, d_to = self._date_from, self._date_to
+                today_iso = datetime.now().strftime("%Y-%m-%d")
+                # Khi chạy tự động định kỳ hằng ngày: nếu Đến ngày (d_to) bị kẹt ở mốc ngày cũ (< hôm nay)
+                # thì tự động mở rộng d_to tới hôm nay để không bỏ sót Data Bảo Trì mới các ngày tiếp theo.
+                if not manual and d_to and d_to < today_iso:
+                    old_dto = d_to
+                    d_to = today_iso
+                    self.configure(date_to=today_iso)
+                    self._log(f"🔄 Tự động cập nhật Đến ngày lọc TG Hoàn Tất: {old_dto} → {today_iso}")
                 if d_from and d_to and d_from > d_to:
                     d_from, d_to = d_to, d_from
                 if d_from or d_to:
                     self._log(f"📅 Lọc Data Bảo Trì theo TG Hoàn Tất (Cột F): {d_from or '...'} → {d_to or '...'}")
 
                 jobs = []
+                tot_bt_found, tot_sk_range, tot_sk_old, tot_sk_done = 0, 0, 0, 0
                 for table_key, grp in elig.items():
                     branch, hds = grp["branch"], grp["hds"]
                     done_after = grp.get("done_after", {})
@@ -269,6 +278,7 @@ class Quality360AutoScheduler:
                     except Exception as e:
                         self._log(f"❌ Lỗi đọc Data Bảo Trì bảng {table_key}: {e}", "error")
                         continue
+                    tot_bt_found += len(bt_rows)
                     selected, skipped_old, skipped_range, skipped_done = [], 0, 0, 0
                     for r in bt_rows:
                         hd_key = r["so_hd"].strip().upper()
@@ -292,6 +302,9 @@ class Quality360AutoScheduler:
                             skipped_done += 1
                             continue
                         selected.append({k: v for k, v in r.items() if k != "complete_dt"})
+                    tot_sk_range += skipped_range
+                    tot_sk_old += skipped_old
+                    tot_sk_done += skipped_done
                     extra = []
                     if skipped_range:
                         extra.append(f"bỏ {skipped_range} ngoài khoảng TG hoàn tất")
@@ -310,7 +323,15 @@ class Quality360AutoScheduler:
                 self._summary["with_bt"] = with_bt
                 analyzed = errors = 0
                 if not jobs:
-                    result_msg = f"{total_elig} HĐ đủ điều kiện nhưng chưa có Data Bảo Trì mới → không cần chạy"
+                    reasons = []
+                    if tot_sk_range:
+                        reasons.append(f"{tot_sk_range} HĐ ngoài khoảng lọc ngày ({d_from or '...'}→{d_to or '...'})")
+                    if tot_sk_done:
+                        reasons.append(f"{tot_sk_done} HĐ đã phân tích sau BT")
+                    if tot_sk_old:
+                        reasons.append(f"{tot_sk_old} HĐ hoàn tất trước ngày quét tồn")
+                    detail_txt = f" ({'; '.join(reasons)})" if reasons else ""
+                    result_msg = f"{total_elig} HĐ đủ điều kiện nhưng chưa có Data Bảo Trì mới{detail_txt} → không cần chạy"
                     return
 
             if task_coordinator.should_yield("quality_360"):

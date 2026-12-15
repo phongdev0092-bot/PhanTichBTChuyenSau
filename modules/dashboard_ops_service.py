@@ -697,6 +697,7 @@ def get_lich_truc_dashboard(
     d1_shifts = _compute_shift_counts_for_date(lt_rows, d1, hr_map)
     d2_shifts = _compute_shift_counts_for_date(lt_rows, d2, hr_map)
     off_staff_list = _collect_off_staff_for_date(lt_rows, d0, hr_map, ns_by_block)
+    off_staff_list_next = _collect_off_staff_for_date(lt_rows, d1, hr_map, ns_by_block)
 
     tot_tk_map, tk_0_map, tk_1_map, tk_2_map = _count_ton_slices(tk_list, d0, d1, d2)
     tot_bt_map, bt_0_map, bt_1_map, bt_2_map = _count_ton_slices(bt_list, d0, d1, d2)
@@ -761,7 +762,9 @@ def get_lich_truc_dashboard(
 
     team_leads = _merge_team_leads(
         base_leads,
-        [r["doiTruong"] for r in summary_table] + [s["doiTruong"] for s in off_staff_list],
+        [r["doiTruong"] for r in summary_table]
+        + [s["doiTruong"] for s in off_staff_list]
+        + [s["doiTruong"] for s in off_staff_list_next],
     )
 
     return {
@@ -775,8 +778,10 @@ def get_lich_truc_dashboard(
         "activeTotal": sum(r["slActive"] for r in summary_table),
         "tonTotal": sum(r["totAll"] for r in summary_table),
         "totalOff": len(off_staff_list),
+        "totalOffNext": len(off_staff_list_next),
         "summaryTable": summary_table,
         "offStaffList": off_staff_list,
+        "offStaffListNext": off_staff_list_next,
         "teamLeads": team_leads,
         "thresholds": get_thresholds(),
         "sources": {

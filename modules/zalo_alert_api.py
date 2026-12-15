@@ -130,6 +130,7 @@ def build_sidecar_env(internal_token: str) -> dict[str, str]:
 
     env["ZALO_RUNTIME_DIR"] = get_zalo_runtime_dir()
     env["ZALO_SIDECAR_TOKEN"] = internal_token
+    env["ZALO_PYTHON_BIN"] = sys.executable
     env.setdefault("ZALO_LIVE_SEND", "true" if is_live_send_enabled() else "false")
     env.setdefault("ZALO_MAX_SEND_PER_SCAN", str(get_max_send_per_scan()))
     env.setdefault("ZALO_MAX_SEND_PER_HOUR", str(get_max_send_per_hour()))
@@ -567,6 +568,72 @@ def api_zalo_rules():
         body = request.get_json(silent=True) or {}
         return _proxy_sidecar("PUT", "/internal/rules", body, timeout=10.0)
     return _proxy_sidecar("GET", "/internal/rules", timeout=10.0)
+
+
+@zalo_alert_bp.route("/direct-to/config", methods=["GET", "PUT"])
+def api_zalo_direct_to_config():
+    if request.method == "PUT":
+        body = request.get_json(silent=True) or {}
+        return _proxy_sidecar("PUT", "/internal/direct-to/config", body, timeout=10.0)
+    return _proxy_sidecar("GET", "/internal/direct-to/config", timeout=10.0, no_store=True)
+
+
+@zalo_alert_bp.route("/direct-to/scan", methods=["POST"])
+def api_zalo_direct_to_scan():
+    body = dict(request.get_json(silent=True) or {})
+    dry_run = bool(body.get("dry_run", body.get("dryRun", True)))
+    if not dry_run:
+        if not is_live_send_enabled():
+            return jsonify({
+                "ok": False,
+                "code": "LIVE_SEND_DISABLED",
+                "error": "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+            }), 403
+        if body.get("confirm_send") is not True:
+            return jsonify({
+                "ok": False,
+                "code": "CONFIRM_REQUIRED",
+                "error": "Bắt buộc xác nhận gửi Nhắc Mail To thật lên Zalo (confirm_send=true).",
+            }), 400
+    payload = {
+        "dryRun": dry_run,
+        "scanToday": bool(body.get("scan_today", body.get("scanToday", False))),
+        "ignoreSentCache": bool(body.get("ignore_sent_cache", body.get("ignoreSentCache", False))),
+    }
+    if isinstance(body.get("config"), dict):
+        payload["config"] = body["config"]
+    return _proxy_sidecar("POST", "/internal/direct-to/scan", payload, timeout=90.0)
+
+
+@zalo_alert_bp.route("/direct-to/ack-summary", methods=["GET"])
+def api_zalo_direct_to_ack_summary():
+    include_img = (request.args.get("image") or "").strip().lower() in ("1", "true", "yes")
+    qs = "?image=1" if include_img else ""
+    return _proxy_sidecar("GET", f"/internal/direct-to/ack-summary{qs}", timeout=20.0, no_store=True)
+
+
+@zalo_alert_bp.route("/direct-to/ack-digest", methods=["POST"])
+def api_zalo_direct_to_ack_digest():
+    body = dict(request.get_json(silent=True) or {})
+    dry_run = bool(body.get("dry_run", body.get("dryRun", True)))
+    if not dry_run:
+        if not is_live_send_enabled():
+            return jsonify({
+                "ok": False,
+                "code": "LIVE_SEND_DISABLED",
+                "error": "Chế độ gửi thật đang bị khóa ở server (ZALO_LIVE_SEND=false).",
+            }), 403
+        if body.get("confirm_send") is not True:
+            return jsonify({
+                "ok": False,
+                "code": "CONFIRM_REQUIRED",
+                "error": "Bắt buộc xác nhận gửi tổng hợp xác nhận mail lên Zalo (confirm_send=true).",
+            }), 400
+    payload = {
+        "dryRun": dry_run,
+        "onlyIfHasItems": bool(body.get("only_if_has_items", body.get("onlyIfHasItems", False))),
+    }
+    return _proxy_sidecar("POST", "/internal/direct-to/ack-digest", payload, timeout=45.0)
 
 
 @zalo_alert_bp.route("/samples", methods=["GET"])

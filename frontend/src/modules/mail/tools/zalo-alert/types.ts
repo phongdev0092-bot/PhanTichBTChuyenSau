@@ -40,6 +40,11 @@ export interface ZaloStatusResponse {
     maxAgeMinutes?: number
     customRulesCount?: number
     activeCustomRulesCount?: number
+    directToMailEnabled?: boolean
+    directToMailGroupName?: string
+    directToEmails?: string[]
+    directIncludeCc?: boolean
+    directSubjectKeywords?: string[]
   }
   counts?: {
     members: number
@@ -72,6 +77,7 @@ export interface ZaloPreviewItem {
   urgency: number
   hasAtAll: boolean
   caseCount: number
+  imageDataUrl?: string
 }
 
 export interface ZaloSampleItem extends ZaloPreviewItem {
@@ -108,6 +114,98 @@ export interface ZaloRulesConfig {
   assigneeKeywords: string[]
   maxAgeMinutes: number
   customRules: ZaloCustomRule[]
+}
+
+export interface DirectToMailConfig {
+  enabled: boolean
+  toEmails: string[]
+  includeCc: boolean
+  subjectKeywords: string[]
+  excludeFromEmails?: string[]
+  skipAnswered?: boolean
+  autoAckOnReply?: boolean
+  sendAsImage: boolean
+  ackTrackingEnabled?: boolean
+  ackDigestIntervalMinutes?: number
+  ackUserName?: string
+  ackUserIds?: string[]
+  groupId: string
+  groupName: string
+  excludeSubjectPrefixes: string[]
+  maxBodyChars: number
+  maxAgeMinutes: number
+}
+
+export interface DirectMailAckItem {
+  id: string
+  dateKey: string
+  roleTag: string
+  sender: string
+  subject: string
+  sentAt: string
+  sentTime: string
+  acked: boolean
+  ackedAt: string | null
+  ackedTime: string
+  ackedByName: string
+  ackedIcon: string
+  ackSource?: string
+}
+
+export interface DirectMailAckSummary {
+  dateKey: string
+  dateLabel: string
+  timeLabel: string
+  groupName: string
+  ackUserName: string
+  total: number
+  ackedCount: number
+  unackedCount: number
+  ackedItems: DirectMailAckItem[]
+  unackedItems: DirectMailAckItem[]
+  lastDigestAt: string | null
+}
+
+export interface DirectMailAckSummaryResponse {
+  ok: boolean
+  summary?: DirectMailAckSummary
+  listenerActive?: boolean
+  imageDataUrl?: string
+  error?: string
+}
+
+export interface DirectMailAckDigestResponse {
+  ok: boolean
+  dryRun?: boolean
+  skipped?: boolean
+  reason?: string
+  sent?: number
+  summary?: DirectMailAckSummary
+  caption?: string
+  imageDataUrl?: string
+  error?: string
+}
+
+export interface DirectToMailConfigResponse {
+  ok: boolean
+  config?: DirectToMailConfig
+  liveSendAllowed?: boolean
+  samplePreview?: ZaloPreviewItem
+  error?: string
+}
+
+export interface DirectToMailScanResponse {
+  ok: boolean
+  busy?: boolean
+  dryRun?: boolean
+  found?: number
+  processed?: number
+  sent?: number
+  limited?: boolean
+  targetGroupId?: string
+  targetGroupName?: string
+  previews?: ZaloPreviewItem[]
+  error?: string
 }
 
 export interface ZaloQuickSendPayload {

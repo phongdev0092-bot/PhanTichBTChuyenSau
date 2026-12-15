@@ -2,6 +2,67 @@ import { TextStyle, Urgency } from "zca-js";
 import { loadMemberContext, findMemberForKtv, resolveSocSrMember } from "./member-matcher.js";
 import { resolveContractOwner } from "./sheet-lookup.js";
 
+const _lastReminderIndex = new Map();
+
+/**
+ * Chọn ngẫu nhiên một câu nhắc tích cực theo nhóm, tránh lặp lại câu vừa gửi liền trước.
+ * @param {string} category
+ * @param {Array<{ prefix: string, suffix: string }>} variants
+ */
+function pickPositiveReminder(category, variants) {
+    if (!variants || variants.length === 0) {
+        return { prefix: "👉 Nhờ ", suffix: " hỗ trợ KH sớm giúp team nhé! 💙" };
+    }
+    if (variants.length === 1) return variants[0];
+    const prevIdx = _lastReminderIndex.get(category);
+    let idx = Math.floor(Math.random() * variants.length);
+    if (idx === prevIdx) {
+        idx = (idx + 1 + Math.floor(Math.random() * (variants.length - 1))) % variants.length;
+    }
+    _lastReminderIndex.set(category, idx);
+    return variants[idx];
+}
+
+const SOC_SR_URGENT_VARIANTS = [
+    { prefix: "\n👉 Nào nào ", suffix: " gọi KH ngay đi nào, KH đang gấp lắm rồi! 🔥" },
+    { prefix: "\n👉 Cố lên ", suffix: " ơi, nhấc máy gọi hỗ trợ KH liền tay để KH yên tâm nhé! 💪" },
+    { prefix: "\n👉 Alo ", suffix: " ơi, ca này KH đang mong lắm rồi, gọi xử lý gấp giúp team nha! ⚡" },
+    { prefix: "\n👉 Tăng tốc nào ", suffix: ", xử lý nhanh ca này ghi điểm với KH nhé! 🚀" },
+    { prefix: "\n👉 Nhờ ", suffix: " ưu tiên gọi KH ngay lúc này nha, đừng để KH chờ lâu tội KH lắm! 💙" },
+    { prefix: "\n👉 Bật chế độ siêu tốc nào ", suffix: "! Gọi ngay cho KH giải quyết dứt điểm ca này nhé! ⚡" },
+    { prefix: "\n👉 Team tin tưởng ", suffix: " xử đẹp ca gấp này, gọi liền cho KH nha! 🌟" },
+    { prefix: "\n👉 Gấp gấp lắm rồi ", suffix: " ơi, alo KH hỗ trợ ngay để giữ vững uy tín team mình nhé! 🔥" },
+];
+
+const SOC_SR_NORMAL_VARIANTS = [
+    { prefix: "\n👉 Nhờ ", suffix: " kiểm tra và gọi hỗ trợ KH sớm để KH yên tâm nhé! 😊" },
+    { prefix: "\n👉 Alo ", suffix: " ơi, ghé mắt xem sớm ca này và liên hệ KH giúp team nha! 💙" },
+    { prefix: "\n👉 Cố lên ", suffix: ", tranh thủ xử lý gọn ca này sớm để giữ trọn điểm hài lòng của KH nhé! 🌟" },
+    { prefix: "\n👉 Mình ưu tiên ca này xíu nha ", suffix: ", gọi KH sớm để hỗ trợ kịp thời nhé! 👍" },
+    { prefix: "\n👉 Nhắc nhẹ ", suffix: " có ca mới cần chăm sóc, liên hệ KH sớm giúp team nha! ✨" },
+    { prefix: "\n👉 Nào nào ", suffix: " ơi, bắt tay hỗ trợ KH sớm ca này cho thật mượt nhé! 🚀" },
+];
+
+const INSIDE_V5_OVERDUE_VARIANTS = [
+    { prefix: "👉 Nào nào ", suffix: " ơi, alo ngay cho KH hỗ trợ kịp thời để KH khỏi mong nha! 🔥" },
+    { prefix: "👉 Tăng tốc nào ", suffix: "! Liên hệ KH ngay lúc này để xử lý gọn đẹp ca trễ hẹn nhé! 🚀" },
+    { prefix: "👉 Cố lên anh em ", suffix: " ơi, gọi ngay cho KH trao đổi và chốt phương án hỗ trợ liền nha! 💪" },
+    { prefix: "👉 Alo ", suffix: " ơi, các ca này tới giờ hẹn rồi, nhấc máy gọi KH ngay giúp team nhé! ⚡" },
+    { prefix: "👉 Nhờ ", suffix: " ưu tiên gọi KH liền tay nhé, xử lý nhanh để KH luôn hài lòng với team mình! 💙" },
+    { prefix: "👉 Bứt tốc xử lý thôi ", suffix: " ơi! Liên hệ KH ngay để gỡ ca trễ hẹn thật êm đẹp nha! 🌟" },
+    { prefix: "👉 Gấp rút một chút nhé ", suffix: ", gọi KH ngay để KH yên tâm và giữ vững phong độ team mình! 🔥" },
+];
+
+const INSIDE_V5_RISK_VARIANTS = [
+    { prefix: "👉 Nào nào ", suffix: " ơi, tranh thủ gọi KH / Check-in sớm để về đích đúng hẹn nhé! 🚀" },
+    { prefix: "👉 Nhắc nhẹ anh em ", suffix: " liên hệ KH / Check-in sớm giữ trọn chỉ tiêu đúng hẹn nha! 💪" },
+    { prefix: "👉 Cố lên ", suffix: " ơi, chủ động gọi KH / Check-in liền tay cho kịp giờ hẹn nhé! ✨" },
+    { prefix: "👉 Alo ", suffix: ", mấy ca này sắp tới mốc hẹn rồi, alo KH / Check-in sớm giúp team nha! 😊" },
+    { prefix: "👉 Cùng giữ vững phong độ đúng hẹn nào ", suffix: "! Nhớ liên hệ KH / Check-in sớm nhé! 🌟" },
+    { prefix: "👉 Sắp tới giờ vàng rồi ", suffix: " ơi, gọi KH / Check-in ngay để hoàn thành gọn gàng nha! ⚡" },
+    { prefix: "👉 Nhờ ", suffix: " chủ động gọi KH / Check-in sớm để không bị trễ hẹn nhé, cảm ơn anh em nhiều! 💙" },
+];
+
 /**
  * Tạo nội dung tin nhắn Zalo có style nhắc nhở + tag đúng tên KTV / nhân sự phụ trách.
  * @param {ReturnType<import("./mail-parser.js").parseWarningEmail>} parsed
@@ -98,18 +159,17 @@ export function buildZaloAlertMessage(
             context: memberContext,
         });
 
-        append("\n👉 Yêu cầu nhân sự ", [TextStyle.Bold]);
+        const socReminder = parsed.count > 4
+            ? pickPositiveReminder("soc_sr_urgent", SOC_SR_URGENT_VARIANTS)
+            : pickPositiveReminder("soc_sr_normal", SOC_SR_NORMAL_VARIANTS);
+
+        append(socReminder.prefix, [TextStyle.Bold]);
         addMention(resolved.id, resolved.displayName);
 
         if (parsed.count > 4) {
-            append(" LIÊN HỆ NGAY KHG TRÁNH KHIẾU NẠI LÊN CAO!", [
-                TextStyle.Bold,
-                TextStyle.Red,
-            ]);
+            append(socReminder.suffix, [TextStyle.Bold, TextStyle.Red]);
         } else {
-            append(" ưu tiên kiểm tra và xử lý sớm để tránh KH KHIẾU NẠI THÊM!", [
-                TextStyle.Bold,
-            ]);
+            append(socReminder.suffix, [TextStyle.Bold]);
         }
 
         return {
@@ -169,8 +229,12 @@ export function buildZaloAlertMessage(
         append("📋 Có cảnh báo mới từ Inside New V5, vui lòng kiểm tra hệ thống.\n\n");
     }
 
-    // 5. Câu chốt cuối: Yêu cầu nhân sự @tag (mỗi người 1 lần) + hành động theo mức độ
-    append("👉 Yêu cầu nhân sự ", [TextStyle.Bold]);
+    // 5. Câu chốt cuối: Nhắc tích cực + @tag (mỗi người 1 lần), tự động đổi câu mỗi lần gửi
+    const v5Reminder = parsed.isOverdue
+        ? pickPositiveReminder("inside_v5_overdue", INSIDE_V5_OVERDUE_VARIANTS)
+        : pickPositiveReminder("inside_v5_risk", INSIDE_V5_RISK_VARIANTS);
+
+    append(v5Reminder.prefix, [TextStyle.Bold]);
     if (uniqueKtvs.length > 0) {
         if (!hasAnyMention) {
             addMention("-1", "All");
@@ -189,9 +253,9 @@ export function buildZaloAlertMessage(
     }
 
     if (parsed.isOverdue) {
-        append(" LIÊN HỆ KH NGAY TRÁNH KHIẾU NẠI!", [TextStyle.Bold, TextStyle.Red]);
+        append(v5Reminder.suffix, [TextStyle.Bold, TextStyle.Red]);
     } else {
-        append(" liên hệ KH/ Check in tránh trễ hẹn!", [TextStyle.Bold]);
+        append(v5Reminder.suffix, [TextStyle.Bold]);
     }
 
     return {
